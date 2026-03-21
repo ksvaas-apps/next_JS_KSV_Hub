@@ -3,12 +3,12 @@ import { NextResponse } from 'next/server';
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    console.log('api/graphql request body:', JSON.stringify(body));
+    // console.log('api/graphql request body:', JSON.stringify(body));
     const gqlUrl = process.env.GQL_URL;
     const gqlPwd = process.env.GQL_PWD;
 
     if (!gqlUrl) {
-      console.error('GQL_URL not configured');
+      // console.error('GQL_URL not configured');
       return NextResponse.json({ error: 'Server configuration error: GQL_URL not set' }, { status: 500 });
     }
 
@@ -26,13 +26,13 @@ export async function POST(request: Request) {
     });
 
     const text = await resp.text();
-    console.log('graphql response status', resp.status);
+    // console.log('graphql response status', resp.status);
     //console.log('graphql response body', text);
 
     // forward raw response with status so client can inspect
     return new Response(text, { status: resp.status, headers: { 'Content-Type': 'application/json' } });
   } catch (err) {
-    console.error('proxy error', err);
+    // console.error('proxy error', err);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

@@ -3,6 +3,8 @@ import { useState, useEffect } from "react";
 interface LOVItem {
   label: string;
   value: string;
+  addl_value1?: string;
+  [key: string]: any;
 }
 
 interface UseLOVResult {
@@ -37,6 +39,7 @@ query GetLOV {
     field_name
     lov_id
     value
+    addl_value1
   }
 }
         `;
@@ -47,7 +50,15 @@ query GetLOV {
           body: JSON.stringify({ query }),
         });
 
+        if (!res.ok) {
+          throw new Error(`GraphQL request failed: ${res.statusText}`);
+        }
+
         const responseData = await res.json();
+
+        if (responseData.errors) {
+          throw new Error(responseData.errors[0]?.message || "GraphQL error occurred");
+        }
 
         if (responseData.data?.common_lov_t) {
           // Group and format the response by field_name
@@ -60,12 +71,15 @@ query GetLOV {
             groupedData[fieldName] = filteredItems.map((item: any) => ({
               label: item.value,
               value: item.lov_id,
+              addl_value1: item.addl_value1 || null,
+              lov_id: item.lov_id,
+              field_name: item.field_name,
             }));
           });
 
           setData(groupedData);
         } else {
-          throw new Error("Failed to fetch LOV data");
+          throw new Error(responseData.errors?.[0]?.message || "Failed to fetch LOV data");
         }
       } catch (err) {
         const errorMessage = err instanceof Error ? err.message : "Unknown error";
