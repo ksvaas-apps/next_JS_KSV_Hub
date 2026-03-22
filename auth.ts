@@ -77,6 +77,26 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     },
   },
 
+  events: {
+    // ── Record login time after every successful sign-in ─────────────────────
+    async signIn({ user }) {
+      if (!user.email) return;
+      try {
+        const result = await pool.query(
+          `SELECT user_id FROM sysadmin.user_t WHERE LOWER(user_name) = LOWER($1)`,
+          [user.email]
+        );
+        if (result.rows.length > 0) {
+          await pool.query(
+            `INSERT INTO sysadmin.user_login_log_t (user_id, login_time) VALUES ($1, NOW())`,
+            [result.rows[0].user_id]
+          );
+        }
+      } catch { /* non-blocking — never fail a sign-in due to logging */ }
+    },
+
+  },
+
   pages: {
     signIn: "/",   // Login page
     error: "/",    // Show errors on the login page via ?error= query param

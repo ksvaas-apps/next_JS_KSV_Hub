@@ -24,7 +24,7 @@ function LoginContent() {
     error === "AccessDenied"
       ? "Your Microsoft account is not registered in KSV Hub. Please contact the system administrator."
       : error
-      ? `Sign-in failed (${error}). Please try again.`
+      ? "Sign-in failed. Please try again."
       : null;
 
   return (

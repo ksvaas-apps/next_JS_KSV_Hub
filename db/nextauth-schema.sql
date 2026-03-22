@@ -68,3 +68,26 @@ CREATE TABLE IF NOT EXISTS next_auth.verification_tokens (
   expires    TIMESTAMPTZ NOT NULL,
   CONSTRAINT verification_tokens_pkey PRIMARY KEY (identifier, token)
 );
+
+-- =============================================================================
+-- User Login / Logout Audit Log  (schema: sysadmin)
+-- =============================================================================
+-- Tracks every explicit sign-in and sign-out for each user.
+-- login_time  — set on sign-in via NextAuth events.signIn
+-- logout_time — set on explicit sign-out via NextAuth events.signOut
+--               (remains NULL if session expires without an explicit sign-out)
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS sysadmin.user_login_log_t (
+  log_id      BIGSERIAL    NOT NULL,
+  user_id     INTEGER      NOT NULL,
+  login_time  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+  logout_time TIMESTAMPTZ,
+  ip_address  VARCHAR(45),
+  CONSTRAINT user_login_log_t_pkey      PRIMARY KEY (log_id),
+  CONSTRAINT user_login_log_t_user_fkey FOREIGN KEY (user_id)
+    REFERENCES sysadmin.user_t (user_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_login_log_user_id    ON sysadmin.user_login_log_t (user_id);
+CREATE INDEX IF NOT EXISTS idx_login_log_login_time ON sysadmin.user_login_log_t (login_time DESC);

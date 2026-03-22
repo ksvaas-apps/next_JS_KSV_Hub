@@ -1,6 +1,13 @@
 import { auth, signOut } from "@/auth";
 import { redirect } from "next/navigation";
 import Link from "next/link";
+import { Pool } from "pg";
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: false } : undefined,
+  max: 3,
+});
 
 // ─── Navigation module definitions ────────────────────────────────────────────
 const NAV_MODULES = [
@@ -47,6 +54,20 @@ const NAV_MODULES = [
     badge: "Coming Soon",
   },
   {
+    title: "Financial Institutions",
+    description: "Manage banks and their branches using IFSC codes",
+    href: "/fin-institutions",
+    icon: (
+      <svg className="w-7 h-7 text-emerald-600" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24" aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M12 21v-8.25M15.75 21v-8.25M8.25 21v-8.25M3 9l9-6 9 6m-1.5 12V10.332A48.36 48.36 0 0 0 12 9.75c-2.551 0-5.056.2-7.5.582V21M3 21h18M12 6.75h.008v.008H12V6.75Z" />
+      </svg>
+    ),
+    iconBg: "bg-emerald-50",
+    cardBorder: "border-emerald-200 hover:border-emerald-600 hover:shadow-md cursor-pointer",
+    active: true,
+    badge: null,
+  },
+  {
     title: "Reports",
     description: "Analytics and performance reports for your practice",
     href: "#",
@@ -65,6 +86,29 @@ const NAV_MODULES = [
 // ─── Sign-out server action ────────────────────────────────────────────────────
 async function handleSignOut() {
   "use server";
+  // Record logout time BEFORE the session is destroyed
+  try {
+    const session = await auth();
+    if (session?.user?.email) {
+      const r = await pool.query(
+        `SELECT user_id FROM sysadmin.user_t WHERE LOWER(user_name) = LOWER($1)`,
+        [session.user.email]
+      );
+      if (r.rows.length > 0) {
+        await pool.query(
+          `UPDATE sysadmin.user_login_log_t
+             SET logout_time = NOW()
+           WHERE log_id = (
+             SELECT log_id FROM sysadmin.user_login_log_t
+             WHERE user_id = $1 AND logout_time IS NULL
+             ORDER BY login_time DESC
+             LIMIT 1
+           )`,
+          [r.rows[0].user_id]
+        );
+      }
+    }
+  } catch { /* non-blocking — never prevent sign-out due to logging */ }
   await signOut({ redirectTo: "/" });
 }
 

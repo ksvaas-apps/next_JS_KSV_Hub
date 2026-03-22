@@ -19,11 +19,18 @@ export async function POST(request: Request) {
       headers['x-hasura-access-key'] = gqlPwd;
     }
 
+    // Add timeout to prevent hanging requests
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
+
     const resp = await fetch(gqlUrl, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
+      signal: controller.signal,
     });
+
+    clearTimeout(timeoutId);
 
     const text = await resp.text();
     // console.log('graphql response status', resp.status);
@@ -31,7 +38,10 @@ export async function POST(request: Request) {
 
     // forward raw response with status so client can inspect
     return new Response(text, { status: resp.status, headers: { 'Content-Type': 'application/json' } });
-  } catch (err) {
+  } catch (err: any) {
+    if (err.name === 'AbortError') {
+      return NextResponse.json({ error: 'GraphQL endpoint timeout' }, { status: 504 });
+    }
     // console.error('proxy error', err);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }

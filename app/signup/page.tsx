@@ -17,8 +17,6 @@ export default function SignupPage() {
   const [caLogo, setCaLogo] = useState<string | null>(null);
 
   const [errors, setErrors] = useState<any>({});
-  const [resetPressed, setResetPressed] = useState(false);
-  const [submitPressed, setSubmitPressed] = useState(false);
 
   // Upload workflow states
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -335,375 +333,344 @@ export default function SignupPage() {
     setStepMessage("");
   };
 
-  return (
-    <div className="min-h-screen flex flex-col bg-emerald-100">
+  // ── step labels for progress bar ──
+  const steps = ["Validate", "Prepare", "Save Record", "Upload Photo", "Upload Resume", "Done"];
 
-      {/* ================= ERROR STATE ================= */}
+  return (
+    <div className="min-h-screen bg-slate-100 flex flex-col">
+
+      {/* Loading overlay */}
       {lovLoading && (
-        <div className="flex items-center justify-center min-h-screen bg-emerald-100">
-          <div className="text-center">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-900 mx-auto mb-4"></div>
-            <p className="text-indigo-900 font-semibold">Loading form data...</p>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-white/80 backdrop-blur-sm">
+          <div className="flex flex-col items-center gap-3">
+            <div className="w-10 h-10 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin" />
+            <p className="text-sm font-semibold text-slate-600">Loading form data…</p>
           </div>
         </div>
       )}
 
       {lovError && (
-        <div className="flex items-center justify-center min-h-screen bg-emerald-100 p-4">
-          <div className="bg-red-50 border-2 border-red-500 rounded-3xl p-10 max-w-md text-center">
-            <h2 className="text-2xl font-bold text-red-600 mb-4">Error Loading Form</h2>
-            <p className="text-red-700 mb-4">
-              {lovError}
-            </p>
-            <p className="text-red-600 text-sm">
-              Please refresh the page or contact support if the problem persists.
-            </p>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-100 p-6">
+          <div className="bg-white border border-red-200 rounded-2xl shadow-lg p-8 max-w-sm text-center">
+            <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
+              <svg className="w-6 h-6 text-red-500" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+              </svg>
+            </div>
+            <h2 className="text-base font-bold text-slate-800 mb-2">Error Loading Form</h2>
+            <p className="text-sm text-slate-500 mb-1">{lovError}</p>
+            <p className="text-xs text-slate-400">Please refresh the page or contact support.</p>
           </div>
         </div>
       )}
 
       {!lovLoading && !lovError && (
-      <>
-
-      {/* ================= HEADER ================= */}
-      <header className="bg-emerald-100 shadow-sm">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
-          {ksvLogo ? (
-            <img src={ksvLogo} className="h-14 object-contain" />
-          ) : (
-            <div className="h-14 w-32 bg-emerald-200 animate-pulse rounded" />
-          )}
-
-          {caLogo ? (
-            <img src={caLogo} className="h-12 object-contain" />
-          ) : (
-            <div className="h-12 w-24 bg-emerald-200 animate-pulse rounded" />
-          )}
-        </div>
-      </header>
-
-      {/* ================= MAIN ================= */}
-      <main className="flex-1 p-8 bg-emerald-100">
-        <div className="max-w-7xl mx-auto bg-emerald-50 rounded-3xl p-10 shadow-md">
-
-          <h2 className="text-2xl font-semibold text-indigo-900 mb-10 text-center">
-            Associate Signup
-          </h2>
-
-          {/* ================= CONFIRMATION MESSAGE ================= */}
-          {confirmationData && (
-            <div className="mb-8 bg-green-50 border-2 border-green-500 rounded-2xl p-6 animate-pulse">
-              <h3 className="text-green-900 font-bold text-lg mb-3">✅ Registration Successful!</h3>
-              <div className="space-y-2 text-green-700">
-                <p>
-                  <strong>Name:</strong> {confirmationData.firstName} {confirmationData.lastName}
-                </p>
-                <p>
-                  <strong>Email:</strong> {confirmationData.email}
-                </p>
-                <p className="bg-green-100 p-3 rounded mt-3 font-mono">
-                  <strong>Application ID:</strong> {confirmationData.intId}
-                </p>
+        <>
+          {/* ── Top bar ── */}
+          <header className="bg-white border-b border-slate-200 shadow-sm px-6 py-2 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              {ksvLogo
+                ? <img src={ksvLogo} alt="KSV" className="h-8 object-contain" />
+                : <div className="h-8 w-24 bg-slate-200 animate-pulse rounded" />}
+              <div className="h-5 w-px bg-slate-300" />
+              <div>
+                <p className="text-xs font-semibold text-slate-400 uppercase tracking-widest">KSV</p>
+                <p className="text-sm font-bold text-slate-800 leading-tight">Associate Signup</p>
               </div>
-              <p className="text-sm text-green-600 mt-4">Form will redirect to Login Page automatically...</p>
             </div>
-          )}
+            {caLogo
+              ? <img src={caLogo} alt="CA" className="h-8 object-contain" />
+              : <div className="h-8 w-20 bg-slate-200 animate-pulse rounded" />}
+          </header>
 
-          <form onSubmit={handleSubmit}>
+          {/* ── Main ── */}
+          <main className="flex-1 flex items-start justify-center py-6 px-4">
+            <div className="w-full max-w-5xl">
 
-            <div className="flex gap-10">
-
-              {/* ================= LEFT ================= */}
-              <div className="flex-[4] space-y-8">
-
-                {/* ROW 1 */}
-                <div className="grid grid-cols-3 gap-6">
-                  <FloatingInput label="First Name *"
-                    value={form.first_name || ""}
-                    onChange={(v: string) => setForm({ ...form, first_name: v })}
-                  />
-                  <FloatingInput label="Middle Name"
-                    value={form.middle_name || ""}
-                    onChange={(v: string) => setForm({ ...form, middle_name: v })}
-                  />
-                  <FloatingInput label="Last Name *"
-                    value={form.last_name || ""}
-                    onChange={(v: string) => setForm({ ...form, last_name: v })}
-                  />
-                </div>
-
-                {/* ROW 2 */}
-                <div className="grid grid-cols-4 gap-6">
-                  <FloatingInput label="Date of Birth *" type="date"
-                    value={form.dob || ""}
-                    onChange={(v: string) => setForm({ ...form, dob: v })}
-                  />
-                  <FloatingSelect label="Gender *"
-                    value={form.gender || ""}
-                    options={genderOptions}
-                    onChange={(v: string) => setForm({ ...form, gender: v })}
-                  />
-                  <FloatingSelect label="Marital Status *"
-                    value={form.marital_status || ""}
-                    options={maritalStatuses}
-                    onChange={(v: string) => setForm({ ...form, marital_status: v })}
-                  />
-                  <FloatingSelect label="Blood Group *"
-                    value={form.blood_group || ""}
-                    options={bloodGroups}
-                    onChange={(v: string) => setForm({ ...form, blood_group: v })}
-                  />
-                </div>
-
-                {/* ROW 3 */}
-                <div className="grid grid-cols-3 gap-6">
-                  <FloatingInput label="PAN *"
-                    value={form.pan || ""}
-                    onChange={(v: string) => setForm({ ...form, pan: v.toUpperCase() })}
-                    onBlur={() => handleValidation("pan", form.pan || "")}
-                    error={errors.pan}
-                  />
-                  <FloatingInput label="Contact No *"
-                    value={form.contact_no || ""}
-                    onChange={(v: string) => setForm({ ...form, contact_no: v })}
-                    onBlur={() => handleValidation("contact_no", form.contact_no || "")}
-                    error={errors.contact_no}
-                  />
-                  <FloatingInput label="Email *" type="email"
-                    value={form.email || ""}
-                    onChange={(v: string) => setForm({ ...form, email: v })}
-                    onBlur={() => handleValidation("email", form.email || "")}
-                    error={errors.email}
-                  />
-                </div>
-
-              </div>
-
-              {/* ================= PHOTO ================= */}
-              <div className="flex-1">
-                <UploadBox
-                  title="Upload Photo"
-                  file={photoFile}
-                  setFile={setPhotoFile}
-                  setPreview={setPhotoPreview}
-                  preview={photoPreview}
-                />
-              </div>
-
-            </div>
-
-            {/* ================= RESUME + BUTTONS ================= */}
-            <div className="mt-12 flex justify-between items-center gap-6">
-
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragResume(true);
-                }}
-                onDragLeave={() => setDragResume(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setDragResume(false);
-                  const file = e.dataTransfer.files?.[0];
-                  if (file) setResumeFile(file);
-                }}
-                className={`flex-1 border-2 border-dashed rounded-2xl p-6 transition ${
-                  dragResume
-                    ? "border-indigo-600 bg-indigo-50"
-                    : "border-emerald-300 bg-emerald-50"
-                }`}
-              >
-                <label htmlFor="resume" className="cursor-pointer flex justify-center text-indigo-900 font-bold">
-                  {resumeFile ? "" :
-                    <>Drag & Drop Resume or Click to Upload <span className="text-red-600 ml-1">*</span></>
-                  }
-                </label>
-
-                {resumeFile && (
-                  <p className="text-green-600 mt-2 font-semibold text-center">
-                    ✔ {resumeFile.name}
-                  </p>
-                )}
-
-                <input
-                  id="resume"
-                  type="file"
-                  accept=".pdf,.doc,.docx"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) setResumeFile(file);
-                  }}
-                />
-              </div>
-
-              <div className="flex gap-4">
-                <button
-                  type="button"
-                  onClick={handleReset}
-                  onMouseDown={() => setResetPressed(true)}
-                  onMouseUp={() => setResetPressed(false)}
-                  onMouseLeave={() => setResetPressed(false)}
-                  disabled={isSubmitting}
-                  className={`px-8 py-3 rounded-full border-2 border-indigo-900 text-indigo-900 hover:bg-indigo-50 transition ${
-                    resetPressed ? "scale-95" : "scale-100"
-                  } ${isSubmitting ? "opacity-50 cursor-not-allowed" : ""}`}
-                  style={{ transform: resetPressed ? "scale(0.95)" : "scale(1)" }}
-                >
-                  Reset
-                </button>
-
-                <button
-                  type="submit"
-                  disabled={!photoFile || !resumeFile || isSubmitting}
-                  onMouseDown={() => setSubmitPressed(true)}
-                  onMouseUp={() => setSubmitPressed(false)}
-                  onMouseLeave={() => setSubmitPressed(false)}
-                  className={`px-10 py-3 rounded-full text-white transition ${
-                    photoFile && resumeFile && !isSubmitting
-                      ? "bg-indigo-900 hover:bg-indigo-800"
-                      : "bg-gray-400 cursor-not-allowed"
-                  }`}
-                  style={{ transform: submitPressed ? "scale(0.95)" : "scale(1)" }}
-                >
-                  {isSubmitting ? "⏳ Processing..." : "Get In"}
-                </button>
-              </div>
-
-            </div>
-
-            {/* ================= PROGRESS AND MESSAGES ================= */}
-
-            {isSubmitting && (
-              <div className="mt-8 space-y-4">
-                <div className="w-full bg-gray-200 rounded-full h-3">
-                  <div
-                    className="bg-indigo-900 h-3 rounded-full transition-all"
-                    style={{ width: `${uploadProgress}%` }}
-                  />
-                </div>
-                <div className="bg-blue-50 border-l-4 border-blue-500 p-4 rounded">
-                  <p className="text-blue-900 font-semibold">
-                    Step {currentStep}/5: {stepMessage}
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {/* ================= ERROR MESSAGES ================= */}
-
-            {submissionError && (
-              <div className="mt-6 bg-red-50 border-2 border-red-500 rounded-2xl p-6">
-                <h3 className="text-red-900 font-bold text-lg mb-3">❌ Error</h3>
-                <p className="text-red-700 mb-3">{submissionError}</p>
-                {missingFields.length > 0 && (
-                  <div>
-                    <p className="text-red-700 font-semibold mb-2">Missing fields:</p>
-                    <ul className="list-disc list-inside text-red-700">
-                      {missingFields.map((field) => (
-                        <li key={field}>{field}</li>
-                      ))}
-                    </ul>
+              {/* ── Success banner ── */}
+              {confirmationData && (
+                <div className="mb-5 bg-emerald-50 border border-emerald-300 rounded-2xl p-5 flex items-start gap-4">
+                  <div className="w-10 h-10 shrink-0 bg-emerald-500 rounded-full flex items-center justify-center">
+                    <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
                   </div>
-                )}
+                  <div>
+                    <p className="text-sm font-bold text-emerald-800">Registration Successful!</p>
+                    <p className="text-xs text-emerald-700 mt-0.5">
+                      {confirmationData.firstName} {confirmationData.lastName} &bull; {confirmationData.email}
+                    </p>
+                    <p className="text-xs font-mono bg-emerald-100 text-emerald-800 inline-block px-2 py-0.5 rounded mt-1">
+                      Application ID: {confirmationData.intId}
+                    </p>
+                    <p className="text-xs text-emerald-600 mt-1">You will be redirected to the login page shortly.</p>
+                  </div>
+                </div>
+              )}
+
+              {/* ── Form card ── */}
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+
+                {/* Card header */}
+                <div className="bg-indigo-700 px-6 py-3 flex items-center gap-2">
+                  <svg className="w-4 h-4 text-indigo-300" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                  </svg>
+                  <h2 className="text-sm font-bold text-white">Personal Information</h2>
+                  <span className="ml-auto text-xs text-indigo-300">Fields marked <span className="text-red-300">*</span> are required</span>
+                </div>
+
+                <form onSubmit={handleSubmit} className="p-6 space-y-5">
+
+                  {/* Rows 1, 2 & 3 with Photo spanning all */}
+                  <div className="flex gap-5 items-stretch">
+                    {/* Left: all field rows stacked */}
+                    <div className="flex-1 space-y-4">
+                      {/* Row 1: Names */}
+                      <div className="grid grid-cols-3 gap-4">
+                        <SField label="First Name" required>
+                          <SInput value={form.first_name || ""} onChange={(v) => setForm({ ...form, first_name: v })} placeholder="First name" />
+                        </SField>
+                        <SField label="Middle Name">
+                          <SInput value={form.middle_name || ""} onChange={(v) => setForm({ ...form, middle_name: v })} placeholder="Middle name" />
+                        </SField>
+                        <SField label="Last Name" required>
+                          <SInput value={form.last_name || ""} onChange={(v) => setForm({ ...form, last_name: v })} placeholder="Last name" />
+                        </SField>
+                      </div>
+
+                      {/* Row 2: DOB + Gender + Marital + Blood */}
+                      <div className="grid grid-cols-4 gap-4">
+                        <SField label="Date of Birth" required>
+                          <SInput type="date" value={form.dob || ""} onChange={(v) => setForm({ ...form, dob: v })} />
+                        </SField>
+                        <SField label="Gender" required>
+                          <SSelect value={form.gender || ""} options={genderOptions} onChange={(v) => setForm({ ...form, gender: v })} />
+                        </SField>
+                        <SField label="Marital Status" required>
+                          <SSelect value={form.marital_status || ""} options={maritalStatuses} onChange={(v) => setForm({ ...form, marital_status: v })} />
+                        </SField>
+                        <SField label="Blood Group" required>
+                          <SSelect value={form.blood_group || ""} options={bloodGroups} onChange={(v) => setForm({ ...form, blood_group: v })} />
+                        </SField>
+                      </div>
+
+                      {/* Row 3: PAN + Contact + Email */}
+                      <div className="grid grid-cols-3 gap-4">
+                        <SField label="PAN" required error={errors.pan}>
+                          <SInput
+                            value={form.pan || ""}
+                            onChange={(v) => setForm({ ...form, pan: v.toUpperCase() })}
+                            onBlur={() => handleValidation("pan", form.pan || "")}
+                            placeholder="AAAAA0000A"
+                            hasError={!!errors.pan}
+                          />
+                        </SField>
+                        <SField label="Contact No" required error={errors.contact_no}>
+                          <SInput
+                            value={form.contact_no || ""}
+                            onChange={(v) => setForm({ ...form, contact_no: v })}
+                            onBlur={() => handleValidation("contact_no", form.contact_no || "")}
+                            placeholder="10-digit mobile"
+                            hasError={!!errors.contact_no}
+                          />
+                        </SField>
+                        <SField label="Email" required error={errors.email}>
+                          <SInput
+                            type="email"
+                            value={form.email || ""}
+                            onChange={(v) => setForm({ ...form, email: v })}
+                            onBlur={() => handleValidation("email", form.email || "")}
+                            placeholder="you@example.com"
+                            hasError={!!errors.email}
+                          />
+                        </SField>
+                      </div>
+                    </div>
+
+                    {/* Photo: spans all 3 rows */}
+                    <div className="w-36 shrink-0">
+                      <SField label="Photo" required>
+                        <PhotoUpload file={photoFile} setFile={setPhotoFile} setPreview={setPhotoPreview} preview={photoPreview} fullHeight />
+                      </SField>
+                    </div>
+                  </div>
+
+                  {/* Divider */}
+                  <div className="border-t border-slate-100 pt-4">
+                    <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-3">Documents</p>
+                    <div className="flex gap-4 items-stretch">
+                      {/* Resume drop zone */}
+                      <div
+                        onDragOver={(e) => { e.preventDefault(); setDragResume(true); }}
+                        onDragLeave={() => setDragResume(false)}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          setDragResume(false);
+                          const file = e.dataTransfer.files?.[0];
+                          if (file) setResumeFile(file);
+                        }}
+                        className={`flex-1 border-2 border-dashed rounded-xl flex flex-col items-center justify-center py-4 px-3 transition cursor-pointer
+                          ${dragResume ? "border-indigo-500 bg-indigo-50" : resumeFile ? "border-emerald-400 bg-emerald-50" : "border-slate-300 bg-slate-50"}`}
+                      >
+                        <label htmlFor="resume-input" className="cursor-pointer flex flex-col items-center gap-1.5 text-center">
+                          {resumeFile ? (
+                            <>
+                              <svg className="w-6 h-6 text-emerald-500" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                              </svg>
+                              <span className="text-xs font-semibold text-emerald-700">{resumeFile.name}</span>
+                              <span className="text-xs text-emerald-500">Resume ready</span>
+                            </>
+                          ) : (
+                            <>
+                              <svg className="w-6 h-6 text-slate-400" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m.75 12l3 3m0 0l3-3m-3 3v-6m-1.5-9H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
+                              </svg>
+                              <span className="text-xs font-semibold text-slate-600">
+                                Resume <span className="text-red-500">*</span>
+                              </span>
+                              <span className="text-xs text-slate-400">Drag & drop or click — PDF / DOC</span>
+                            </>
+                          )}
+                        </label>
+                        <input id="resume-input" type="file" accept=".pdf,.doc,.docx" className="hidden"
+                          onChange={(e) => { const f = e.target.files?.[0]; if (f) setResumeFile(f); }} />
+                      </div>
+
+                      {/* Action buttons */}
+                      <div className="flex flex-col justify-center gap-2 shrink-0">
+                        <button
+                          type="submit"
+                          disabled={!photoFile || !resumeFile || isSubmitting}
+                          className={`px-6 py-2 rounded-xl text-sm font-bold text-white transition
+                            ${photoFile && resumeFile && !isSubmitting
+                              ? "bg-indigo-700 hover:bg-indigo-800 active:scale-95"
+                              : "bg-slate-300 cursor-not-allowed"}`}
+                        >
+                          {isSubmitting ? "Processing…" : "Submit"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleReset}
+                          disabled={isSubmitting}
+                          className="px-6 py-2 rounded-xl text-sm font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 transition active:scale-95 disabled:opacity-50"
+                        >
+                          Reset
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Progress bar */}
+                  {isSubmitting && (
+                    <div className="space-y-2 pt-2">
+                      <div className="flex items-center justify-between mb-1">
+                        {steps.map((s, i) => (
+                          <div key={i} className="flex flex-col items-center gap-1 flex-1">
+                            <div className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold transition
+                              ${i < currentStep ? "bg-emerald-500 text-white" : i === currentStep ? "bg-indigo-600 text-white ring-2 ring-indigo-300" : "bg-slate-200 text-slate-400"}`}>
+                              {i < currentStep
+                                ? <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
+                                : i + 1}
+                            </div>
+                            <span className="text-xs text-slate-400 hidden sm:block">{s}</span>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="w-full bg-slate-200 rounded-full h-1.5">
+                        <div className="bg-indigo-600 h-1.5 rounded-full transition-all" style={{ width: `${uploadProgress}%` }} />
+                      </div>
+                      <p className="text-xs text-slate-500 text-center">{stepMessage}</p>
+                    </div>
+                  )}
+
+                  {/* Error panel */}
+                  {submissionError && (
+                    <div className="bg-red-50 border border-red-200 rounded-xl p-4">
+                      <p className="text-sm font-semibold text-red-700 mb-1">Could not submit</p>
+                      <p className="text-xs text-red-600 mb-2">{submissionError}</p>
+                      {missingFields.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {missingFields.map((f) => (
+                            <span key={f} className="bg-red-100 text-red-700 text-xs font-medium px-2 py-0.5 rounded-full">{f}</span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                </form>
               </div>
-            )}
+            </div>
+          </main>
 
-          </form>
-        </div>
-      </main>
-
-      {/* ================= FOOTER ================= */}
-      <footer className="bg-emerald-100 text-center py-4 text-sm">
-        © {new Date().getFullYear()} KSV Associates. All Rights Reserved.
-      </footer>
-
-      </>
+          {/* ── Footer ── */}
+          <footer className="text-center py-3 text-xs text-slate-400 border-t border-slate-200 bg-white">
+            © {new Date().getFullYear()} KSV Associates. All Rights Reserved.
+          </footer>
+        </>
       )}
     </div>
   );
 }
 
-/* ================= FLOATING INPUT ================= */
-
-function FloatingInput({ label, value, onChange, type = "text", onBlur, error }: any) {
-  const hasAsterisk = label?.includes("*");
-  const labelText = label?.replace("*", "").trim() || "";
-  
+/* ─── SField ──────────────────────────────────────────────────────────────── */
+function SField({ label, required, error, children }: { label: string; required?: boolean; error?: string; children: React.ReactNode }) {
   return (
-    <div className="relative">
-      <input
-        type={type}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onBlur={onBlur}
-        placeholder=" "
-        className={`peer w-full border rounded-lg px-3 pt-5 pb-2 bg-white text-indigo-900 focus:ring-2 focus:outline-none transition ${
-          error
-            ? "border-red-500 focus:ring-red-400"
-            : "border-gray-300 focus:ring-indigo-400"
-        }`}
-      />
-      <label className="absolute left-3 top-2 text-indigo-900 font-bold text-sm transition-all
-        peer-placeholder-shown:top-4
-        peer-placeholder-shown:text-base
-        peer-placeholder-shown:text-indigo-900
-        peer-focus:top-2
-        peer-focus:text-sm
-        peer-focus:text-indigo-900">
-        {labelText}
-        {hasAsterisk && <span className="text-red-600 font-bold ml-0.5">*</span>}
+    <div>
+      <label className="block text-xs font-semibold text-slate-500 mb-0.5">
+        {label}{required && <span className="text-red-500 ml-0.5">*</span>}
       </label>
-      {error && (
-        <p className="text-red-500 text-xs mt-1">{error}</p>
-      )}
+      {children}
+      {error && <p className="text-xs text-red-500 mt-0.5">{error}</p>}
     </div>
   );
 }
 
-/* ================= FLOATING SELECT ================= */
-
-function FloatingSelect({ label, value, onChange, options }: any) {
-  const hasAsterisk = label?.includes("*");
-  const labelText = label?.replace("*", "").trim() || "";
-  
+/* ─── SInput ──────────────────────────────────────────────────────────────── */
+function SInput({ value, onChange, type = "text", placeholder, onBlur, hasError }: {
+  value: string; onChange: (v: string) => void; type?: string; placeholder?: string; onBlur?: () => void; hasError?: boolean;
+}) {
   return (
-    <div className="relative">
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="peer w-full border border-gray-300 rounded-lg px-3 pt-5 pb-2 bg-white text-indigo-900 focus:ring-2 focus:ring-indigo-400 focus:outline-none"
-      >
-        <option value=""></option>
-        {options.map((opt: any) => {
-          // Handle both string format and object format
-          const isObject = typeof opt === "object" && opt.label && opt.value;
-          const optValue = isObject ? opt.value : opt;
-          const optLabel = isObject ? opt.label : opt;
-          
-          return (
-            <option key={optValue} value={optValue}>
-              {optLabel}
-            </option>
-          );
-        })}
-      </select>
-      <label className="absolute left-3 top-2 text-indigo-900 font-bold text-sm">
-        {labelText}
-        {hasAsterisk && <span className="text-red-600 font-bold ml-0.5">*</span>}
-      </label>
-    </div>
+    <input
+      type={type}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onBlur={onBlur}
+      placeholder={placeholder}
+      className={`w-full text-xs border rounded-lg px-2.5 py-1.5 text-slate-800 bg-white focus:outline-none focus:ring-2 transition
+        ${hasError ? "border-red-400 focus:ring-red-300" : "border-slate-300 focus:ring-indigo-400"}`}
+    />
   );
 }
 
-/* ================= DRAG & DROP UPLOAD ================= */
+/* ─── SSelect ─────────────────────────────────────────────────────────────── */
+function SSelect({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: any[] }) {
+  return (
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 transition"
+    >
+      <option value="">— Select —</option>
+      {options.map((opt: any) => {
+        const isObject = typeof opt === "object" && opt.label && opt.value;
+        const optValue = isObject ? opt.value : opt;
+        const optLabel = isObject ? opt.label : opt;
+        return <option key={optValue} value={optValue}>{optLabel}</option>;
+      })}
+    </select>
+  );
+}
 
-function UploadBox({ title, file, setFile, setPreview, preview }: any) {
+/* ─── PhotoUpload ─────────────────────────────────────────────────────────── */
+function PhotoUpload({ file, setFile, setPreview, preview, fullHeight }: { file: File | null; setFile: (f: File) => void; setPreview: (s: string) => void; preview: string | null; fullHeight?: boolean; }) {
   const [dragging, setDragging] = useState(false);
 
   const handleFile = (f: File) => {
     setFile(f);
-    if (f.type.startsWith("image/") && setPreview) {
+    if (f.type.startsWith("image/")) {
       const reader = new FileReader();
       reader.onload = () => setPreview(reader.result as string);
       reader.readAsDataURL(f);
@@ -714,45 +681,26 @@ function UploadBox({ title, file, setFile, setPreview, preview }: any) {
     <div
       onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
       onDragLeave={() => setDragging(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        setDragging(false);
-        if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
-      }}
-      className={`border-2 border-dashed rounded-2xl p-4 text-center cursor-pointer transition 
-        ${dragging ? "border-indigo-600 bg-indigo-50" : "border-emerald-300 bg-emerald-50"}`}
+      onDrop={(e) => { e.preventDefault(); setDragging(false); if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]); }}
+      className={`border-2 border-dashed rounded-xl overflow-hidden transition cursor-pointer h-full
+        ${dragging ? "border-indigo-500" : preview ? "border-emerald-400" : "border-slate-300"}`}
     >
-      <input
-        type="file"
-        className="hidden"  
-        id={title}
-        accept={title.includes("Photo") ? "image/*" : ".pdf,.doc,.docx"}
-        onChange={(e) => {
-          if (e.target.files?.[0]) handleFile(e.target.files[0]);
-        }}
-      />
-
-      <label htmlFor={title} className="cursor-pointer block">
-
+      <label htmlFor="photo-upload" className="cursor-pointer flex flex-col h-full">
         {preview ? (
-          <img
-            src={preview}
-            className="w-full h-40 object-cover rounded-xl border mb-3"
-          />
+          <img src={preview} alt="Photo preview" className={`w-full object-cover ${fullHeight ? "flex-1" : "h-28"}`} />
         ) : (
-          <p className="font-semibold text-indigo-900">{title} <span className="text-red-600">*</span></p>
+          <div className={`flex flex-col items-center justify-center bg-slate-50 gap-1.5 px-2 text-center ${fullHeight ? "flex-1" : "h-28"}`}>
+            <svg className="w-6 h-6 text-slate-400" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6.827 6.175A2.31 2.31 0 015.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 00-1.134-.175 2.31 2.31 0 01-1.64-1.055l-.822-1.316a2.192 2.192 0 00-1.736-1.039 48.774 48.774 0 00-5.232 0 2.192 2.192 0 00-1.736 1.039l-.821 1.316z" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 12.75a4.5 4.5 0 11-9 0 4.5 4.5 0 019 0zM18.75 10.5h.008v.008h-.008V10.5z" />
+            </svg>
+            <span className="text-xs text-slate-500 leading-tight">Click or drop photo</span>
+          </div>
         )}
-
-        <p className="text-sm text-indigo-900 font-medium mt-2">
-          Drag & Drop or Click
-        </p>
-
-        {file && (
-          <p className="text-green-600 mt-2 font-semibold">
-            ✔ {file.name}
-          </p>
-        )}
+        {file && <p className="text-center text-xs text-emerald-600 bg-emerald-50 py-1 truncate px-1">{file.name}</p>}
       </label>
+      <input id="photo-upload" type="file" accept="image/*" className="hidden"
+        onChange={(e) => { if (e.target.files?.[0]) handleFile(e.target.files[0]); }} />
     </div>
   );
 }

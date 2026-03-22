@@ -1,10 +1,14 @@
 "use client";
 
 import { useState, useEffect, useRef, useMemo } from "react";
+import { useSession } from "next-auth/react";
 import { useLOV } from "@/app/hooks/useLOV";
 import { useFlowsApi } from "@/app/hooks/useFlowsApi";
 
 export default function MailsPage() {
+  // ===== NextAuth Session =====
+  const { data: session } = useSession();
+
   const [ksvLogo, setKsvLogo] = useState<string | null>(null);
   const [caLogo, setCaLogo] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"my-mails" | "team-mails" | "unread-mails" | "advanced-search">("my-mails");
@@ -2385,28 +2389,40 @@ export default function MailsPage() {
   };
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-emerald-100">
+    <div className="h-full w-full flex flex-col bg-gradient-to-br from-gray-50 via-white to-gray-100 overflow-hidden">
 
-      {/* ================= HEADER ================= */}
-      <header className="bg-emerald-100 shadow-sm">
-        <div className="w-full px-6 py-4 flex justify-between items-center">
-          {ksvLogo ? (
-            <img src={ksvLogo} className="h-14 object-contain" />
-          ) : (
-            <div className="h-14 w-32 bg-emerald-200 animate-pulse rounded" />
-          )}
+      {/* ================= MODERN STICKY HEADER ================= */}
+      <header className="sticky top-0 z-40 bg-white/80 backdrop-blur-xl border-b border-gray-200 shadow-sm flex-shrink-0">
+        <div className="w-full px-8 py-4 flex justify-between items-center">
+          <div className="flex items-center gap-3">
+            {ksvLogo ? (
+              <img src={ksvLogo} className="h-8 object-contain" />
+            ) : (
+              <div className="h-8 w-32 bg-gradient-to-r from-indigo-200 to-emerald-200 animate-pulse rounded" />
+            )}
+            <div>
+              <h1 className="text-lg font-bold bg-gradient-to-r from-indigo-900 to-indigo-700 bg-clip-text text-transparent">Mails Management</h1>
+              <p className="text-xs text-gray-500">Manage client communications</p>
+            </div>
+          </div>
 
-          {caLogo ? (
-            <img src={caLogo} className="h-12 object-contain" />
-          ) : (
-            <div className="h-12 w-24 bg-emerald-200 animate-pulse rounded" />
-          )}
+          <div className="flex items-center gap-4">
+            <div className="text-right">
+              <p className="text-sm font-semibold text-gray-900">{session?.user?.name || "User"}</p>
+              <p className="text-xs text-gray-500">Logged in</p>
+            </div>
+            {caLogo ? (
+              <img src={caLogo} className="h-8 object-contain" />
+            ) : (
+              <div className="h-8 w-24 bg-gradient-to-r from-indigo-200 to-emerald-200 animate-pulse rounded" />
+            )}
+          </div>
         </div>
       </header>
 
       {/* ================= MAIN ================= */}
-      <main className="flex-1 p-8 bg-emerald-100">
-        <div className="w-full h-full bg-emerald-50 rounded-3xl p-10 shadow-md">
+      <main className="flex-1 overflow-y-auto p-8 bg-emerald-100">
+        <div className="bg-white rounded-3xl p-10 shadow-sm border border-gray-200">
 
           <h2 className="text-2xl font-semibold text-indigo-900 mb-10 text-center">
             Mails Management
@@ -2420,9 +2436,9 @@ export default function MailsPage() {
                 <div className="flex gap-3 items-center">
                   <button
                     onClick={() => setViewMode("my-mails")}
-                    className={`px-6 py-2 rounded-lg font-medium transition ${
+                    className={`px-6 py-2 rounded-xl font-medium transition ${
                       viewMode === "my-mails"
-                        ? "bg-indigo-900 text-white"
+                        ? "bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 transition-all"
                         : "bg-gray-100 text-indigo-900 hover:bg-gray-200"
                     }`}
                   >
@@ -2431,9 +2447,9 @@ export default function MailsPage() {
 
                   <button
                     onClick={() => setViewMode("team-mails")}
-                    className={`px-6 py-2 rounded-lg font-medium transition ${
+                    className={`px-6 py-2 rounded-xl font-medium transition ${
                       viewMode === "team-mails"
-                        ? "bg-indigo-900 text-white"
+                        ? "bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 transition-all"
                         : "bg-gray-100 text-indigo-900 hover:bg-gray-200"
                     }`}
                   >
@@ -2442,9 +2458,9 @@ export default function MailsPage() {
 
                   <button
                     onClick={() => setViewMode("unread-mails")}
-                    className={`px-6 py-2 rounded-lg font-medium transition ${
+                    className={`px-6 py-2 rounded-xl font-medium transition ${
                       viewMode === "unread-mails"
-                        ? "bg-indigo-900 text-white"
+                        ? "bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 transition-all"
                         : "bg-gray-100 text-indigo-900 hover:bg-gray-200"
                     }`}
                   >
@@ -2453,9 +2469,9 @@ export default function MailsPage() {
 
                   <button
                     onClick={() => setViewMode("advanced-search")}
-                    className={`px-6 py-2 rounded-lg font-medium transition ${
+                    className={`px-6 py-2 rounded-xl font-medium transition ${
                       viewMode === "advanced-search"
-                        ? "bg-indigo-900 text-white"
+                        ? "bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 transition-all"
                         : "bg-gray-100 text-indigo-900 hover:bg-gray-200"
                     }`}
                   >
@@ -2465,7 +2481,7 @@ export default function MailsPage() {
 
                 <button
                   onClick={() => setShowComposeModal(true)}
-                  className="px-6 py-2 rounded-lg font-medium transition bg-blue-600 text-white hover:bg-blue-700 flex items-center gap-2"
+                  className="px-6 py-2 rounded-xl font-medium transition bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 transition-all flex items-center gap-2"
                 >
                   <span>✉️</span> Compose New Mail
                 </button>
@@ -2473,13 +2489,13 @@ export default function MailsPage() {
 
               {/* ================= FILTERS ================= */}
               {(viewMode === "my-mails" || viewMode === "team-mails" || viewMode === "advanced-search") && (
-              <div className="mb-8 flex gap-4 items-center justify-between">
-                <div className="flex gap-4">
+              <div className="mb-8 flex flex-wrap gap-4 items-center">
+                <div className="flex flex-wrap gap-4">
             {/* STATUS MULTI-SELECT */}
-            <div className="relative w-64" ref={statusDropdownRef}>
+            <div className="relative flex-1 min-w-56" ref={statusDropdownRef}>
               <button
                 onClick={() => setStatusDropdownOpen(!statusDropdownOpen)}
-                className="w-full px-6 py-2 rounded-lg font-medium transition bg-transparent border-2 border-indigo-900 text-indigo-900 hover:bg-indigo-50 flex items-center gap-2"
+                className="w-full px-6 py-2 rounded-xl font-medium transition bg-transparent border-2 border-gray-200 text-indigo-900 hover:bg-gray-50 flex items-center gap-2"
               >
                 Status {selectedStatus.length > 0 && `(${selectedStatus.length})`}
                 <svg
@@ -2495,7 +2511,7 @@ export default function MailsPage() {
               </button>
 
               {statusDropdownOpen && (
-                <div className="absolute left-0 mt-2 w-64 bg-white border-2 border-indigo-900 rounded-lg shadow-lg z-10">
+                <div className="absolute left-0 mt-2 w-64 bg-white/80 backdrop-blur border-2 border-gray-200 rounded-xl shadow-lg z-10">
                   <div className="p-4 space-y-2 max-h-64 overflow-y-auto">
                     {distinctStatuses.length === 0 ? (
                       <p className="text-gray-500 text-sm">No status values available</p>
@@ -2559,14 +2575,14 @@ export default function MailsPage() {
             </div>
 
             {/* ================= SUB STATUS MULTI-SELECT ================= */}
-            <div className="relative w-64" ref={subStatusDropdownRef}>
+            <div className="relative flex-1 min-w-56" ref={subStatusDropdownRef}>
               <button
                 onClick={() => setSubStatusDropdownOpen(!subStatusDropdownOpen)}
                 disabled={selectedStatus.length === 0}
-                className={`w-full px-6 py-2 rounded-lg font-medium transition flex items-center gap-2 ${
+                className={`w-full px-6 py-2 rounded-xl font-medium transition flex items-center gap-2 ${
                   selectedStatus.length === 0
-                    ? "bg-transparent text-gray-500 cursor-not-allowed border-2 border-gray-300"
-                    : "bg-transparent border-2 border-indigo-900 text-indigo-900 hover:bg-indigo-50"
+                    ? "bg-transparent text-gray-500 cursor-not-allowed border-2 border-gray-200"
+                    : "bg-transparent border-2 border-gray-200 text-indigo-900 hover:bg-gray-50"
                 }`}
               >
                 Sub Status {selectedSubStatus.length > 0 && `(${selectedSubStatus.length})`}
@@ -2583,7 +2599,7 @@ export default function MailsPage() {
               </button>
 
               {subStatusDropdownOpen && selectedStatus.length > 0 && (
-                <div className="absolute left-0 mt-2 w-64 bg-white border-2 border-indigo-900 rounded-lg shadow-lg z-10">
+                <div className="absolute left-0 mt-2 w-64 bg-white/80 backdrop-blur border-2 border-gray-200 rounded-xl shadow-lg z-10">
                   <div className="p-4 space-y-2 max-h-64 overflow-y-auto">
                     {filteredMailStatuses.length === 0 ? (
                       <p className="text-gray-500 text-sm">No sub status values available</p>
@@ -2648,14 +2664,14 @@ export default function MailsPage() {
             </div>
 
             {/* ================= ASSIGNED TO MULTI-SELECT ================= */}
-            <div className="relative w-72" ref={assignedToDropdownRef}>
+            <div className="relative flex-1 min-w-56" ref={assignedToDropdownRef}>
               <button
                 onClick={() => setAssignedToDropdownOpen(!assignedToDropdownOpen)}
                 disabled={assignedToLoading}
-                className={`w-full px-6 py-2 rounded-lg font-medium transition flex items-center gap-2 ${
+                className={`w-full px-6 py-2 rounded-xl font-medium transition flex items-center gap-2 ${
                   assignedToLoading
-                    ? "bg-transparent text-gray-500 cursor-not-allowed border-2 border-gray-300"
-                    : "bg-transparent border-2 border-indigo-900 text-indigo-900 hover:bg-indigo-50"
+                    ? "bg-transparent text-gray-500 cursor-not-allowed border-2 border-gray-200"
+                    : "bg-transparent border-2 border-gray-200 text-indigo-900 hover:bg-gray-50"
                 }`}
               >
                 Assigned To {selectedAssignedTo.length > 0 && `(${selectedAssignedTo.length})`}
@@ -2672,7 +2688,7 @@ export default function MailsPage() {
               </button>
 
               {assignedToDropdownOpen && !assignedToLoading && (
-                <div className="absolute left-0 mt-2 w-80 bg-white border-2 border-indigo-900 rounded-lg shadow-lg z-10">
+                <div className="absolute left-0 mt-2 w-80 bg-white/80 backdrop-blur border-2 border-gray-200 rounded-xl shadow-lg z-10">
                   <div className="p-4 space-y-2 max-h-64 overflow-y-auto">
                     {assignedToData.length === 0 ? (
                       <p className="text-gray-500 text-sm">No employees available</p>
@@ -2742,36 +2758,36 @@ export default function MailsPage() {
             </div>
                 </div>
 
-            {/* Multi-Select Mode Toggle */}
-            <button
-              onClick={toggleMultiSelectMode}
-              className={`px-4 py-2 rounded-lg font-medium transition flex items-center gap-2 relative ${
-                multiSelectMode
-                  ? "bg-indigo-900 text-white hover:bg-indigo-800"
-                  : "bg-transparent border-2 border-indigo-900 text-indigo-900 hover:bg-indigo-50"
-              }`}
-            >
-              <input
-                type="checkbox"
-                checked={multiSelectMode}
-                onChange={() => {}}
-                className="w-5 h-5 cursor-pointer accent-white"
-              />
-              Multi-Select Mode
-              {selectedMailIds.size > 0 && (
-                <span className="absolute -top-2 -right-2 bg-red-600 text-white text-xs rounded-full h-5 w-5 flex items-center justify-center font-bold">
-                  {selectedMailIds.size}
-                </span>
+                {/* Multi-Select Mode Toggle */}
+                <button
+                  onClick={toggleMultiSelectMode}
+                  className={`px-4 py-2 rounded-xl font-medium transition flex items-center gap-2 relative flex-shrink-0 ${
+                    multiSelectMode
+                      ? "bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 transition-all"
+                      : "bg-transparent border-2 border-gray-200 text-indigo-900 hover:bg-gray-50"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={multiSelectMode}
+                    onChange={() => {}}
+                    className="w-5 h-5 cursor-pointer accent-white"
+                  />
+                  Multi-Select Mode
+                  {selectedMailIds.size > 0 && (
+                    <span className="absolute -top-2 -right-2 bg-red-600 text-white text-xs rounded-full h-5 w-5 flex items-center justify-center font-bold">
+                      {selectedMailIds.size}
+                    </span>
+                  )}
+                </button>
+              </div>
               )}
-            </button>
-          </div>
-          )}
 
           {/* ================= MAILS TABLE ================= */}
           {mailsLoading && (
             <div className="flex items-center justify-center py-12">
               <div className="text-center">
-                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-900 mx-auto mb-4"></div>
+                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mx-auto mb-4"></div>
                 <p className="text-indigo-900 font-semibold">Loading mails...</p>
               </div>
             </div>
@@ -2788,7 +2804,7 @@ export default function MailsPage() {
             <div>
               {/* Bulk Actions Toolbar - Show when multi-select ON and mails selected */}
               {multiSelectMode && selectedMailIds.size > 0 && (
-                <div className="mb-4 p-4 bg-indigo-50 border-2 border-indigo-900 rounded-lg flex items-center justify-between">
+                <div className="mb-4 p-4 bg-indigo-50 border-2 border-indigo-200 rounded-xl flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <span className="font-semibold text-indigo-900">
                       {selectedMailIds.size} {selectedMailIds.size === 1 ? 'mail' : 'mails'} selected
@@ -2804,10 +2820,10 @@ export default function MailsPage() {
                       onClick={openBulkCreateTaskModal}
                       disabled={hasInvalidMailStatus()}
                       title={hasInvalidMailStatus() ? `${getInvalidMailCount()} mail(s) with "Task Created" or "Task Updated" status cannot create task` : "Create task for selected mails"}
-                      className={`px-4 py-2 rounded-lg font-medium transition ${
+                      className={`px-4 py-2 rounded-xl font-medium transition ${
                         hasInvalidMailStatus()
                           ? 'bg-gray-400 text-white cursor-not-allowed opacity-60'
-                          : 'bg-blue-600 text-white hover:bg-blue-700'
+                          : 'bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 transition-all'
                       }`}
                     >
                       ✓ Create Task
@@ -2816,17 +2832,17 @@ export default function MailsPage() {
                       onClick={openBulkUpdateTaskModal}
                       disabled={hasInvalidMailStatus()}
                       title={hasInvalidMailStatus() ? `${getInvalidMailCount()} mail(s) with "Task Created" or "Task Updated" status cannot update task` : "Update task for selected mails"}
-                      className={`px-4 py-2 rounded-lg font-medium transition ${
+                      className={`px-4 py-2 rounded-xl font-medium transition ${
                         hasInvalidMailStatus()
                           ? 'bg-gray-400 text-white cursor-not-allowed opacity-60'
-                          : 'bg-purple-600 text-white hover:bg-purple-700'
+                          : 'bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 transition-all'
                       }`}
                     >
                       📋 Update Task
                     </button>
                     <button
                       onClick={openBulkInternalUpdateModal}
-                      className="px-4 py-2 rounded-lg font-medium transition bg-emerald-600 text-white hover:bg-emerald-700"
+                      className="px-4 py-2 rounded-xl font-medium transition bg-emerald-200 text-indigo-900 hover:bg-emerald-300"
                       title="Post internal update to selected mails (allowed for all statuses)"
                     >
                       📝 Internal Update
@@ -2835,7 +2851,7 @@ export default function MailsPage() {
                       onClick={submitBulkMarkAsSpam}
                       disabled={hasInvalidMailStatus()}
                       title={hasInvalidMailStatus() ? `${getInvalidMailCount()} mail(s) with "Task Created" or "Task Updated" status cannot mark as spam` : "Mark selected mails as spam"}
-                      className={`px-4 py-2 rounded-lg font-medium transition ${
+                      className={`px-4 py-2 rounded-xl font-medium transition ${
                         hasInvalidMailStatus()
                           ? 'bg-gray-400 text-white cursor-not-allowed opacity-60'
                           : 'bg-red-600 text-white hover:bg-red-700'
@@ -2845,7 +2861,7 @@ export default function MailsPage() {
                     </button>
                     <button
                       onClick={handleDeselectAll}
-                      className="px-4 py-2 rounded-lg font-medium transition bg-gray-300 text-indigo-900 hover:bg-gray-400"
+                      className="px-4 py-2 rounded-xl font-medium transition bg-gray-300 text-indigo-900 hover:bg-gray-400"
                     >
                       ✕ Deselect All
                     </button>
@@ -2864,7 +2880,7 @@ export default function MailsPage() {
                       placeholder="Search by From, To, Subject, Assigned To, Status..."
                       value={searchText}
                       onChange={(e) => setSearchText(e.target.value)}
-                      className="w-full px-4 py-2 pr-10 border-2 border-indigo-900 rounded-lg text-indigo-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-white"
+                      className="w-full px-4 py-2 pr-10 border-2 border-gray-200 rounded-xl text-indigo-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-0 bg-white"
                     />
                     {searchText && (
                       <button
@@ -2876,7 +2892,7 @@ export default function MailsPage() {
                       </button>
                     )}
                   </div>
-                  <label className="flex items-center gap-2 px-4 py-2 border-2 border-indigo-900 rounded-lg cursor-pointer bg-white hover:bg-indigo-50 transition">
+                  <label className="flex items-center gap-2 px-4 py-2 border-2 border-gray-200 rounded-xl cursor-pointer bg-white hover:bg-gray-50 transition">
                     <input
                       type="checkbox"
                       checked={hasAttachmentsOnly}
@@ -2888,16 +2904,16 @@ export default function MailsPage() {
                 </div>
               </div>
               {filteredMails.length === 0 ? (
-                <div className="text-center py-12 bg-white rounded-lg border-2 border-gray-200">
+                <div className="text-center py-12 bg-white rounded-xl border-2 border-gray-200">
                   <p className="text-gray-500 text-lg">No mails found</p>
                 </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full border-collapse">
                     <thead>
-                      <tr className="bg-indigo-900 text-white">
+                      <tr className="bg-gradient-to-r from-indigo-600 to-indigo-700 text-white">
                         {multiSelectMode && (
-                          <th className="px-4 py-3 text-center font-semibold border border-indigo-800 whitespace-nowrap">
+                          <th className="px-4 py-3 text-center font-semibold border border-indigo-700 whitespace-nowrap">
                             <input
                               type="checkbox"
                               checked={selectedMailIds.size === filteredMails.length && filteredMails.length > 0}
@@ -2913,13 +2929,13 @@ export default function MailsPage() {
                             />
                           </th>
                         )}
-                        <th className="px-6 py-3 text-left font-semibold border border-indigo-800 whitespace-nowrap">From</th>
-                        <th className="px-6 py-3 text-left font-semibold border border-indigo-800 whitespace-nowrap">To</th>
-                        <th className="px-6 py-3 text-left font-semibold border border-indigo-800 whitespace-nowrap">Subject</th>
-                        <th className="px-6 py-3 text-left font-semibold border border-indigo-800 whitespace-nowrap">Received At</th>
-                        <th className="px-6 py-3 text-left font-semibold border border-indigo-800 whitespace-nowrap">Assigned To</th>
-                        <th className="px-6 py-3 text-left font-semibold border border-indigo-800 whitespace-nowrap">Status</th>
-                        <th className="px-6 py-3 text-center font-semibold border border-indigo-800 whitespace-nowrap">Attachments</th>
+                        <th className="px-6 py-3 text-left font-semibold border border-indigo-700 whitespace-nowrap">From</th>
+                        <th className="px-6 py-3 text-left font-semibold border border-indigo-700 whitespace-nowrap">To</th>
+                        <th className="px-6 py-3 text-left font-semibold border border-indigo-700 whitespace-nowrap">Subject</th>
+                        <th className="px-6 py-3 text-left font-semibold border border-indigo-700 whitespace-nowrap">Received At</th>
+                        <th className="px-6 py-3 text-left font-semibold border border-indigo-700 whitespace-nowrap">Assigned To</th>
+                        <th className="px-6 py-3 text-left font-semibold border border-indigo-700 whitespace-nowrap">Status</th>
+                        <th className="px-6 py-3 text-center font-semibold border border-indigo-700 whitespace-nowrap">Attachments</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2996,13 +3012,13 @@ export default function MailsPage() {
                   <>
                     <button
                       onClick={openCreateTaskModal}
-                      className="px-6 py-2 rounded-lg font-medium transition bg-blue-600 text-white hover:bg-blue-700"
+                      className="px-6 py-2 rounded-xl font-medium transition bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 transition-all"
                     >
                       ✓ Create Task
                     </button>
                     <button
                       onClick={() => setShowTaskUpdateModal(true)}
-                      className="px-6 py-2 rounded-lg font-medium transition bg-purple-600 text-white hover:bg-purple-700"
+                      className="px-6 py-2 rounded-xl font-medium transition bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 transition-all"
                     >
                       📋 Task Update
                     </button>
@@ -3010,13 +3026,13 @@ export default function MailsPage() {
                 )}
                 <button
                   onClick={() => setShowUpdateModal(true)}
-                  className="px-6 py-2 rounded-lg font-medium transition bg-emerald-600 text-white hover:bg-emerald-700"
+                  className="px-6 py-2 rounded-xl font-medium transition bg-emerald-200 text-indigo-900 hover:bg-emerald-300"
                 >
                   📝 Internal Update
                 </button>
                 <button
                   onClick={() => setShowReplyModal(true)}
-                  className="px-6 py-2 rounded-lg font-medium transition bg-cyan-600 text-white hover:bg-cyan-700"
+                  className="px-6 py-2 rounded-xl font-medium transition bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 transition-all"
                 >
                   ↩️ Reply
                 </button>
@@ -3026,7 +3042,7 @@ export default function MailsPage() {
                       setShowAttachmentsModal(true);
                       fetchAttachments(selectedMailDetail.message_id);
                     }}
-                    className="px-6 py-2 rounded-lg font-medium transition bg-orange-600 text-white hover:bg-orange-700"
+                    className="px-6 py-2 rounded-xl font-medium transition bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 transition-all"
                   >
                     📎 View Attachments
                   </button>
@@ -3037,7 +3053,7 @@ export default function MailsPage() {
                     setSelectedMailDetail(null);
                     setMailDetailError(null);
                   }}
-                  className="px-6 py-2 rounded-lg font-medium transition bg-indigo-900 text-white hover:bg-indigo-800"
+                  className="px-6 py-2 rounded-xl font-medium transition bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 transition-all"
                 >
                   ← View Mail List
                 </button>
@@ -3052,7 +3068,7 @@ export default function MailsPage() {
                   {mailDetailLoading && (
                     <div className="flex items-center justify-center py-12">
                       <div className="text-center">
-                        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-900 mx-auto mb-4"></div>
+                        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mx-auto mb-4"></div>
                         <p className="text-indigo-900 font-semibold">Loading mail details...</p>
                       </div>
                     </div>
@@ -3125,42 +3141,28 @@ export default function MailsPage() {
                       {/* Assigned To and Status in same line */}
                       <div className="grid grid-cols-2 gap-3">
                         <div className="border-b border-gray-200 pb-3">
-                          <label className="block text-xs font-semibold text-gray-600 mb-1 uppercase tracking-wide">Assigned To</label>
-                          <select
-                            value={editableAssignedTo}
-                            onChange={(e) => setEditableAssignedTo(e.target.value)}
-                            className="w-full px-3 py-2 border-2 border-indigo-900 rounded-lg text-indigo-900 bg-transparent text-sm focus:outline-none focus:ring-2 focus:ring-indigo-900"
-                          >
-                            <option value="">Select Employee</option>
-                            {assignedToData.map((emp: any) => (
-                              <option key={emp.employee_id} value={emp.employee_id}>
-                                {emp.first_name} {emp.last_name}
-                              </option>
-                            ))}
-                          </select>
+                          <FloatingSelect
+                            label="Assigned To"
+                            value={String(editableAssignedTo)}
+                            options={assignedToData.map((emp: any) => ({ label: `${emp.first_name} ${emp.last_name}`, value: String(emp.employee_id) }))}
+                            onChange={setEditableAssignedTo}
+                          />
                         </div>
                         <div className="border-b border-gray-200 pb-3">
-                          <label className="block text-xs font-semibold text-gray-600 mb-1 uppercase tracking-wide">Status</label>
-                          <select
-                            value={editableStatus}
-                            onChange={(e) => setEditableStatus(e.target.value)}
+                          <FloatingSelect
+                            label="Status"
+                            value={String(editableStatus)}
+                            options={(lovData["Mail Status"] || []).map((s: any) => ({ label: s.label, value: String(s.value) }))}
                             disabled={isTaskCreated}
-                            className="w-full px-3 py-2 border-2 border-indigo-900 rounded-lg text-indigo-900 bg-transparent text-sm focus:outline-none focus:ring-2 focus:ring-indigo-900 disabled:opacity-50 disabled:cursor-not-allowed"
-                          >
-                            <option value="">Select Status</option>
-                            {lovData["Mail Status"] && lovData["Mail Status"].map((status: any) => (
-                              <option key={status.value} value={status.value}>
-                                {status.label}
-                              </option>
-                            ))}
-                          </select>
+                            onChange={setEditableStatus}
+                          />
                         </div>
                       </div>
 
                       {/* Mail Body */}
                       <div className="pt-4">
                         <label className="block text-xs font-semibold text-gray-600 mb-2 uppercase tracking-wide">Mail Body</label>
-                        <div className="border-2 border-gray-300 rounded-lg p-3 bg-transparent max-h-64 overflow-y-auto">
+                        <div className="border-2 border-gray-200 rounded-xl p-3 bg-transparent max-h-64 overflow-y-auto">
                           {selectedMailDetail.body_html ? (
                             <div 
                               className="text-indigo-900 text-xs prose prose-sm max-w-none"
@@ -3180,7 +3182,7 @@ export default function MailsPage() {
                         <button
                           onClick={submitMailUpdate}
                           disabled={mailUpdateSaving}
-                          className="px-6 py-2 rounded-lg font-medium transition bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                          className="px-6 py-2 rounded-xl font-medium transition bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                         >
                           {mailUpdateSaving ? (
                             <>
@@ -3203,7 +3205,7 @@ export default function MailsPage() {
                   {mailUpdatesLoading && (
                     <div className="flex items-center justify-center py-12">
                       <div className="text-center">
-                        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-900 mx-auto mb-3"></div>
+                        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-600 mx-auto mb-3"></div>
                         <p className="text-indigo-900 font-semibold text-sm">Loading updates...</p>
                       </div>
                     </div>
@@ -3225,9 +3227,9 @@ export default function MailsPage() {
                   {!mailUpdatesLoading && !mailUpdatesError && mailUpdates.length > 0 && (
                     <div className="space-y-4 max-h-96 overflow-y-auto">
                       {mailUpdates.map((update: any) => (
-                        <div key={update.mail_upt_id} className="border-b border-gray-300 pb-4">
+                        <div key={update.mail_upt_id} className="border-b border-gray-200 pb-4">
                           <div className="text-xs text-gray-500 mb-2">{formatUpdateDate(update.creation_date)}</div>
-                          <div className="border-2 border-gray-300 rounded-lg p-3 bg-gray-50 text-sm text-indigo-900 max-h-32 overflow-y-auto">
+                          <div className="border-2 border-gray-200 rounded-xl p-3 bg-gray-50 text-sm text-indigo-900 max-h-32 overflow-y-auto">
                             <div dangerouslySetInnerHTML={{ __html: update.body_html }} />
                           </div>
                         </div>
@@ -3268,7 +3270,7 @@ export default function MailsPage() {
                         onChange={(e) => setUpdateText(e.target.value)}
                         placeholder="Enter your update details here..."
                         rows={6}
-                        className="w-full px-4 py-3 border-2 border-indigo-900 rounded-lg text-indigo-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-transparent resize-none"
+                        className="w-full px-4 py-3 border-2 border-gray-200 rounded-xl text-indigo-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-0 bg-white resize-none"
                       />
                     </div>
 
@@ -3279,14 +3281,14 @@ export default function MailsPage() {
                           setUpdateText("");
                           setShowUpdateModal(false);
                         }}
-                        className="px-6 py-2 rounded-lg font-medium transition bg-gray-300 text-indigo-900 hover:bg-gray-400"
+                        className="px-6 py-2 rounded-xl font-medium transition bg-gray-300 text-indigo-900 hover:bg-gray-400"
                       >
                         Cancel
                       </button>
                       <button
                         onClick={bulkOperationType === 'internal-update' ? submitBulkInternalUpdate : submitUpdate}
                         disabled={updateLoading}
-                        className="px-6 py-2 rounded-lg font-medium transition bg-indigo-900 text-white hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="px-6 py-2 rounded-xl font-medium transition bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         {updateLoading ? (
                           <>
@@ -3328,7 +3330,7 @@ export default function MailsPage() {
                   {attachmentsLoading && (
                     <div className="flex items-center justify-center py-12">
                       <div className="text-center">
-                        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-900 mx-auto mb-4"></div>
+                        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mx-auto mb-4"></div>
                         <p className="text-indigo-900 font-semibold">Loading attachments...</p>
                       </div>
                     </div>
@@ -3345,7 +3347,7 @@ export default function MailsPage() {
                       {attachmentsList.map((attachment: any, index: number) => (
                         <div 
                           key={index} 
-                          className={`flex items-center justify-between p-4 rounded-lg border transition cursor-pointer ${
+                          className={`flex items-center justify-between p-4 rounded-xl border transition cursor-pointer ${
                             selectedAttachments.has(index)
                               ? 'bg-indigo-100 border-indigo-300'
                               : 'bg-gray-50 border-gray-200 hover:bg-gray-100'
@@ -3369,7 +3371,7 @@ export default function MailsPage() {
                               e.stopPropagation();
                               downloadAttachment(attachment.id || attachment.attachment_id, attachment.name || attachment.filename);
                             }}
-                            className="px-4 py-2 rounded-lg font-medium transition bg-indigo-900 text-white hover:bg-indigo-800 text-sm ml-4"
+                            className="px-4 py-2 rounded-xl font-medium transition bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 transition-all text-sm ml-4"
                           >
                             ⬇ Download
                           </button>
@@ -3387,17 +3389,17 @@ export default function MailsPage() {
                         <button
                           onClick={() => downloadMultipleAttachments(Array.from(selectedAttachments))}
                           disabled={selectedAttachments.size === 0}
-                          className={`px-6 py-2 rounded-lg font-medium transition ${
+                          className={`px-6 py-2 rounded-xl font-medium transition ${
                             selectedAttachments.size === 0
                               ? 'bg-gray-300 text-gray-600 cursor-not-allowed'
-                              : 'bg-blue-600 text-white hover:bg-blue-700'
+                              : 'bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 transition-all'
                           }`}
                         >
                           ⬇ Download Selected ({selectedAttachments.size})
                         </button>
                         <button
                           onClick={() => downloadMultipleAttachments(Array.from({ length: attachmentsList.length }, (_, i) => i))}
-                          className="px-6 py-2 rounded-lg font-medium transition bg-blue-600 text-white hover:bg-blue-700"
+                          className="px-6 py-2 rounded-xl font-medium transition bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 transition-all"
                         >
                           ⬇ Download All
                         </button>
@@ -3410,7 +3412,7 @@ export default function MailsPage() {
                       setAttachmentsList([]);
                       setSelectedAttachments(new Set());
                     }}
-                    className="px-6 py-2 rounded-lg font-medium transition bg-gray-300 text-indigo-900 hover:bg-gray-400"
+                    className="px-6 py-2 rounded-xl font-medium transition bg-gray-300 text-indigo-900 hover:bg-gray-400"
                   >
                     Close
                   </button>
@@ -3422,7 +3424,7 @@ export default function MailsPage() {
           {/* ================= REPLY MODAL ================= */}
           {showReplyModal && (
             <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-              <div className="bg-indigo-50 rounded-3xl shadow-2xl max-w-2xl w-full border-2 border-gray-200 max-h-[90vh] flex flex-col">
+              <div className="bg-white rounded-3xl shadow-lg max-w-2xl w-full border-2 border-gray-200 max-h-[90vh] flex flex-col">
                 {/* Modal Header */}
                 <div className="bg-indigo-50 px-8 py-6 flex justify-between items-center border-b-2 border-gray-200 flex-shrink-0" style={{ borderTopLeftRadius: 'calc(1.5rem - 2px)', borderTopRightRadius: 'calc(1.5rem - 2px)' }}>
                   <h2 className="text-xl font-bold text-indigo-900">↩️ Reply to Mail</h2>
@@ -3444,7 +3446,7 @@ export default function MailsPage() {
                 {/* Modal Body */}
                 <div className="p-8 flex-1 overflow-y-auto">
                   {/* Recipient Info */}
-                  <div className="mb-6 p-4 bg-blue-50 rounded-lg border-2 border-blue-200">
+                  <div className="mb-6 p-4 bg-gradient-to-r from-emerald-50 to-teal-50 rounded-xl border-2 border-emerald-200">
                     <p className="text-sm text-indigo-900">
                       <span className="font-bold">To:</span> {selectedMailDetail?.sender || "—"}
                     </p>
@@ -3481,14 +3483,14 @@ export default function MailsPage() {
                       onChange={(e) => setReplyContent(e.target.value)}
                       placeholder="Type your reply message here..."
                       rows={8}
-                      className="w-full px-4 py-3 border-2 border-indigo-900 rounded-lg text-indigo-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-transparent resize-none"
+                      className="w-full px-4 py-3 border-2 border-gray-200 rounded-xl text-indigo-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-0 bg-white resize-none"
                     />
                   </div>
 
                   {/* File Attachments Section */}
                   <div className="mb-6">
                     <label className="block text-sm font-bold text-indigo-900 mb-2">Attachments</label>
-                    <div className="border-2 border-dashed border-indigo-900 rounded-lg p-4 text-center hover:bg-indigo-50 transition cursor-pointer relative">
+                    <div className="border-2 border-dashed border-gray-300 rounded-xl p-4 text-center hover:bg-gray-50 transition cursor-pointer relative">
                       <input
                         type="file"
                         multiple
@@ -3542,14 +3544,14 @@ export default function MailsPage() {
                       setReplyAttachments([]);
                       setShowReplyModal(false);
                     }}
-                    className="px-6 py-2 rounded-lg font-medium transition bg-gray-300 text-indigo-900 hover:bg-gray-400"
+                    className="px-6 py-2 rounded-xl font-medium transition bg-gray-300 text-indigo-900 hover:bg-gray-400"
                   >
                     Cancel
                   </button>
                   <button
                     onClick={submitReply}
                     disabled={replySending || !replyContent.trim()}
-                    className="px-6 py-2 rounded-lg font-medium transition bg-indigo-900 text-white hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                    className="px-6 py-2 rounded-xl font-medium transition bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                   >
                     {replySending ? (
                       <>
@@ -3568,9 +3570,9 @@ export default function MailsPage() {
           {/* ================= COMPOSE MAIL MODAL ================= */}
           {showComposeModal && (
             <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-              <div className="bg-blue-50 rounded-3xl shadow-2xl max-w-3xl w-full border-2 border-gray-200 max-h-[90vh] flex flex-col">
+              <div className="bg-white rounded-3xl shadow-lg max-w-3xl w-full border-2 border-gray-200 max-h-[90vh] flex flex-col">
                 {/* Modal Header */}
-                <div className="bg-blue-50 px-8 py-6 flex justify-between items-center border-b-2 border-gray-200 flex-shrink-0" style={{ borderTopLeftRadius: 'calc(1.5rem - 2px)', borderTopRightRadius: 'calc(1.5rem - 2px)' }}>
+                <div className="bg-emerald-50 px-8 py-6 flex justify-between items-center border-b-2 border-gray-200 flex-shrink-0" style={{ borderTopLeftRadius: 'calc(1.5rem - 2px)', borderTopRightRadius: 'calc(1.5rem - 2px)' }}>
                   <h2 className="text-xl font-bold text-indigo-900">✉️ Compose New Mail</h2>
                   <button
                     onClick={() => {
@@ -3604,7 +3606,7 @@ export default function MailsPage() {
                     <div className="relative" ref={composeGroupDropdownRef}>
                       <button
                         onClick={() => setComposeGroupDropdownOpen(!composeGroupDropdownOpen)}
-                        className="w-full px-4 py-2 rounded-lg border-2 border-blue-600 text-indigo-900 bg-white text-left font-medium flex justify-between items-center hover:bg-blue-50 transition"
+                        className="w-full px-4 py-2 rounded-xl border-2 border-gray-200 text-indigo-900 bg-white text-left font-medium flex justify-between items-center hover:bg-gray-50 transition"
                       >
                         <span>{composeGroup ? lovData["Group"]?.find((g: any) => g.value === parseInt(composeGroup))?.label || "Select..." : "Select Group..."}</span>
                         <svg className={`w-4 h-4 transition-transform ${composeGroupDropdownOpen ? "rotate-180" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -3613,20 +3615,20 @@ export default function MailsPage() {
                       </button>
 
                       {composeGroupDropdownOpen && (
-                        <div className="absolute left-0 mt-2 w-full bg-white border-2 border-blue-600 rounded-lg shadow-lg z-20">
+                        <div className="absolute left-0 mt-2 w-full bg-white border-2 border-gray-200 rounded-xl shadow-lg z-20">
                           <input
                             type="text"
                             placeholder="Search groups..."
                             value={composeGroupSearchText}
                             onChange={(e) => setComposeGroupSearchText(e.target.value)}
-                            className="w-full px-4 py-2 border-b border-blue-200 bg-white text-indigo-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-0 text-sm rounded-t-lg"
+                            className="w-full px-4 py-2 border-b border-gray-200 bg-white text-indigo-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-0 text-sm rounded-t-xl"
                           />
                         <div className="p-4 space-y-2 max-h-64 overflow-y-auto">
                             {groupFilteredOptions.length === 0 ? (
                               <p className="text-gray-400 text-sm text-center py-2">No groups found</p>
                             ) : (
                               groupFilteredOptions.map((group: any) => (
-                              <label key={group.value} className="flex items-center cursor-pointer hover:bg-blue-50 p-2 rounded">
+                              <label key={group.value} className="flex items-center cursor-pointer hover:bg-indigo-50 p-2 rounded">
                                 <input
                                   type="radio"
                                   name="group"
@@ -3637,7 +3639,7 @@ export default function MailsPage() {
                                     setComposeGroupDropdownOpen(false);
                                     setComposeGroupSearchText("");
                                   }}
-                                  className="w-4 h-4 text-blue-600 cursor-pointer"
+                                  className="w-4 h-4 text-indigo-900 cursor-pointer"
                                 />
                                 <span className="ml-2 text-indigo-900 text-sm">{group.label}</span>
                               </label>
@@ -3656,10 +3658,10 @@ export default function MailsPage() {
                       <button
                         onClick={() => setComposeClientDropdownOpen(!composeClientDropdownOpen)}
                         disabled={!composeGroup}
-                        className={`w-full px-4 py-2 rounded-lg border-2 text-indigo-900 text-left font-medium flex justify-between items-center transition ${
+                        className={`w-full px-4 py-2 rounded-xl border-2 text-indigo-900 text-left font-medium flex justify-between items-center transition ${
                           !composeGroup 
                             ? "border-gray-300 bg-gray-100 cursor-not-allowed opacity-50" 
-                            : "border-blue-600 bg-white hover:bg-blue-50 cursor-pointer"
+                            : "border-gray-200 bg-white hover:bg-gray-50 cursor-pointer"
                         }`}
                       >
                         <span>{composeClient ? composeClients.find((c: any) => c.client_id === parseInt(composeClient))?.legal_name || "Select..." : "Select Client (All if not selected)..."}</span>
@@ -3669,9 +3671,9 @@ export default function MailsPage() {
                       </button>
 
                       {composeClientDropdownOpen && composeGroup && (
-                        <div className="absolute left-0 mt-2 w-full bg-white border-2 border-blue-600 rounded-lg shadow-lg z-20">
+                        <div className="absolute left-0 mt-2 w-full bg-white border-2 border-gray-200 rounded-xl shadow-lg z-20">
                           <div className="p-4 space-y-2 max-h-64 overflow-y-auto">
-                            <label className="flex items-center cursor-pointer hover:bg-blue-50 p-2 rounded">
+                            <label className="flex items-center cursor-pointer hover:bg-indigo-50 p-2 rounded">
                               <input
                                 type="radio"
                                 name="client"
@@ -3681,12 +3683,12 @@ export default function MailsPage() {
                                   setComposeClient("");
                                   setComposeClientDropdownOpen(false);
                                 }}
-                                className="w-4 h-4 text-blue-600 cursor-pointer"
+                                className="w-4 h-4 text-indigo-900 cursor-pointer"
                               />
                               <span className="ml-2 text-indigo-900 text-sm font-semibold">All Clients in Group</span>
                             </label>
                             {composeClients.map((client: any) => (
-                              <label key={client.client_id} className="flex items-center cursor-pointer hover:bg-blue-50 p-2 rounded">
+                              <label key={client.client_id} className="flex items-center cursor-pointer hover:bg-indigo-50 p-2 rounded">
                                 <input
                                   type="radio"
                                   name="client"
@@ -3696,7 +3698,7 @@ export default function MailsPage() {
                                     setComposeClient(String(client.client_id));
                                     setComposeClientDropdownOpen(false);
                                   }}
-                                  className="w-4 h-4 text-blue-600 cursor-pointer"
+                                  className="w-4 h-4 text-indigo-900 cursor-pointer"
                                 />
                                 <span className="ml-2 text-indigo-900 text-sm">{client.legal_name}</span>
                               </label>
@@ -3713,18 +3715,18 @@ export default function MailsPage() {
                     <div className={`border-2 rounded-lg p-3 min-h-10 max-h-24 overflow-y-auto transition ${
                       !composeGroup 
                         ? "border-gray-300 bg-gray-100" 
-                        : "border-blue-600 bg-white"
+                        : "border-indigo-900 bg-white"
                     }`}>
                       {composeToList.length === 0 ? (
                         <p className="text-gray-400 text-sm">No contacts selected</p>
                       ) : (
                         <div className="flex flex-wrap gap-2">
                           {composeToList.map((contact: any, idx: number) => (
-                            <span key={idx} className="bg-blue-600 text-white px-3 py-1 rounded-full text-sm font-medium flex items-center gap-2">
+                            <span key={idx} className="bg-indigo-900 text-white px-3 py-1 rounded-full text-sm font-medium flex items-center gap-2">
                               {contact.contact_name} ({contact.email_id})
                               <button
                                 onClick={() => setComposeToList(composeToList.filter((_, i) => i !== idx))}
-                                className="hover:bg-blue-700 rounded-full p-0.5 transition"
+                                className="hover:bg-indigo-800 rounded-full p-0.5 transition"
                               >
                                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -3740,13 +3742,13 @@ export default function MailsPage() {
                     {composeGroup && (contactsLoading ? (
                       <div className="mt-2 text-sm text-gray-500">Loading contacts...</div>
                     ) : (
-                      <div className="mt-2 border border-blue-200 rounded-lg bg-blue-50">
+                      <div className="mt-2 border border-gray-200 rounded-xl bg-gray-50">
                         <input
                           type="text"
                           placeholder="Search contacts..."
                           value={composeToSearchText}
                           onChange={(e) => setComposeToSearchText(e.target.value)}
-                          className="w-full px-3 py-2 border-b border-blue-200 rounded-t-lg bg-white text-indigo-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-0 text-sm"
+                          className="w-full px-3 py-2 border-b border-gray-200 rounded-t-xl bg-white text-indigo-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-0 text-sm"
                         />
                         <div className="max-h-48 overflow-y-auto">
                           {toFilteredContacts.length === 0 ? (
@@ -3761,7 +3763,7 @@ export default function MailsPage() {
                                   setComposeToList([...composeToList, contact]);
                                   setComposeToSearchText("");
                                 }}
-                                className="w-full text-left px-3 py-2 hover:bg-blue-100 border-b border-blue-100 text-indigo-900 text-sm transition"
+                                className="w-full text-left px-3 py-2 hover:bg-indigo-50 border-b border-gray-100 text-indigo-900 text-sm transition"
                               >
                                 {contact.contact_name} - {contact.email_id}
                               </button>
@@ -3778,7 +3780,7 @@ export default function MailsPage() {
                     <div className={`border-2 rounded-lg p-3 min-h-10 max-h-24 overflow-y-auto transition ${
                       !composeGroup 
                         ? "border-gray-300 bg-gray-100" 
-                        : "border-blue-600 bg-white"
+                        : "border-indigo-900 bg-white"
                     }`}>
                       {composeCcList.length === 0 ? (
                         <p className="text-gray-400 text-sm">No contacts selected</p>
@@ -3805,13 +3807,13 @@ export default function MailsPage() {
                     {composeGroup && (contactsLoading ? (
                       <div className="mt-2 text-sm text-gray-500">Loading contacts...</div>
                     ) : (
-                      <div className="mt-2 border border-blue-200 rounded-lg bg-blue-50">
+                      <div className="mt-2 border border-gray-200 rounded-xl bg-gray-50">
                         <input
                           type="text"
                           placeholder="Search contacts..."
                           value={composeCcSearchText}
                           onChange={(e) => setComposeCcSearchText(e.target.value)}
-                          className="w-full px-3 py-2 border-b border-blue-200 rounded-t-lg bg-white text-indigo-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-0 text-sm"
+                          className="w-full px-3 py-2 border-b border-gray-200 rounded-t-xl bg-white text-indigo-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-0 text-sm"
                         />
                         <div className="max-h-48 overflow-y-auto">
                           {ccFilteredContacts.length === 0 ? (
@@ -3826,7 +3828,7 @@ export default function MailsPage() {
                                   setComposeCcList([...composeCcList, contact]);
                                   setComposeCcSearchText("");
                                 }}
-                                className="w-full text-left px-3 py-2 hover:bg-blue-100 border-b border-blue-100 text-indigo-900 text-sm transition"
+                                className="w-full text-left px-3 py-2 hover:bg-indigo-50 border-b border-gray-100 text-indigo-900 text-sm transition"
                               >
                                 {contact.contact_name} - {contact.email_id}
                               </button>
@@ -3846,10 +3848,10 @@ export default function MailsPage() {
                       onChange={(e) => setComposeSubject(e.target.value)}
                       disabled={!composeGroup}
                       placeholder="Enter subject..."
-                      className={`w-full px-4 py-2 border-2 rounded-lg text-indigo-900 placeholder-gray-400 focus:outline-none transition ${
+                      className={`w-full px-4 py-2 border-2 rounded-xl text-indigo-900 placeholder-gray-400 focus:outline-none transition ${
                         !composeGroup 
                           ? "border-gray-300 bg-gray-100 cursor-not-allowed" 
-                          : "border-blue-600 bg-white focus:ring-2 focus:ring-blue-600 focus:ring-offset-0"
+                          : "border-gray-200 bg-white focus:ring-2 focus:ring-indigo-600 focus:ring-offset-0"
                       }`}
                     />
                   </div>
@@ -3863,10 +3865,10 @@ export default function MailsPage() {
                       disabled={!composeGroup}
                       placeholder="Type your mail content here..."
                       rows={6}
-                      className={`w-full px-4 py-3 border-2 rounded-lg text-indigo-900 placeholder-gray-400 focus:outline-none resize-none transition ${
+                      className={`w-full px-4 py-3 border-2 rounded-xl text-indigo-900 placeholder-gray-400 focus:outline-none resize-none transition ${
                         !composeGroup 
                           ? "border-gray-300 bg-gray-100 cursor-not-allowed" 
-                          : "border-blue-600 bg-white focus:ring-2 focus:ring-blue-600 focus:ring-offset-0"
+                          : "border-gray-200 bg-white focus:ring-2 focus:ring-indigo-600 focus:ring-offset-0"
                       }`}
                     />
                   </div>
@@ -3874,10 +3876,10 @@ export default function MailsPage() {
                   {/* Attachments */}
                   <div className="mb-6">
                     <label className="block text-sm font-bold text-indigo-900 mb-2">Attachments</label>
-                    <div className={`border-2 border-dashed rounded-lg p-4 text-center transition cursor-pointer relative ${
+                    <div className={`border-2 border-dashed rounded-xl p-4 text-center transition cursor-pointer relative ${
                       !composeGroup
                         ? "border-gray-300 bg-gray-100 opacity-50 cursor-not-allowed"
-                        : "border-blue-600 hover:bg-blue-100"
+                        : "border-indigo-900 hover:bg-indigo-50"
                     }`}>
                       <input
                         type="file"
@@ -3891,7 +3893,7 @@ export default function MailsPage() {
                         id="composeFileInput"
                       />
                       <label htmlFor="composeFileInput" className={`cursor-pointer block ${!composeGroup ? "cursor-not-allowed" : ""}`}>
-                        <div className={`font-semibold text-sm ${!composeGroup ? "text-gray-400" : "text-blue-600"}`}>📎 Click to browse or drag files</div>
+                        <div className={`font-semibold text-sm ${!composeGroup ? "text-gray-400" : "text-indigo-900"}`}>📎 Click to browse or drag files</div>
                         <p className={`text-xs mt-1 ${!composeGroup ? "text-gray-400" : "text-gray-500"}`}>You can select multiple files</p>
                       </label>
                     </div>
@@ -3903,7 +3905,7 @@ export default function MailsPage() {
                         {composeAttachments.map((file, idx) => (
                           <div key={idx} className="flex items-center justify-between bg-gray-50 p-3 rounded-lg border border-gray-200">
                             <div className="flex items-center flex-1">
-                              <span className="text-blue-600 mr-2">📄</span>
+                              <span className="text-indigo-900 mr-2">📄</span>
                               <div className="flex-1">
                                 <p className="text-sm font-semibold text-indigo-900">{file.name}</p>
                                 <p className="text-xs text-gray-600">{(file.size / 1024).toFixed(2)} KB</p>
@@ -3949,7 +3951,7 @@ export default function MailsPage() {
                   <button
                     onClick={submitCompose}
                     disabled={composeSending || !composeGroup || composeToList.length === 0 || !composeSubject.trim() || !composeBody.trim()}
-                    className="px-6 py-2 rounded-lg font-medium transition bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                    className="px-6 py-2 rounded-lg font-medium transition bg-indigo-900 text-white hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                   >
                     {composeSending ? (
                       <>
@@ -3968,7 +3970,7 @@ export default function MailsPage() {
           {/* ================= CREATE TASK MODAL ================= */}
           {showCreateTaskModal && (
               <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-                <div className="bg-emerald-50 rounded-3xl shadow-2xl max-w-6xl w-full border-2 border-gray-200 max-h-[90vh] overflow-y-auto">
+                <div className="bg-white rounded-3xl shadow-lg max-w-6xl w-full border-2 border-gray-200 max-h-[90vh] overflow-y-auto">
                   {/* Modal Header */}
                   <div className="bg-emerald-50 px-6 py-4 flex justify-between items-center border-b-2 border-gray-200 sticky top-0" style={{ borderTopLeftRadius: 'calc(1.5rem - 2px)', borderTopRightRadius: 'calc(1.5rem - 2px)' }}>
                     <h2 className="text-lg font-bold text-indigo-900">Create Task</h2>
@@ -3989,149 +3991,79 @@ export default function MailsPage() {
                   <div className="p-5">
                     <div className="grid grid-cols-4 gap-3">
                       {/* Group */}
-                      <div>
-                        <label className="block text-sm font-bold text-indigo-900 mb-1">Group <span className="text-red-600">*</span></label>
-                        <select
-                          value={taskGroup}
-                          onChange={(e) => {
-                            setTaskGroup(e.target.value);
-                            setTaskClient("");
-                            setTaskClients([]);
-                            if (e.target.value) {
-                              fetchClientsForGroup(e.target.value);
-                            }
-                          }}
-                          className="w-full px-2 py-1.5 text-sm border-2 border-indigo-900 rounded-lg text-indigo-900 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-transparent"
-                        >
-                          <option value="">Select Group</option>
-                          {lovData["Group"]?.map((group) => (
-                            <option key={group.value} value={group.value}>
-                              {group.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      <FloatingSelect
+                        label="Group *"
+                        value={taskGroup}
+                        options={(lovData["Group"] || []).map((g: any) => ({ label: g.label, value: String(g.value) }))}
+                        onChange={(v) => {
+                          setTaskGroup(v);
+                          setTaskClient("");
+                          setTaskClients([]);
+                          if (v) fetchClientsForGroup(v);
+                        }}
+                      />
 
                       {/* Client */}
-                      <div>
-                        <label className="block text-sm font-bold text-indigo-900 mb-1">Client <span className="text-red-600">*</span></label>
-                        <select
-                          value={taskClient}
-                          onChange={(e) => {
-                            setTaskClient(e.target.value);
-                            setTaskParentTask("");
-                            setTaskParentTasks([]);
-                            if (e.target.value) {
-                              fetchParentTasksForClient(e.target.value);
-                            }
-                          }}
-                          disabled={!taskGroup}
-                          className="w-full px-3 py-2 border-2 border-indigo-900 rounded-lg text-indigo-900 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-transparent disabled:opacity-50 disabled:cursor-not-allowed"
-                        >
-                          <option value="">Select Client</option>
-                          {taskClients.map((client) => (
-                            <option key={client.client_id} value={client.client_id}>
-                              {client.legal_name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      <FloatingSelect
+                        label="Client *"
+                        value={taskClient}
+                        options={taskClients.map((c: any) => ({ label: c.legal_name, value: String(c.client_id) }))}
+                        disabled={!taskGroup}
+                        onChange={(v) => {
+                          setTaskClient(v);
+                          setTaskParentTask("");
+                          setTaskParentTasks([]);
+                          if (v) fetchParentTasksForClient(v);
+                        }}
+                      />
 
                       {/* Target Date */}
-                      <div>
-                        <label className="block text-sm font-bold text-indigo-900 mb-1">Target Date</label>
-                        <input
-                          type="text"
-                          value={taskTargetDate}
-                          readOnly
-                          className="w-full px-2 py-1.5 text-sm border-2 border-indigo-900 rounded-lg text-indigo-900 bg-transparent focus:outline-none"
-                        />
-                      </div>
+                      <FloatingInput
+                        label="Target Date"
+                        value={taskTargetDate}
+                        readOnly
+                        onChange={() => {}}
+                      />
 
                       {/* Service */}
-                      <div>
-                        <label className="block text-sm font-bold text-indigo-900 mb-1">Service <span className="text-red-600">*</span></label>
-                        <select
-                          value={taskService}
-                          onChange={(e) => setTaskService(e.target.value)}
-                          className="w-full px-2 py-1.5 text-sm border-2 border-indigo-900 rounded-lg text-indigo-900 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-transparent"
-                        >
-                          <option value="">Select Service</option>
-                          {lovData["Services"]?.map((service) => (
-                            <option key={service.value} value={service.value}>
-                              {service.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      <FloatingSelect
+                        label="Service *"
+                        value={taskService}
+                        options={(lovData["Services"] || []).map((s: any) => ({ label: s.label, value: String(s.value) }))}
+                        onChange={setTaskService}
+                      />
 
                       {/* Assigned To */}
-                      <div>
-                        <label className="block text-sm font-bold text-indigo-900 mb-1">Assigned To <span className="text-red-600">*</span></label>
-                        <select
-                          value={taskAssignedTo}
-                          onChange={(e) => setTaskAssignedTo(e.target.value)}
-                          className="w-full px-2 py-1.5 text-sm border-2 border-indigo-900 rounded-lg text-indigo-900 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-transparent"
-                        >
-                          <option value="">Select Employee</option>
-                          {assignedToData?.map((emp) => (
-                            <option key={emp.employee_id} value={emp.employee_id}>
-                              {emp.first_name} {emp.last_name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      <FloatingSelect
+                        label="Assigned To *"
+                        value={taskAssignedTo}
+                        options={(assignedToData || []).map((emp: any) => ({ label: `${emp.first_name} ${emp.last_name}`, value: String(emp.employee_id) }))}
+                        onChange={setTaskAssignedTo}
+                      />
 
                       {/* Status */}
-                      <div>
-                        <label className="block text-sm font-bold text-indigo-900 mb-1">Status <span className="text-red-600">*</span></label>
-                        <select
-                          value={taskStatus}
-                          onChange={(e) => setTaskStatus(e.target.value)}
-                          className="w-full px-2 py-1.5 text-sm border-2 border-indigo-900 rounded-lg text-indigo-900 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-transparent"
-                        >
-                          <option value="">Select Status</option>
-                          {lovData["Task Status"]?.map((status) => (
-                            <option key={status.value} value={status.value}>
-                              {status.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      <FloatingSelect
+                        label="Status *"
+                        value={taskStatus}
+                        options={(lovData["Task Status"] || []).map((s: any) => ({ label: s.label, value: String(s.value) }))}
+                        onChange={setTaskStatus}
+                      />
 
                       {/* Fin Year */}
-                      <div>
-                        <label className="block text-sm font-bold text-indigo-900 mb-1">Fin Year {requiresFinYear(taskService) && <span className="text-red-600">*</span>}</label>
-                        <select
-                          value={taskFinYear}
-                          onChange={(e) => setTaskFinYear(e.target.value)}
-                          className="w-full px-2 py-1.5 text-sm border-2 border-indigo-900 rounded-lg text-indigo-900 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-transparent"
-                        >
-                          <option value="">Select Fin Year</option>
-                          {getFinYearOptions().map((year) => (
-                            <option key={year.value} value={year.value}>
-                              {year.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      <FloatingSelect
+                        label={requiresFinYear(taskService) ? "Fin Year *" : "Fin Year"}
+                        value={taskFinYear}
+                        options={getFinYearOptions().map((y: any) => ({ label: y.label, value: String(y.value) }))}
+                        onChange={setTaskFinYear}
+                      />
 
                       {/* Period */}
-                      <div>
-                        <label className="block text-sm font-bold text-indigo-900 mb-1">Period {requiresPeriod(taskService) && <span className="text-red-600">*</span>}</label>
-                        <select
-                          value={taskPeriod}
-                          onChange={(e) => setTaskPeriod(e.target.value)}
-                          className="w-full px-2 py-1.5 text-sm border-2 border-indigo-900 rounded-lg text-indigo-900 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-transparent"
-                        >
-                          <option value="">Select Period</option>
-                          {getPeriodOptions().map((period) => (
-                            <option key={period.value} value={period.value}>
-                              {period.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      <FloatingSelect
+                        label={requiresPeriod(taskService) ? "Period *" : "Period"}
+                        value={taskPeriod}
+                        options={getPeriodOptions().map((p: any) => ({ label: p.label, value: String(p.value) }))}
+                        onChange={setTaskPeriod}
+                      />
 
                       {/* Sub Task Checkbox */}
                       <div className="flex items-center">
@@ -4152,22 +4084,13 @@ export default function MailsPage() {
 
                       {/* Parent Task - Conditional */}
                       {taskSubTask && (
-                        <div>
-                          <label className="block text-sm font-bold text-indigo-900 mb-1">Parent Task</label>
-                          <select
-                            value={taskParentTask}
-                            onChange={(e) => setTaskParentTask(e.target.value)}
-                            disabled={!taskClient}
-                            className="w-full px-2 py-1.5 text-sm border-2 border-indigo-900 rounded-lg text-indigo-900 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-transparent disabled:opacity-50 disabled:cursor-not-allowed"
-                          >
-                            <option value="">Select Parent Task</option>
-                            {taskParentTasks.map((parentTask) => (
-                              <option key={parentTask.task_id} value={parentTask.task_id}>
-                                {parentTask.subject}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                        <FloatingSelect
+                          label="Parent Task"
+                          value={taskParentTask}
+                          options={taskParentTasks.map((t: any) => ({ label: t.subject, value: String(t.task_id) }))}
+                          disabled={!taskClient}
+                          onChange={setTaskParentTask}
+                        />
                       )}
                     </div>
 
@@ -4179,7 +4102,7 @@ export default function MailsPage() {
                         onChange={(e) => setTaskSubject(e.target.value)}
                         placeholder="Task subject..."
                         rows={2}
-                        className="w-full px-2 py-1.5 text-sm border-2 border-indigo-900 rounded-lg text-indigo-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-transparent resize-none"
+                        className="w-full px-2 py-1.5 text-sm border-2 border-gray-200 rounded-xl text-indigo-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-0 bg-white resize-none"
                       />
                     </div>
 
@@ -4191,7 +4114,7 @@ export default function MailsPage() {
                         onChange={(e) => setTaskDescription(e.target.value)}
                         placeholder="Task description..."
                         rows={6}
-                        className="w-full px-2 py-1.5 text-sm border-2 border-indigo-900 rounded-lg text-indigo-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-transparent resize-none"
+                        className="w-full px-2 py-1.5 text-sm border-2 border-gray-200 rounded-xl text-indigo-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-0 bg-white resize-none"
                       />
                     </div>
 
@@ -4233,7 +4156,7 @@ export default function MailsPage() {
           {/* ================= TASK UPDATE MODAL ================= */}
           {showTaskUpdateModal && (
               <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-                <div className="bg-emerald-50 rounded-3xl shadow-2xl max-w-2xl w-full border-2 border-gray-200 max-h-[90vh] overflow-y-auto">
+                <div className="bg-white rounded-3xl shadow-lg max-w-2xl w-full border-2 border-gray-200 max-h-[90vh] overflow-y-auto">
                   {/* Modal Header */}
                   <div className="bg-emerald-50 px-6 py-4 flex justify-between items-center border-b-2 border-gray-200 sticky top-0" style={{ borderTopLeftRadius: 'calc(1.5rem - 2px)', borderTopRightRadius: 'calc(1.5rem - 2px)' }}>
                     <h2 className="text-xl font-bold text-indigo-900">Task Update</h2>
@@ -4255,54 +4178,32 @@ export default function MailsPage() {
                   <div className="p-5">
                     <div className="grid grid-cols-2 gap-3 mb-4">
                       {/* Group */}
-                      <div>
-                        <label className="block text-sm font-bold text-indigo-900 mb-1">Group <span className="text-red-600">*</span></label>
-                        <select
-                          value={updateTaskGroup}
-                          onChange={(e) => {
-                            setUpdateTaskGroup(e.target.value);
-                            setUpdateTaskClient("");
-                            setOpenTasks([]);
-                            setSelectedTask(null);
-                            if (e.target.value) {
-                              fetchClientsForUpdateModal(e.target.value);
-                            }
-                          }}
-                          className="w-full px-2 py-1.5 text-sm border-2 border-indigo-900 rounded-lg text-indigo-900 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-transparent"
-                        >
-                          <option value="">Select Group</option>
-                          {lovData["Group"]?.map((group) => (
-                            <option key={group.value} value={group.value}>
-                              {group.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      <FloatingSelect
+                        label="Group *"
+                        value={updateTaskGroup}
+                        options={(lovData["Group"] || []).map((g: any) => ({ label: g.label, value: String(g.value) }))}
+                        onChange={(v) => {
+                          setUpdateTaskGroup(v);
+                          setUpdateTaskClient("");
+                          setOpenTasks([]);
+                          setSelectedTask(null);
+                          if (v) fetchClientsForUpdateModal(v);
+                        }}
+                      />
 
                       {/* Client */}
-                      <div>
-                        <label className="block text-sm font-bold text-indigo-900 mb-1">Client <span className="text-red-600">*</span></label>
-                        <select
-                          value={updateTaskClient}
-                          onChange={(e) => {
-                            setUpdateTaskClient(e.target.value);
-                            setOpenTasks([]);
-                            setSelectedTask(null);
-                            if (e.target.value) {
-                              fetchOpenTasksForClient(e.target.value);
-                            }
-                          }}
-                          disabled={!updateTaskGroup}
-                          className="w-full px-2 py-1.5 text-sm border-2 border-indigo-900 rounded-lg text-indigo-900 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-transparent disabled:opacity-50 disabled:cursor-not-allowed"
-                        >
-                          <option value="">Select Client</option>
-                          {updateTaskClients.map((client) => (
-                            <option key={client.client_id} value={client.client_id}>
-                              {client.legal_name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      <FloatingSelect
+                        label="Client *"
+                        value={updateTaskClient}
+                        options={updateTaskClients.map((c: any) => ({ label: c.legal_name, value: String(c.client_id) }))}
+                        disabled={!updateTaskGroup}
+                        onChange={(v) => {
+                          setUpdateTaskClient(v);
+                          setOpenTasks([]);
+                          setSelectedTask(null);
+                          if (v) fetchOpenTasksForClient(v);
+                        }}
+                      />
                     </div>
 
                     {/* Task Selection */}
@@ -4311,23 +4212,15 @@ export default function MailsPage() {
                         <label className="block text-sm font-bold text-indigo-900 mb-1">Task <span className="text-red-600">*</span></label>
                         {openTasksLoading ? (
                           <div className="text-center py-4">
-                            <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-indigo-900 mx-auto"></div>
+                            <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-indigo-600 mx-auto"></div>
                           </div>
                         ) : (
-                          <select
-                            value={selectedTask?.task_id || ""}
-                            onChange={(e) => {
-                              handleTaskSelection(parseInt(e.target.value));
-                            }}
-                            className="w-full px-2 py-1.5 text-sm border-2 border-indigo-900 rounded-lg text-indigo-900 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-transparent"
-                          >
-                            <option value="">Select Open Task</option>
-                            {openTasks.map((task) => (
-                              <option key={task.task_id} value={task.task_id}>
-                                [{task.task_id}] {task.subject}
-                              </option>
-                            ))}
-                          </select>
+                          <FloatingSelect
+                            label="Select Open Task *"
+                            value={String(selectedTask?.task_id || "")}
+                            options={openTasks.map((t: any) => ({ label: `[${t.task_id}] ${t.subject}`, value: String(t.task_id) }))}
+                            onChange={(v) => handleTaskSelection(parseInt(v))}
+                          />
                         )}
                       </div>
                     )}
@@ -4336,38 +4229,20 @@ export default function MailsPage() {
                     {selectedTaskDetail && (
                       <div className="mb-3 grid grid-cols-2 gap-3">
                         {/* Current Status */}
-                        <div>
-                          <label className="block text-sm font-bold text-indigo-900 mb-1">Current Status</label>
-                          <select
-                            value={String(selectedTaskDetail.status_id) || ""}
-                            onChange={(e) => setSelectedTaskDetail({...selectedTaskDetail, status_id: parseInt(e.target.value)})}
-                            className="w-full px-2 py-1.5 text-sm border-2 border-indigo-900 rounded-lg text-indigo-900 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-transparent"
-                          >
-                            <option value="">Select Status</option>
-                            {lovData["Task Status"]?.map((status: any) => (
-                              <option key={status.value} value={status.value}>
-                                {status.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                        <FloatingSelect
+                          label="Current Status"
+                          value={String(selectedTaskDetail.status_id || "")}
+                          options={(lovData["Task Status"] || []).map((s: any) => ({ label: s.label, value: String(s.value) }))}
+                          onChange={(v) => setSelectedTaskDetail({...selectedTaskDetail, status_id: parseInt(v)})}
+                        />
 
                         {/* Assigned To */}
-                        <div>
-                          <label className="block text-sm font-bold text-indigo-900 mb-1">Assigned To</label>
-                          <select
-                            value={String(selectedTaskDetail.assigned_to_id) || ""}
-                            onChange={(e) => setSelectedTaskDetail({...selectedTaskDetail, assigned_to_id: e.target.value ? parseInt(e.target.value) : null})}
-                            className="w-full px-2 py-1.5 text-sm border-2 border-indigo-900 rounded-lg text-indigo-900 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-transparent"
-                          >
-                            <option value="">Select Employee</option>
-                            {assignedToData?.map((emp: any) => (
-                              <option key={emp.employee_id} value={emp.employee_id}>
-                                {emp.first_name} {emp.last_name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                        <FloatingSelect
+                          label="Assigned To"
+                          value={String(selectedTaskDetail.assigned_to_id || "")}
+                          options={(assignedToData || []).map((emp: any) => ({ label: `${emp.first_name} ${emp.last_name}`, value: String(emp.employee_id) }))}
+                          onChange={(v) => setSelectedTaskDetail({...selectedTaskDetail, assigned_to_id: v ? parseInt(v) : null})}
+                        />
                       </div>
                     )}
 
@@ -4376,13 +4251,10 @@ export default function MailsPage() {
                       <>
                         {/* Subject */}
                         <div className="mb-3">
-                          <label className="block text-sm font-bold text-indigo-900 mb-1">Update Subject <span className="text-red-600">*</span></label>
-                          <input
-                            type="text"
+                          <FloatingInput
+                            label="Update Subject *"
                             value={updateTaskSubject}
-                            onChange={(e) => setUpdateTaskSubject(e.target.value)}
-                            placeholder="Enter update subject..."
-                            className="w-full px-2 py-1.5 text-sm border-2 border-indigo-900 rounded-lg text-indigo-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-transparent"
+                            onChange={setUpdateTaskSubject}
                           />
                         </div>
 
@@ -4394,7 +4266,7 @@ export default function MailsPage() {
                             onChange={(e) => setUpdateTaskDescription(e.target.value)}
                             placeholder="Enter update description..."
                             rows={4}
-                            className="w-full px-2 py-1.5 text-sm border-2 border-indigo-900 rounded-lg text-indigo-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-900 focus:ring-offset-0 bg-transparent resize-none"
+                            className="w-full px-2 py-1.5 text-sm border-2 border-gray-200 rounded-xl text-indigo-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-0 bg-white resize-none"
                           />
                         </div>
 
@@ -4474,6 +4346,66 @@ export default function MailsPage() {
         © {new Date().getFullYear()} KSV Associates. All Rights Reserved.
       </footer>
 
+    </div>
+  );
+}
+
+// ─── FloatingInput ────────────────────────────────────────────────────────────
+function FloatingInput({ label, value, onChange, type = "text", error, disabled, readOnly }: {
+  label: string; value: string; onChange: (v: string) => void;
+  type?: string; error?: string; disabled?: boolean; readOnly?: boolean;
+}) {
+  const hasAsterisk = label.includes("*");
+  const text = label.replace("*", "").trim();
+  return (
+    <div className="relative">
+      <input
+        type={type}
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        placeholder=" "
+        disabled={disabled}
+        readOnly={readOnly}
+        className={`peer w-full border rounded-lg px-3 pt-5 pb-2 bg-white text-indigo-900 focus:ring-2 focus:outline-none transition
+          ${disabled || readOnly ? "bg-gray-50 cursor-not-allowed opacity-70" : ""}
+          ${error ? "border-red-500 focus:ring-red-400" : "border-gray-300 focus:ring-indigo-400"}`}
+      />
+      <label className="absolute left-3 top-2 text-indigo-900 font-bold text-sm transition-all
+        peer-placeholder-shown:top-4 peer-placeholder-shown:text-base peer-focus:top-2 peer-focus:text-sm">
+        {text}{hasAsterisk && <span className="text-red-600 font-bold ml-0.5">*</span>}
+      </label>
+      {error && <p className="text-red-500 text-xs mt-1">{error}</p>}
+    </div>
+  );
+}
+
+// ─── FloatingSelect ───────────────────────────────────────────────────────────
+function FloatingSelect({ label, value, options, onChange, error, disabled }: {
+  label: string; value: string;
+  options: Array<{ label: string; value: string }>;
+  onChange: (v: string) => void; error?: string; disabled?: boolean;
+}) {
+  const hasAsterisk = label.includes("*");
+  const text = label.replace("*", "").trim();
+  return (
+    <div className="relative">
+      <select
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        disabled={disabled}
+        className={`w-full border rounded-lg px-3 pt-5 pb-2 bg-white text-indigo-900 focus:ring-2 focus:outline-none transition appearance-none
+          ${disabled ? "bg-gray-50 cursor-not-allowed opacity-70" : ""}
+          ${error ? "border-red-500 focus:ring-red-400" : "border-gray-300 focus:ring-indigo-400"}`}
+      >
+        <option value="" />
+        {options.map(opt => (
+          <option key={opt.value} value={opt.value}>{opt.label}</option>
+        ))}
+      </select>
+      <label className="absolute left-3 top-2 text-indigo-900 font-bold text-sm pointer-events-none">
+        {text}{hasAsterisk && <span className="text-red-600 font-bold ml-0.5">*</span>}
+      </label>
+      {error && <p className="text-red-500 text-xs mt-1">{error}</p>}
     </div>
   );
 }
