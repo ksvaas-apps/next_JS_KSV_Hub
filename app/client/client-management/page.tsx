@@ -1,0 +1,3542 @@
+"use client";
+
+import { useState, useEffect, useCallback, useRef } from "react";
+import { useSession } from "next-auth/react";
+import { useLOV } from "@/app/hooks/useLOV";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+type Client = {
+  client_id: number;
+  legal_name: string;
+  trade_name: string;
+  computax_code: string;
+  contact_no: string;
+  date_of_birth: string | null;
+  group_id: number | null;
+  org_type_id: number | null;
+  is_register: boolean;
+};
+
+type Contact = {
+  ct_id: number;
+  ref_id: number;
+  ref_table: string;
+  ct_type_id: number | null;
+  ct_person: string;
+  ct_number: string;
+  ct_email: string;
+  active_flag: boolean;
+  primary_flag: boolean;
+};
+
+type Service = {
+  service_id: number;
+  client_id: number;
+  service_lov_id: number | null;
+  start_date: string;
+  end_date: string;
+  active_flag: boolean;
+};
+
+type AddrAttachment = {
+  attachment_id: number;
+  ref_id: number | string;
+  attach_url: string;
+  attach_bkt: string;
+  attach_path: string;
+};
+
+type Address = {
+  address_id: number;
+  ref_table: string;
+  ref_id: number;
+  address_type_id: number | null;
+  door_no: string;
+  street: string;
+  area_locality: string;
+  taluk_city: string;
+  district: string;
+  state: string;
+  pincode: number | null;
+  address_line_1: string;
+  address_line_2: string;
+  active_flag: boolean;
+  // rental fields
+  name: string | null;
+  aadhar_no: string | null;
+  rent_start_date: string | null;
+  advance_amount: number | null;
+  rent_amount: number | null;
+  attachments?: AddrAttachment[];
+};
+
+type NoticeAttachment = {
+  attachment_id: number;
+  attach_bkt: string;
+  attach_path: string;
+};
+
+type Notice = {
+  notice_id: number;
+  client_id: number;
+  notice_from_id: number | null;
+  status_id: number | null;
+  description: string;
+  notice_attacment_t: NoticeAttachment[];
+};
+
+type KpAttachment = {
+  attachment_id: number;
+  attachment_type_id: number | null;
+  attach_url: string;
+  attach_bkt: string;
+  attach_path: string;
+  fk_key_per_doc_typ?: { value: string };
+};
+
+/**
+ * Checks whether an IT-portal masked name (e.g. "PXXXXXXXXY SXXXXXXXXN") is
+ * consistent with the plain entered name.  The portal masks every word as
+ * firstChar + X...X + lastChar, so we verify each word pair by first and last
+ * character only.
+ */
+function nameMatchesMask(entered: string, masked: string): boolean {
+  if (!entered || !masked) return false;
+  const eWords = entered.trim().toUpperCase().split(/\s+/);
+  const mWords = masked.trim().toUpperCase().split(/\s+/);
+  if (eWords.length !== mWords.length) return false;
+  return eWords.every((ew, i) => {
+    const mw = mWords[i];
+    if (!mw) return false;
+    if (mw.replace(/X/g, "").length === mw.length) return ew === mw; // no masking
+    return ew[0] === mw[0] && ew[ew.length - 1] === mw[mw.length - 1];
+  });
+}
+
+// Returns the logical type ("Photo" | "PAN" | "Aadhar" | "AddressProof" | "Document")
+function kpAttType(att: KpAttachment): string {
+  return att.fk_key_per_doc_typ?.value ?? "Document";
+}
+
+type KeyPerson = {
+  key_per_id: number;
+  client_id: number;
+  name: string;
+  father_name: string;
+  dob: string | null;
+  aadhar: string;
+  gender: string;
+  pan: string;
+  pan_name: string;
+  ct_email: string;
+  ct_no: string;
+  desiganation: number | null;
+  sharing_ratio: number | null;
+  capital_contribution: number | null;
+  bank_authorization: boolean;
+  fk_key_per_add?: {
+    address_id: number;
+    door_no: string;
+    street: string;
+    area_locality: string;
+    taluk_city: string;
+    district: string;
+    state: string;
+    pincode: string;
+    address_line_1: string;
+    address_line_2: string;
+  } | null;
+  attachments?: KpAttachment[];
+};
+
+type Registration = {
+  reg_typ_id: number;
+  client_id: number;
+  reg_type_lov_id: number | null;
+  reg_no: string;
+  reg_date: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  active_flag: boolean;
+  attachments?: AddrAttachment[];
+};
+
+type Tab = "basic" | "keypersons" | "contacts" | "services" | "addresses" | "registrations" | "notices";
+
+// ─── GQL helper ───────────────────────────────────────────────────────────────
+
+async function gql(query: string, variables?: Record<string, unknown>) {
+  const res = await fetch("/api/graphql", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query, variables }),
+  });
+  const json = await res.json();
+  if (json.errors) throw new Error(json.errors[0]?.message || "GraphQL error");
+  return json.data;
+}
+
+// ─── Blank states ─────────────────────────────────────────────────────────────
+
+const BLANK_CLIENT = {
+  legal_name: "", trade_name: "", computax_code: "",
+  contact_no: "", date_of_birth: "", group_id: "", org_type_id: "",
+};
+const BLANK_CONTACT = {
+  ct_type_id: "", ct_person: "", ct_email: "", ct_number: "",
+  active_flag: true, primary_flag: false,
+};
+const BLANK_SERVICE = {
+  service_lov_id: "", start_date: "", end_date: "", active_flag: true,
+};
+const BLANK_ADDRESS = {
+  address_type_id: "",
+  door_no: "", street: "", area_locality: "", taluk_city: "",
+  district: "", state: "", pincode: "",
+  address_line_1: "", address_line_2: "", active_flag: true,
+  // rental
+  is_rental: false,
+  landlord_name: "", landlord_aadhar: "",
+  rent_start_date: "", advance_amount: "", rent_amount: "",
+};
+const BLANK_REGISTRATION = {
+  reg_type_lov_id: "", reg_no: "", reg_date: "",
+  start_date: "", end_date: "", active_flag: true,
+};
+const BLANK_KP = {
+  name: "", father_name: "", dob: "", aadhar: "", gender: "",
+  pan: "", pan_name: "", ct_no: "", ct_email: "",
+  desiganation: "", sharing_ratio: "", capital_contribution: "",
+  bank_authorization: false,
+  // address
+  kp_add_id: "",
+  door_no: "", street: "", area_locality: "", taluk_city: "",
+  district: "", state: "", pincode: "",
+  address_line_1: "", address_line_2: "",
+};
+
+// ─── Page ─────────────────────────────────────────────────────────────────────
+
+export default function ClientManagementPage() {
+  const { data: session } = useSession();
+
+  // LOV
+  const {
+    data: lovData, loading: lovLoading, error: lovError,
+  } = useLOV(["Group", "Org Type", "Client Contact Type", "Services", "Notice From", "Status", "Key Person Designation", "Client Address Type", "Registration Type"]);
+
+  const lovGroups   = lovData["Group"]               ?? [];
+  const lovOrgTypes = lovData["Org Type"]            ?? [];
+  const lovCtTypes  = lovData["Client Contact Type"] ?? [];
+  const lovServices = lovData["Services"]            ?? [];
+  const lovNoticeFrom = lovData["Notice From"]       ?? [];
+  const lovStatus     = lovData["Status"]                   ?? [];
+  const lovKpDesig      = lovData["Key Person Designation"] ?? [];
+  const lovAddressType   = lovData["Client Address Type"]     ?? [];
+  const lovRegType        = lovData["Registration Type"]       ?? [];
+
+  const label = (list: { label: string; value: string }[], id: number | string | null) =>
+    list.find(x => x.value?.toString() === id?.toString())?.label ?? "—";
+
+  // Logos
+  const [ksvLogo, setKsvLogo] = useState<string | null>(null);
+  const [caLogo, setCaLogo]   = useState<string | null>(null);
+
+  // Client list + search
+  const [clients, setClients]         = useState<Client[]>([]);
+  const [clientsLoading, setClientsLoading] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+
+  // Selected client / form
+  const [clientId, setClientId]           = useState(0);
+  const [selectedClient, setSelectedClient] = useState<Client | null>(null);
+  const [viewMode, setViewMode]           = useState(false); // true = view only, false = edit
+  const [clientForm, setClientForm]       = useState(BLANK_CLIENT);
+  const [clientErrors, setClientErrors]   = useState<Record<string, string>>({});
+  const [clientSaving, setClientSaving]   = useState(false);
+  const [clientSaveErr, setClientSaveErr] = useState<string | null>(null);
+  const [clientSaved, setClientSaved]     = useState(false);
+
+  // Active tab
+  const [activeTab, setActiveTab] = useState<Tab>("basic");
+
+  // Contacts
+  const [contacts, setContacts]       = useState<Contact[]>([]);
+  const [contactsLoading, setContactsLoading] = useState(false);
+  const [contactDialog, setContactDialog] = useState(false);
+  const [editingContactId, setEditingContactId] = useState<number | null>(null);
+  const [contactForm, setContactForm] = useState(BLANK_CONTACT);
+  const [contactSaving, setContactSaving] = useState(false);
+  const [contactSaveErr, setContactSaveErr] = useState<string | null>(null);
+
+  // Services
+  const [services, setServices]       = useState<Service[]>([]);
+  const [servicesLoading, setServicesLoading] = useState(false);
+  const [serviceDialog, setServiceDialog] = useState(false);
+  const [editingServiceId, setEditingServiceId] = useState<number | null>(null);
+  const [serviceForm, setServiceForm] = useState(BLANK_SERVICE);
+  const [serviceSaving, setServiceSaving] = useState(false);
+  const [serviceSaveErr, setServiceSaveErr] = useState<string | null>(null);
+
+  // Addresses
+  const [addresses, setAddresses]     = useState<Address[]>([]);
+  const [addressesLoading, setAddressesLoading] = useState(false);
+  const [addressDialog, setAddressDialog] = useState(false);
+  const [editingAddressId, setEditingAddressId] = useState<number | null>(null);
+  const [addressForm, setAddressForm] = useState(BLANK_ADDRESS);
+  const [addressSaving, setAddressSaving] = useState(false);
+  const [addressSaveErr, setAddressSaveErr] = useState<string | null>(null);
+  // Address dialog file uploads
+  const [addrEbBillFile, setAddrEbBillFile]                   = useState<File | null>(null);
+  const [addrPropertyTaxFile, setAddrPropertyTaxFile]         = useState<File | null>(null);
+  const [addrRentalAgreementFile, setAddrRentalAgreementFile] = useState<File | null>(null);
+  const [addrLandlordAadharFile, setAddrLandlordAadharFile]   = useState<File | null>(null);
+  const [addrWasRental, setAddrWasRental]                     = useState(false);
+
+  // Notices
+  const [notices, setNotices]         = useState<Notice[]>([]);
+  const [noticesLoading, setNoticesLoading] = useState(false);
+  const [noticeDialog, setNoticeDialog] = useState(false);
+  const [editingNoticeId, setEditingNoticeId] = useState<number | null>(null);
+  const [noticeForm, setNoticeForm]   = useState({ notice_from_id: "", status_id: "", description: "" });
+  const [noticeSaving, setNoticeSaving] = useState(false);
+  const [noticeSaveErr, setNoticeSaveErr] = useState<string | null>(null);
+  const [noticeFile, setNoticeFile]       = useState<File | null>(null);
+
+  // Registrations
+  const [registrations, setRegistrations]       = useState<Registration[]>([]);
+  const [regsLoading, setRegsLoading]           = useState(false);
+  const [regDialog, setRegDialog]               = useState(false);
+  const [editingRegId, setEditingRegId]         = useState<number | null>(null);
+  const [regForm, setRegForm]                   = useState(BLANK_REGISTRATION);
+  const [regSaving, setRegSaving]               = useState(false);
+  const [regSaveErr, setRegSaveErr]             = useState<string | null>(null);
+  const [regProofFile, setRegProofFile]         = useState<File | null>(null);
+
+  // Sub-entity save toast flags
+  const [contactSaved, setContactSaved]   = useState(false);
+  const [serviceSaved, setServiceSaved]   = useState(false);
+  const [addressSaved, setAddressSaved]   = useState(false);
+  const [noticeSaved, setNoticeSaved]     = useState(false);
+  const [regSaved, setRegSaved]           = useState(false);
+
+  // Key Persons
+  const [keyPersons, setKeyPersons]               = useState<KeyPerson[]>([]);
+  const [keyPersonsLoading, setKeyPersonsLoading] = useState(false);
+  const [kpDialog, setKpDialog]                   = useState(false);
+  const [editingKpId, setEditingKpId]             = useState<number | null>(null);
+  const [kpForm, setKpForm]                       = useState(BLANK_KP);
+  const [kpSaving, setKpSaving]                   = useState(false);
+  const [kpSaveErr, setKpSaveErr]                 = useState<string | null>(null);
+  const [kpSaved, setKpSaved]                     = useState(false);
+
+  // KP dialog tabs + file uploads
+  const [kpDialogTab, setKpDialogTab]             = useState<"personal" | "pan" | "finance" | "address" | "contacts">("personal");
+  const [kpPhotoFile, setKpPhotoFile]             = useState<File | null>(null);
+  const [kpPhotoPreview, setKpPhotoPreview]       = useState<string>("");
+  const [kpPanDocFile, setKpPanDocFile]           = useState<File | null>(null);
+  const [kpAadhaarDocFile, setKpAadhaarDocFile]   = useState<File | null>(null);
+  const [kpAddrProofFile, setKpAddrProofFile]     = useState<File | null>(null);
+  const [kpUploadMsg, setKpUploadMsg]             = useState<string>("");
+  // PAN OTP verification
+  const [kpOtpMobile, setKpOtpMobile]             = useState("");
+  const [kpOtpSending, setKpOtpSending]           = useState(false);
+  const [kpOtpReqId, setKpOtpReqId]               = useState("");
+  const [kpOtpCode, setKpOtpCode]                 = useState("");
+  const [kpOtpValidating, setKpOtpValidating]     = useState(false);
+  const [kpPanVerified, setKpPanVerified]         = useState(false);
+  const [kpPanApiName, setKpPanApiName]           = useState("");
+  const [kpPanVerifyErr, setKpPanVerifyErr]       = useState("");
+  // Pincode lookup (KP)
+  const [kpPincodeResults, setKpPincodeResults]   = useState<{ state: string; district: string; taluk: string; village_locality: string; post: string }[]>([]);
+  const [kpPincodeLoading, setKpPincodeLoading]   = useState(false);
+  // Pincode lookup (Address dialog)
+  const [addrPincodeResults, setAddrPincodeResults] = useState<{ state: string; district: string; taluk: string; village_locality: string; post: string }[]>([]);
+  const [addrPincodeLoading, setAddrPincodeLoading] = useState(false);
+  // Existing attachments on the KP being edited (populated when opening edit dialog)
+  const [kpExistingAttachments, setKpExistingAttachments] = useState<KpAttachment[]>([]);
+  // KP → Contact promotion
+  const [kpAddAsContact, setKpAddAsContact]           = useState(false);
+  const [kpContactTypeId, setKpContactTypeId]         = useState("");
+  const [kpContactIsPrimary, setKpContactIsPrimary]   = useState(false);
+  const [kpContactIsActive, setKpContactIsActive]     = useState(true);
+  const [kpExistingContactId, setKpExistingContactId] = useState<number | null>(null);
+
+  // Derived — placed after all state declarations to avoid TDZ errors
+  const isIndividual = !!selectedClient &&
+    (lovOrgTypes.find(x => x.value?.toString() === selectedClient.org_type_id?.toString())
+      ?.label?.toLowerCase().includes("individual") ?? false);
+  const lovProprietorId = lovKpDesig.find(x => x.label?.toLowerCase().includes("proprietor"))?.value ?? "";
+
+  // ── Logos ────────────────────────────────────────────────────────────────
+  useEffect(() => {
+    fetch("/api/files/list?bucket=common").then(r => r.json()).then(d => {
+      if (!d.success) return;
+      const ksv = d.files.find((f: any) => f.fileName?.toLowerCase().includes("ksv"));
+      const ca  = d.files.find((f: any) => f.fileName?.toLowerCase().includes("ca"));
+      if (ksv) setKsvLogo(ksv.url);
+      if (ca)  setCaLogo(ca.url);
+    }).catch(() => {});
+  }, []);
+
+  // ── Load client list ─────────────────────────────────────────────────────
+  const loadClients = useCallback(async () => {
+    setClientsLoading(true);
+    try {
+      const data = await gql(`
+        query {
+          party_client_t(order_by: { legal_name: asc }) {
+            client_id legal_name trade_name computax_code
+            contact_no date_of_birth group_id org_type_id is_register
+          }
+        }
+      `);
+      setClients(data.party_client_t ?? []);
+    } catch { setClients([]); }
+    finally { setClientsLoading(false); }
+  }, []);
+
+  useEffect(() => { if (!lovLoading) loadClients(); }, [lovLoading, loadClients]);
+
+  // ── Sub-entity loaders ───────────────────────────────────────────────────
+  const loadContacts = useCallback(async (id: number) => {
+    setContactsLoading(true);
+    try {
+      const data = await gql(`
+        query($cid: Int!) {
+          common_contact_t(where: { ref_id: { _eq: $cid }, ref_table: { _eq: "client_t" } }, order_by: { ct_id: asc }) {
+            ct_id ref_id ref_table ct_type_id ct_person ct_number ct_email active_flag primary_flag
+          }
+        }
+      `, { cid: id });
+      setContacts(data.common_contact_t ?? []);
+    } catch { setContacts([]); }
+    finally { setContactsLoading(false); }
+  }, []);
+
+  const loadServices = useCallback(async (id: number) => {
+    setServicesLoading(true);
+    try {
+      const data = await gql(`
+        query($cid: Int!) {
+          party_sub_services_t(where: { client_id: { _eq: $cid } }, order_by: { creation_date: asc }) {
+            service_id client_id service_lov_id start_date end_date active_flag creation_date
+          }
+        }
+      `, { cid: id });
+      console.log("[loadServices] sample row:", JSON.stringify((data.party_sub_services_t ?? [])[0]));
+      setServices(data.party_sub_services_t ?? []);
+    } catch (err: any) { console.error("[loadServices]", err?.message ?? err); setServices([]); }
+    finally { setServicesLoading(false); }
+  }, []);
+
+  const loadAddresses = useCallback(async (id: number) => {
+    setAddressesLoading(true);
+    try {
+      const data = await gql(`
+        query($cid: Int!) {
+          common_location_t(
+            where: { ref_table: { _eq: "client_t" }, ref_id: { _eq: $cid } },
+            order_by: { address_id: asc }
+          ) {
+            address_id ref_table ref_id address_type_id
+            door_no street area_locality taluk_city district state pincode
+            address_line_1 address_line_2 active_flag
+            name aadhar_no rent_start_date advance_amount rent_amount
+          }
+        }
+      `, { cid: id });
+      const addrs: Address[] = data.common_location_t ?? [];
+      if (addrs.length > 0) {
+        const ids = addrs.map(a => a.address_id);
+        const attData = await gql(
+          `query($ids: [Int!]!) { common_attachment_t(where: { ref_id: { _in: $ids }, ref_table: { _eq: "location_t" } }) { attachment_id ref_id attach_bkt attach_path attach_url } }`,
+          { ids }
+        );
+        const atts: AddrAttachment[] = attData?.common_attachment_t ?? [];
+        const attMap: Record<number, AddrAttachment[]> = {};
+        atts.forEach(att => {
+          const rid = Number(att.ref_id);
+          if (!attMap[rid]) attMap[rid] = [];
+          attMap[rid].push(att);
+        });
+        setAddresses(addrs.map(a => ({ ...a, attachments: attMap[a.address_id] ?? [] })));
+      } else {
+        setAddresses([]);
+      }
+    } catch { setAddresses([]); }
+    finally { setAddressesLoading(false); }
+  }, []);
+
+  const loadNotices = useCallback(async (id: number) => {
+    setNoticesLoading(true);
+    try {
+      let rows: Notice[] = [];
+      try {
+        // Try with FK attachment relationship
+        const data = await gql(`
+          query($cid: bigint!) {
+            common_notice_t(where: { client_id: { _eq: $cid } }, order_by: { notice_id: desc }) {
+              notice_id client_id notice_from_id status_id description
+              notice_attacment_t { attachment_id attach_bkt attach_path }
+            }
+          }
+        `, { cid: id });
+        rows = (data.common_notice_t ?? []).map((n: Notice) => ({
+          ...n,
+          notice_attacment_t: n.notice_attacment_t ?? [],
+        }));
+      } catch {
+        // Fallback: load without attachments, then batch-fetch from common_attachment_t
+        const data = await gql(`
+          query($cid: bigint!) {
+            common_notice_t(where: { client_id: { _eq: $cid } }, order_by: { notice_id: desc }) {
+              notice_id client_id notice_from_id status_id description
+            }
+          }
+        `, { cid: id });
+        rows = (data.common_notice_t ?? []).map((n: any) => ({ ...n, notice_attacment_t: [] as NoticeAttachment[] }));
+        // batch-fetch attachments
+        const nids = rows.map(r => r.notice_id);
+        if (nids.length) {
+          try {
+            const attData = await gql(`
+              query($ids: [Int!]!) {
+                common_attachment_t(where: { ref_table: { _eq: "notice_t" }, ref_id: { _in: $ids } }) {
+                  attachment_id ref_id attach_bkt attach_path
+                }
+              }
+            `, { ids: nids });
+            const attArr = attData.common_attachment_t ?? [];
+            const byRef: Record<number, NoticeAttachment[]> = {};
+            attArr.forEach((a: any) => { const rid = Number(a.ref_id); (byRef[rid] ??= []).push(a); });
+            rows.forEach(r => { r.notice_attacment_t = byRef[r.notice_id] ?? []; });
+          } catch { /* ignore attachment errors */ }
+        }
+      }
+      setNotices(rows);
+    } catch (err: any) { console.error("[loadNotices]", err?.message ?? err); setNotices([]); }
+    finally { setNoticesLoading(false); }
+  }, []);
+
+  const loadRegistrations = useCallback(async (id: number) => {
+    setRegsLoading(true);
+    try {
+      const data = await gql(`
+        query($cid: Int!) {
+          party_reg_typ_t(where: { client_id: { _eq: $cid } }, order_by: { reg_typ_id: desc }) {
+            reg_typ_id client_id reg_type_lov_id reg_no reg_date active_flag start_date end_date
+          }
+        }
+      `, { cid: id });
+      const regs: Registration[] = data.party_reg_typ_t ?? [];
+      // batch-fetch attachments
+      const regIds = regs.map(r => r.reg_typ_id);
+      if (regIds.length) {
+        try {
+          const attData = await gql(`
+            query($ids: [Int!]!) {
+              common_attachment_t(where: { ref_table: { _eq: "reg_typ_t" }, ref_id: { _in: $ids } }) {
+                attachment_id ref_id attach_url attach_bkt attach_path
+              }
+            }
+          `, { ids: regIds });
+          const attArr: AddrAttachment[] = attData.common_attachment_t ?? [];
+          const byRef: Record<number, AddrAttachment[]> = {};
+          attArr.forEach(a => { const rid = Number(a.ref_id); (byRef[rid] ??= []).push(a); });
+          regs.forEach(r => { r.attachments = byRef[r.reg_typ_id] ?? []; });
+        } catch { /* ignore attachment errors */ }
+      }
+      setRegistrations(regs);
+    } catch { setRegistrations([]); }
+    finally { setRegsLoading(false); }
+  }, []);
+
+  const loadKeyPersons = useCallback(async (id: number) => {
+    setKeyPersonsLoading(true);
+    try {
+      const data = await gql(`
+        query($cid: Int!) {
+          party_key_person_t(where: { client_id: { _eq: $cid } }, order_by: { key_per_id: asc }) {
+            key_per_id client_id name father_name dob aadhar gender
+            pan pan_name ct_email ct_no desiganation
+            sharing_ratio capital_contribution bank_authorization
+            fk_key_per_add {
+              address_id door_no street area_locality taluk_city
+              district state pincode address_line_1 address_line_2
+            }
+            fk_key_per_docs {
+              attachment_id attachment_type_id attach_url attach_bkt attach_path
+              fk_key_per_doc_typ { value }
+            }
+          }
+        }
+      `, { cid: id });
+      const kps: KeyPerson[] = (data.party_key_person_t ?? []).map((kp: KeyPerson & { fk_key_per_docs?: KpAttachment[] }) => ({
+        ...kp,
+        attachments: Object.values(
+          (kp.fk_key_per_docs ?? []).reduce((acc: Record<string, KpAttachment>, a: KpAttachment) => {
+            const k = a.attachment_type_id != null ? String(a.attachment_type_id) : `id-${a.attachment_id}`;
+            acc[k] = a; // last write wins — deduplicates by type
+            return acc;
+          }, {})
+        ) as KpAttachment[],
+      }));
+      setKeyPersons(kps);
+    } catch { setKeyPersons([]); }
+    finally { setKeyPersonsLoading(false); }
+  }, []);
+
+  const loadAllSubEntities = useCallback((id: number) => {
+    loadContacts(id);
+    loadServices(id);
+    loadAddresses(id);
+    loadNotices(id);
+    loadKeyPersons(id);
+    loadRegistrations(id);
+  }, [loadContacts, loadServices, loadAddresses, loadNotices, loadKeyPersons, loadRegistrations]);
+
+  // ── Client row click → load in VIEW mode ────────────────────────────────
+  const handleClientRowClick = (c: Client) => {
+    if (c.client_id === clientId && viewMode) return;
+    setClientId(c.client_id);
+    setSelectedClient(c);
+    setViewMode(true);
+    setClientForm({
+      legal_name:    c.legal_name    ?? "",
+      trade_name:    c.trade_name    ?? "",
+      computax_code: c.computax_code ?? "",
+      contact_no:    c.contact_no    ?? "",
+      date_of_birth: c.date_of_birth ?? "",
+      group_id:      c.group_id?.toString()    ?? "",
+      org_type_id:   c.org_type_id?.toString() ?? "",
+    });
+    setClientErrors({}); setClientSaveErr(null); setClientSaved(false);
+    setActiveTab("basic");
+    loadAllSubEntities(c.client_id);
+  };
+
+  // ── New client ────────────────────────────────────────────────────────────
+  const handleNewClient = () => {
+    setClientId(0); setSelectedClient(null); setViewMode(false);
+    setClientForm(BLANK_CLIENT); setClientErrors({}); setClientSaveErr(null); setClientSaved(false);
+    setContacts([]); setServices([]); setAddresses([]); setNotices([]); setKeyPersons([]); setRegistrations([]);
+    setActiveTab("basic");
+  };
+
+  // ── Save client ───────────────────────────────────────────────────────────
+  const handleClientSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const errs: Record<string, string> = {};
+    if (!clientForm.legal_name.trim()) errs.legal_name = "Required";
+    if (!clientForm.org_type_id)       errs.org_type_id = "Required";
+    if (Object.keys(errs).length) { setClientErrors(errs); return; }
+    setClientErrors({}); setClientSaving(true); setClientSaveErr(null);
+    try {
+      const obj = {
+        legal_name:    clientForm.legal_name.trim(),
+        trade_name:    clientForm.trade_name.trim() || null,
+        computax_code: clientForm.computax_code.trim() || null,
+        contact_no:    clientForm.contact_no.trim() || null,
+        date_of_birth: clientForm.date_of_birth || null,
+        group_id:      clientForm.group_id ? parseInt(clientForm.group_id) : null,
+        org_type_id:   parseInt(clientForm.org_type_id),
+      };
+      if (clientId === 0) {
+        const data = await gql(`
+          mutation($objects: [party_client_t_insert_input!]!) {
+            insert_party_client_t(objects: $objects) {
+              returning {
+                client_id legal_name trade_name computax_code
+                contact_no date_of_birth group_id org_type_id is_register
+              }
+            }
+          }
+        `, { objects: [obj] });
+        const saved: Client = data.insert_party_client_t.returning[0];
+        setClientId(saved.client_id);
+        setSelectedClient(saved);
+        loadClients();
+      } else {
+        const data = await gql(`
+          mutation($cid: Int!, $set: party_client_t_set_input!) {
+            update_party_client_t(where: { client_id: { _eq: $cid } }, _set: $set) {
+              returning {
+                client_id legal_name trade_name computax_code
+                contact_no date_of_birth group_id org_type_id is_register
+              }
+            }
+          }
+        `, { cid: clientId, set: obj });
+        setSelectedClient(data.update_party_client_t.returning[0]);
+        loadClients();
+      }
+      setClientSaved(true);
+      setTimeout(() => setClientSaved(false), 3000);
+      setViewMode(true);
+    } catch (err: any) { setClientSaveErr(err.message ?? "Save failed"); }
+    finally { setClientSaving(false); }
+  };
+
+  // ── Contact save ─────────────────────────────────────────────────────────
+  const openContactNew = () => {
+    setEditingContactId(null); setContactForm(BLANK_CONTACT);
+    setContactSaveErr(null); setContactDialog(true);
+  };
+  const resetKpOtpState = () => {
+    setKpOtpMobile(""); setKpOtpSending(false); setKpOtpReqId("");
+    setKpOtpCode(""); setKpOtpValidating(false);
+    setKpPanVerified(false); setKpPanApiName(""); setKpPanVerifyErr("");
+    setKpPincodeResults([]); setKpPincodeLoading(false);
+  };
+  const openKeyPersonNew = () => {
+    setEditingKpId(null);
+    setKpForm({
+      ...BLANK_KP,
+      desiganation:         isIndividual ? lovProprietorId : "",
+      sharing_ratio:        isIndividual ? "100" : "",
+      capital_contribution: isIndividual ? "1" : "",
+      bank_authorization:   isIndividual,
+    });
+    setKpSaveErr(null); setKpDialogTab("personal");
+    setKpPhotoFile(null); setKpPhotoPreview("");
+    setKpPanDocFile(null); setKpAadhaarDocFile(null); setKpAddrProofFile(null);
+    setKpUploadMsg(""); setKpExistingAttachments([]); resetKpOtpState();
+    setKpAddAsContact(false); setKpContactTypeId(""); setKpContactIsPrimary(false); setKpContactIsActive(true);
+    setKpExistingContactId(null);
+    setKpDialog(true);
+  };
+  const openKpEdit = (kp: KeyPerson) => {
+    setEditingKpId(kp.key_per_id);
+    setKpForm({
+      name:                 kp.name ?? "",
+      father_name:          kp.father_name ?? "",
+      dob:                  kp.dob ?? "",
+      aadhar:               kp.aadhar ?? "",
+      gender:               kp.gender ?? "",
+      pan:                  kp.pan ?? "",
+      pan_name:             kp.pan_name ?? "",
+      ct_no:                kp.ct_no ?? "",
+      ct_email:             kp.ct_email ?? "",
+      desiganation:         kp.desiganation?.toString() ?? "",
+      sharing_ratio:        kp.sharing_ratio?.toString() ?? "",
+      capital_contribution: kp.capital_contribution?.toString() ?? "",
+      bank_authorization:   kp.bank_authorization ?? false,
+      kp_add_id:            kp.fk_key_per_add?.address_id?.toString() ?? "",
+      door_no:              kp.fk_key_per_add?.door_no ?? "",
+      street:               kp.fk_key_per_add?.street ?? "",
+      area_locality:        kp.fk_key_per_add?.area_locality ?? "",
+      taluk_city:           kp.fk_key_per_add?.taluk_city ?? "",
+      district:             kp.fk_key_per_add?.district ?? "",
+      state:                kp.fk_key_per_add?.state ?? "",
+      pincode:              kp.fk_key_per_add?.pincode ?? "",
+      address_line_1:       kp.fk_key_per_add?.address_line_1 ?? "",
+      address_line_2:       kp.fk_key_per_add?.address_line_2 ?? "",
+    });
+    setKpSaveErr(null); setKpDialogTab("personal");
+    setKpPhotoFile(null); setKpPhotoPreview("");
+    setKpPanDocFile(null); setKpAadhaarDocFile(null); setKpAddrProofFile(null);
+    setKpUploadMsg(""); resetKpOtpState();
+    // If editing and KP already has a name, treat as pre-verified
+    if (kp.pan_name) { setKpPanApiName(kp.pan_name); setKpPanVerified(true); }
+    // Pre-populate existing attachments
+    const existingAtts = kp.attachments ?? [];
+    setKpExistingAttachments(existingAtts);
+    const photoAtt = existingAtts.find(a => kpAttType(a) === "Photo");
+    if (photoAtt) {
+      setKpPhotoPreview(`/api/files/download?key=${encodeURIComponent(photoAtt.attach_path)}&bucket=${encodeURIComponent(photoAtt.attach_bkt)}`);
+    }
+    setKpAddAsContact(false); setKpContactTypeId(""); setKpContactIsPrimary(false); setKpContactIsActive(true);
+    // Detect if this KP already has a linked contact (match by name, case-insensitive)
+    const kpNameNorm = (kp.name ?? "").trim().toLowerCase();
+    const linked = kpNameNorm
+      ? contacts.find(c => (c.ct_person ?? "").trim().toLowerCase() === kpNameNorm)
+      : undefined;
+    if (linked) {
+      setKpExistingContactId(linked.ct_id);
+      setKpAddAsContact(true);
+      setKpContactTypeId(linked.ct_type_id?.toString() ?? "");
+      setKpContactIsPrimary(linked.primary_flag);
+      setKpContactIsActive(linked.active_flag);
+    } else {
+      setKpExistingContactId(null);
+    }
+    setKpDialog(true);
+  };
+  const handleKpSave = async () => {
+    if (!clientId) return;
+    setKpSaving(true); setKpSaveErr(null); setKpUploadMsg("");
+    try {
+      const obj = {
+        client_id:            clientId,
+        name:                 String(kpForm.name ?? "").trim() || null,
+        father_name:          String(kpForm.father_name ?? "").trim() || null,
+        dob:                  kpForm.dob || null,
+        aadhar:               String(kpForm.aadhar ?? "").trim() || null,
+        gender:               kpForm.gender || null,
+        pan:                  String(kpForm.pan ?? "").trim() || null,
+        pan_name:             String(kpForm.pan_name ?? "").trim() || null,
+        ct_no:                String(kpForm.ct_no ?? "").trim() || null,
+        ct_email:             String(kpForm.ct_email ?? "").trim() || null,
+        desiganation:         kpForm.desiganation ? parseInt(kpForm.desiganation) : null,
+        sharing_ratio:        kpForm.sharing_ratio ? parseFloat(kpForm.sharing_ratio) : null,
+        capital_contribution: kpForm.capital_contribution ? parseFloat(kpForm.capital_contribution) : null,
+        bank_authorization:   kpForm.bank_authorization,
+      };
+
+      let savedKpId: number | null = editingKpId;
+      if (editingKpId === null) {
+        const data = await gql(`
+          mutation($objects: [party_key_person_t_insert_input!]!) {
+            insert_party_key_person_t(objects: $objects) {
+              returning { key_per_id }
+            }
+          }
+        `, { objects: [obj] });
+        savedKpId = data.insert_party_key_person_t.returning[0].key_per_id;
+      } else {
+        await gql(`
+          mutation($kid: Int!, $set: party_key_person_t_set_input!) {
+            update_party_key_person_t(where: { key_per_id: { _eq: $kid } }, _set: $set) { affected_rows }
+          }
+        `, { kid: editingKpId, set: obj });
+      }
+
+      // ── Address save (best-effort) ───────────────────────────────────────
+      const hasAddress = kpForm.door_no || kpForm.street || kpForm.area_locality ||
+        kpForm.taluk_city || kpForm.district || kpForm.state || kpForm.pincode;
+      if (hasAddress && savedKpId) {
+        const addObj = {
+          door_no:        kpForm.door_no.trim() || null,
+          street:         kpForm.street.trim() || null,
+          area_locality:  kpForm.area_locality.trim() || null,
+          taluk_city:     kpForm.taluk_city.trim() || null,
+          district:       kpForm.district.trim() || null,
+          state:          kpForm.state.trim() || null,
+          pincode:        kpForm.pincode.trim() || null,
+          address_line_1: kpForm.address_line_1.trim() || null,
+          address_line_2: kpForm.address_line_2.trim() || null,
+        };
+        if (kpForm.kp_add_id) {
+          await gql(`
+            mutation($aid: Int!, $set: party_kp_address_t_set_input!) {
+              update_party_kp_address_t(where: { address_id: { _eq: $aid } }, _set: $set) { affected_rows }
+            }
+          `, { aid: parseInt(kpForm.kp_add_id), set: addObj }).catch(() => {});
+        } else {
+          await gql(`
+            mutation($objects: [party_kp_address_t_insert_input!]!) {
+              insert_party_kp_address_t(objects: $objects) { affected_rows }
+            }
+          `, { objects: [{ ...addObj, key_per_id: savedKpId }] }).catch(() => {});
+        }
+      }
+
+      // ── File uploads (sequential, best-effort) ───────────────────────────
+      const uploadKpFile = async (file: File, attachType: string) => {
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("ref_id", savedKpId!.toString());
+        fd.append("ref_table", "key_person_t");
+        fd.append("attachment_type", attachType);
+        fd.append("bucket", "master-docs");
+        const res = await fetch("/api/files/attach", { method: "POST", body: fd });
+        if (!res.ok) {
+          const e = await res.json().catch(() => ({}));
+          throw new Error(e.error || `Upload failed: ${attachType}`);
+        }
+      };
+      if (kpPhotoFile)     { setKpUploadMsg("Uploading photo…");           await uploadKpFile(kpPhotoFile,     "Photo");       }
+      if (kpPanDocFile)    { setKpUploadMsg("Uploading PAN document…");    await uploadKpFile(kpPanDocFile,    "PAN");          }
+      if (kpAadhaarDocFile){ setKpUploadMsg("Uploading Aadhaar document…"); await uploadKpFile(kpAadhaarDocFile,"Aadhar");       }
+      if (kpAddrProofFile) { setKpUploadMsg("Uploading address proof…");   await uploadKpFile(kpAddrProofFile, "AddressProof"); }
+
+      // ── Add / update as client contact (if opted in) ────────────────────
+      if (kpAddAsContact) {
+        const now = new Date().toISOString();
+        const userId = session?.user?.userId ?? null;
+        if (kpExistingContactId) {
+          // Update the existing linked contact — no duplicate created
+          await gql(`
+            mutation($id: Int!, $set: common_contact_t_set_input!) {
+              update_common_contact_t(where: { ct_id: { _eq: $id } }, _set: $set) { affected_rows }
+            }
+          `, {
+            id: kpExistingContactId,
+            set: {
+              ct_type_id:        kpContactTypeId ? parseInt(kpContactTypeId) : null,
+              ct_person:         String(kpForm.name ?? "").trim() || null,
+              ct_email:          String(kpForm.ct_email ?? "").trim() || null,
+              ct_number:         String(kpForm.ct_no ?? "").trim() || null,
+              active_flag:       kpContactIsActive,
+              primary_flag:      kpContactIsPrimary,
+              last_updated_by:   userId,
+              last_updated_date: now,
+            },
+          });
+        } else {
+          // First time — insert new contact
+          await gql(`
+            mutation($objects: [common_contact_t_insert_input!]!) {
+              insert_common_contact_t(objects: $objects) { affected_rows }
+            }
+          `, {
+            objects: [{
+              ref_id:            clientId,
+              ref_table:         "client_t",
+              ct_type_id:        kpContactTypeId ? parseInt(kpContactTypeId) : null,
+              ct_person:         String(kpForm.name ?? "").trim() || null,
+              ct_email:          String(kpForm.ct_email ?? "").trim() || null,
+              ct_number:         String(kpForm.ct_no ?? "").trim() || null,
+              active_flag:       kpContactIsActive,
+              primary_flag:      kpContactIsPrimary,
+              created_by:        userId,
+              creation_date:     now,
+              last_updated_by:   userId,
+              last_updated_date: now,
+            }],
+          });
+        }
+        await loadContacts(clientId);
+      }
+
+      await loadKeyPersons(clientId);
+      setKpDialog(false);
+      setKpSaved(true);
+      setTimeout(() => setKpSaved(false), 3000);
+    } catch (err: any) { setKpSaveErr(err.message ?? "Save failed"); }
+    finally { setKpSaving(false); setKpUploadMsg(""); }
+  };
+
+  // ── PAN OTP Send ──────────────────────────────────────────────────────────
+  const handleSendOtp = async () => {
+    if (!kpForm.pan.trim() || !kpOtpMobile.trim()) return;
+    setKpOtpSending(true); setKpPanVerifyErr(""); setKpOtpReqId(""); setKpOtpCode("");
+    try {
+      const res = await fetch("/api/pan/generate-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          panNumber: kpForm.pan.trim(),
+          mobNo: kpOtpMobile.trim(),
+          areaCd: "91",
+          serviceName: "paymentOtpService",
+          formName: "PO-03-PYMNT",
+        }),
+      });
+      const data = await res.json();
+      console.log("[generate-otp response]", JSON.stringify(data));
+      if (data.reqId) {
+        setKpOtpReqId(data.reqId);
+      } else {
+        const firstMsg = data.messages?.[0];
+        const portalMsg =
+          (typeof firstMsg === "string" ? firstMsg : firstMsg?.message || firstMsg?.text || "") ||
+          data.message || data.errorMessage ||
+          (typeof data.error === "string" ? data.error : "") ||
+          JSON.stringify(data);
+        setKpPanVerifyErr(`OTP send failed: ${portalMsg}`);
+      }
+    } catch { setKpPanVerifyErr("Could not reach IT portal. Try again."); }
+    finally { setKpOtpSending(false); }
+  };
+
+  // ── PAN OTP Validate (auto-triggers when 6 digits entered) ───────────────
+  const handleKpOtpChange = async (v: string) => {
+    const digits = v.replace(/\D/g, "").slice(0, 6);
+    setKpOtpCode(digits);
+    if (digits.length === 6 && kpOtpReqId) {
+      setKpOtpValidating(true); setKpPanVerifyErr(""); setKpPanApiName(""); setKpPanVerified(false);
+      try {
+        const res = await fetch("/api/pan/validate-otp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            panNumber: kpForm.pan.trim(),
+            otp: digits,
+            mobNo: kpOtpMobile.trim().padStart(6, "0"),
+            serviceName: "paymentOtpService",
+            formName: "PO-03-PYMNT",
+            reqId: kpOtpReqId,
+          }),
+        });
+        const data = await res.json();
+        console.log("[validate-otp response]", JSON.stringify(data));
+        // Walk all possible name fields the portal might return (firstNm is the confirmed field)
+        const name =
+          data.firstNm || data.panName || data.pan_name || data.name || data.fullName ||
+          data.panHolderName || data.holderName ||
+          data.data?.firstNm || data.data?.panName || data.data?.name || data.data?.fullName || "";
+        if (name) {
+          setKpPanApiName(name);
+          setKpPanVerified(true);
+          setKpForm(f => ({ ...f, pan_name: name }));
+        } else {
+          // Show the full raw portal message for diagnosis
+          const firstMsg = data.messages?.[0];
+          const errMsg =
+            (typeof firstMsg === "string" ? firstMsg : firstMsg?.message || firstMsg?.text || "") ||
+            data.message || data.errorMessage ||
+            (typeof data.error === "string" ? data.error : "") ||
+            JSON.stringify(data);
+          setKpPanVerifyErr(`Validation failed: ${errMsg}`);
+        }
+      } catch { setKpPanVerifyErr("Validation request failed. Try again."); }
+      finally { setKpOtpValidating(false); }
+    }
+  };
+
+  // ── Pincode lookup ────────────────────────────────────────────────────────
+  const lookupPincode = useCallback(async (pin: string) => {
+    if (pin.length !== 6) { setKpPincodeResults([]); return; }
+    setKpPincodeLoading(true);
+    try {
+      const data = await gql(`
+        query($pin: Int!) {
+          common_postal_pin_det_t(where: { pincode: { _eq: $pin } }) {
+            pincode state district taluk village_locality post
+          }
+        }
+      `, { pin: parseInt(pin) });
+      const results: { state: string; district: string; taluk: string; village_locality: string; post: string }[] =
+        data.common_postal_pin_det_t ?? [];
+      setKpPincodeResults(results);
+      if (results.length > 0) {
+        const r = results[0];
+        setKpForm(f => ({ ...f, state: r.state ?? f.state, district: r.district ?? f.district }));
+      }
+    } catch {}
+    finally { setKpPincodeLoading(false); }
+  }, []);
+
+  const lookupAddrPincode = useCallback(async (pin: string) => {
+    if (pin.length !== 6) { setAddrPincodeResults([]); return; }
+    setAddrPincodeLoading(true);
+    try {
+      const data = await gql(`
+        query($pin: Int!) {
+          common_postal_pin_det_t(where: { pincode: { _eq: $pin } }) {
+            pincode state district taluk village_locality post
+          }
+        }
+      `, { pin: parseInt(pin) });
+      const results: { state: string; district: string; taluk: string; village_locality: string; post: string }[] =
+        data.common_postal_pin_det_t ?? [];
+      setAddrPincodeResults(results);
+      if (results.length > 0) {
+        const r = results[0];
+        setAddressForm(f => ({ ...f, state: r.state ?? f.state, district: r.district ?? f.district }));
+      }
+    } catch {}
+    finally { setAddrPincodeLoading(false); }
+  }, []);
+
+  const openContactEdit = (c: Contact) => {
+    setEditingContactId(c.ct_id);
+    setContactForm({
+      ct_type_id: c.ct_type_id?.toString() ?? "",
+      ct_person: c.ct_person ?? "",
+      ct_email: c.ct_email ?? "",
+      ct_number: c.ct_number ?? "",
+      active_flag: c.active_flag,
+      primary_flag: c.primary_flag,
+    });
+    setContactSaveErr(null); setContactDialog(true);
+  };
+  const handleContactSave = async () => {
+    if (!clientId) return;
+    setContactSaving(true); setContactSaveErr(null);
+    try {
+      const userId = session?.user?.userId ?? null;
+      const now = new Date().toISOString();
+      const base = {
+        ref_id:      clientId,
+        ref_table:   "client_t",
+        ct_type_id:  contactForm.ct_type_id ? parseInt(contactForm.ct_type_id) : null,
+        ct_person:   contactForm.ct_person.trim() || null,
+        ct_email:    contactForm.ct_email.trim() || null,
+        ct_number:   contactForm.ct_number.trim() || null,
+        active_flag: contactForm.active_flag,
+        primary_flag: contactForm.primary_flag,
+        last_updated_by:   userId,
+        last_updated_date: now,
+      };
+      // If this contact is being set as primary, clear primary_flag on all others first
+      if (contactForm.primary_flag) {
+        await gql(`
+          mutation($rid: Int!, $rtbl: String!, $excl: Int!, $uid: Int, $now: timestamptz!) {
+            update_common_contact_t(
+              where: {
+                ref_id:       { _eq: $rid },
+                ref_table:    { _eq: $rtbl },
+                primary_flag: { _eq: true },
+                ct_id:        { _neq: $excl }
+              },
+              _set: { primary_flag: false, last_updated_by: $uid, last_updated_date: $now }
+            ) { affected_rows }
+          }
+        `, { rid: clientId, rtbl: "client_t", excl: editingContactId ?? -1, uid: userId, now });
+      }
+
+      if (editingContactId === null) {
+        await gql(`
+          mutation($objects: [common_contact_t_insert_input!]!) {
+            insert_common_contact_t(objects: $objects) { affected_rows }
+          }
+        `, { objects: [{ ...base, created_by: userId, creation_date: now }] });
+      } else {
+        await gql(`
+          mutation($cid: Int!, $set: common_contact_t_set_input!) {
+            update_common_contact_t(where: { ct_id: { _eq: $cid } }, _set: $set) { affected_rows }
+          }
+        `, { cid: editingContactId, set: base });
+      }
+      await loadContacts(clientId);
+      setContactDialog(false);
+      setContactSaved(true);
+      setTimeout(() => setContactSaved(false), 3000);
+    } catch (err: any) { setContactSaveErr(err.message ?? "Save failed"); }
+    finally { setContactSaving(false); }
+  };
+
+  // ── Service save ─────────────────────────────────────────────────────────
+  const openServiceNew = () => {
+    setEditingServiceId(null); setServiceForm(BLANK_SERVICE);
+    setServiceSaveErr(null); setServiceDialog(true);
+  };
+  const openServiceEdit = (s: Service) => {
+    setEditingServiceId(s.service_id ?? null);
+    setServiceForm({
+      service_lov_id: s.service_lov_id?.toString() ?? "",
+      start_date: s.start_date ?? "",
+      end_date: s.end_date ?? "",
+      active_flag: s.active_flag,
+    });
+    setServiceSaveErr(null); setServiceDialog(true);
+  };
+  const handleServiceSave = async () => {
+    if (!clientId) return;
+    setServiceSaving(true); setServiceSaveErr(null);
+    try {
+      const userId = session?.user?.userId ?? null;
+      const now = new Date().toISOString();
+      const newLovId = serviceForm.service_lov_id ? parseInt(serviceForm.service_lov_id) : null;
+      const newStart = serviceForm.start_date ? new Date(serviceForm.start_date).getTime() : null;
+      const newEnd   = serviceForm.end_date   ? new Date(serviceForm.end_date).getTime()   : null;
+
+      // ── Duplicate check: same service type with overlapping active period ──
+      const duplicate = services.find(s => {
+        if (s.service_id === editingServiceId) return false; // skip self when editing
+        if (s.service_lov_id !== newLovId) return false;
+        const existStart = s.start_date ? new Date(s.start_date).getTime() : null;
+        const existEnd   = s.end_date   ? new Date(s.end_date).getTime()   : null;
+        // Two periods overlap unless one ends before the other starts
+        const aEnd   = newEnd   ?? Infinity;
+        const bEnd   = existEnd ?? Infinity;
+        const aStart = newStart ?? -Infinity;
+        const bStart = existStart ?? -Infinity;
+        return aStart <= bEnd && bStart <= aEnd;
+      });
+      if (duplicate) {
+        setServiceSaveErr(
+          `This service already exists for an overlapping period ` +
+          `(${duplicate.start_date ? fmt(duplicate.start_date) : "open"} – ` +
+          `${duplicate.end_date   ? fmt(duplicate.end_date)   : "open"}).`
+        );
+        setServiceSaving(false);
+        return;
+      }
+
+      const obj = {
+        client_id:         clientId,
+        service_lov_id:    newLovId,
+        start_date:        serviceForm.start_date || null,
+        end_date:          serviceForm.end_date || null,
+        active_flag:       serviceForm.active_flag,
+        last_updated_by:   userId,
+        last_updated_date: now,
+      };
+      if (editingServiceId === null) {
+        await gql(`
+          mutation($objects: [party_sub_services_t_insert_input!]!) {
+            insert_party_sub_services_t(objects: $objects) { affected_rows }
+          }
+        `, { objects: [{ ...obj, created_by: userId, creation_date: now }] });
+      } else {
+        await gql(`
+          mutation($sid: Int!, $set: party_sub_services_t_set_input!) {
+            update_party_sub_services_t(where: { service_id: { _eq: $sid } }, _set: $set) { affected_rows }
+          }
+        `, { sid: editingServiceId, set: obj });
+      }
+      await loadServices(clientId);
+      setServiceDialog(false);
+      setServiceSaved(true);
+      setTimeout(() => setServiceSaved(false), 3000);
+    } catch (err: any) { setServiceSaveErr(err.message ?? "Save failed"); }
+    finally { setServiceSaving(false); }
+  };
+
+  // ── Address save ─────────────────────────────────────────────────────────
+  const openAddressNew = () => {
+    setEditingAddressId(null); setAddressForm(BLANK_ADDRESS);
+    setAddrPincodeResults([]); setAddrPincodeLoading(false);
+    setAddrEbBillFile(null); setAddrPropertyTaxFile(null);
+    setAddrRentalAgreementFile(null); setAddrLandlordAadharFile(null);
+    setAddrWasRental(false);
+    setAddressSaveErr(null); setAddressDialog(true);
+  };
+  const openAddressEdit = (a: Address) => {
+    setEditingAddressId(a.address_id);
+    const wasRental = !!(a.rent_amount || a.name);
+    setAddrWasRental(wasRental);
+    setAddressForm({
+      address_type_id: a.address_type_id?.toString() ?? "",
+      door_no:         a.door_no         ?? "",
+      street:          a.street          ?? "",
+      area_locality:   a.area_locality   ?? "",
+      taluk_city:      a.taluk_city      ?? "",
+      district:        a.district        ?? "",
+      state:           a.state           ?? "",
+      pincode:         a.pincode?.toString() ?? "",
+      address_line_1:  a.address_line_1  ?? "",
+      address_line_2:  a.address_line_2  ?? "",
+      active_flag:     a.active_flag,
+      is_rental:       wasRental,
+      landlord_name:   a.name            ?? "",
+      landlord_aadhar: a.aadhar_no       ?? "",
+      rent_start_date: a.rent_start_date ?? "",
+      advance_amount:  a.advance_amount?.toString() ?? "",
+      rent_amount:     a.rent_amount?.toString()    ?? "",
+    });
+    setAddrPincodeResults([]); setAddrPincodeLoading(false);
+    setAddrEbBillFile(null); setAddrPropertyTaxFile(null);
+    setAddrRentalAgreementFile(null); setAddrLandlordAadharFile(null);
+    setAddressSaveErr(null); setAddressDialog(true);
+  };
+  const handleAddressSave = async () => {
+    if (!clientId) return;
+    // Rental agreement mandatory on update if first time marking as rental
+    if (editingAddressId !== null && addressForm.is_rental && !addrWasRental && !addrRentalAgreementFile) {
+      setAddressSaveErr("Rental Agreement is required when marking an address as rental for the first time.");
+      return;
+    }
+    setAddressSaving(true); setAddressSaveErr(null);
+    try {
+      const userId = session?.user?.userId ?? null;
+      const now = new Date().toISOString();
+      const pinInt  = addressForm.pincode  ? parseInt(addressForm.pincode)  : null;
+      const typeInt = addressForm.address_type_id ? parseInt(addressForm.address_type_id) : null;
+      const obj = {
+        ref_table:       "client_t",
+        ref_id:          clientId,
+        address_type_id: typeInt,
+        door_no:         addressForm.door_no.trim()       || null,
+        street:          addressForm.street.trim()        || null,
+        area_locality:   addressForm.area_locality.trim() || null,
+        taluk_city:      addressForm.taluk_city.trim()    || null,
+        district:        addressForm.district.trim()      || null,
+        state:           addressForm.state.trim()         || null,
+        pincode:         pinInt,
+        address_line_1:  addressForm.address_line_1.trim() || null,
+        address_line_2:  addressForm.address_line_2.trim() || null,
+        active_flag:     addressForm.active_flag,
+        // rental — nulled when not rental
+        name:            addressForm.is_rental ? (addressForm.landlord_name.trim() || null) : null,
+        aadhar_no:       addressForm.is_rental ? (addressForm.landlord_aadhar.trim() || null) : null,
+        rent_start_date: addressForm.is_rental ? (addressForm.rent_start_date || null) : null,
+        advance_amount:  addressForm.is_rental ? (addressForm.advance_amount ? parseFloat(addressForm.advance_amount) : null) : null,
+        rent_amount:     addressForm.is_rental ? (addressForm.rent_amount ? parseFloat(addressForm.rent_amount) : null) : null,
+        last_updated_by:   userId,
+        last_updated_date: now,
+      };
+
+      let savedAddressId: number | null = editingAddressId;
+      if (editingAddressId === null) {
+        const result = await gql(`
+          mutation($objects: [common_location_t_insert_input!]!) {
+            insert_common_location_t(objects: $objects) { returning { address_id } }
+          }
+        `, { objects: [{ ...obj, created_by: userId, creation_date: now }] });
+        savedAddressId = result.insert_common_location_t.returning[0]?.address_id ?? null;
+      } else {
+        await gql(`
+          mutation($aid: Int!, $set: common_location_t_set_input!) {
+            update_common_location_t(where: { address_id: { _eq: $aid } }, _set: $set) { affected_rows }
+          }
+        `, { aid: editingAddressId, set: obj });
+      }
+
+      // File uploads
+      if (savedAddressId) {
+        const uploadAddrFile = async (file: File, attachType: string) => {
+          const fd = new FormData();
+          fd.append("file", file);
+          fd.append("ref_id", savedAddressId!.toString());
+          fd.append("ref_table", "location_t");
+          fd.append("attachment_type", attachType);
+          fd.append("bucket", "master-docs");
+          const res = await fetch("/api/files/attach", { method: "POST", body: fd });
+          if (!res.ok) {
+            const e = await res.json().catch(() => ({}));
+            throw new Error(e.error || `Upload failed: ${attachType}`);
+          }
+        };
+        if (addrEbBillFile)          await uploadAddrFile(addrEbBillFile,          "EB Bill");
+        if (addrPropertyTaxFile)     await uploadAddrFile(addrPropertyTaxFile,     "Property Tax");
+        if (addrLandlordAadharFile)  await uploadAddrFile(addrLandlordAadharFile,  "Landlord Aadhar");
+        if (addrRentalAgreementFile) await uploadAddrFile(addrRentalAgreementFile, "Rental Agreement");
+      }
+
+      await loadAddresses(clientId);
+      setAddressDialog(false);
+      setAddressSaved(true);
+      setTimeout(() => setAddressSaved(false), 3000);
+    } catch (err: any) { setAddressSaveErr(err.message ?? "Save failed"); }
+    finally { setAddressSaving(false); }
+  };
+
+  // ── Notice save ─────────────────────────────────────────────────────────
+  const openNoticeNew = () => {
+    setEditingNoticeId(null); setNoticeForm({ notice_from_id: "", status_id: "", description: "" });
+    setNoticeFile(null); setNoticeSaveErr(null); setNoticeDialog(true);
+  };
+  const openNoticeEdit = (n: Notice) => {
+    setEditingNoticeId(n.notice_id);
+    setNoticeForm({
+      notice_from_id: n.notice_from_id?.toString() ?? "",
+      status_id:      n.status_id?.toString() ?? "",
+      description:    n.description ?? "",
+    });
+    setNoticeFile(null); setNoticeSaveErr(null); setNoticeDialog(true);
+  };
+  const handleNoticeSave = async () => {
+    if (!clientId) return;
+    setNoticeSaving(true); setNoticeSaveErr(null);
+    try {
+      const obj = {
+        client_id:      clientId,
+        notice_from_id: noticeForm.notice_from_id ? parseInt(noticeForm.notice_from_id) : null,
+        status_id:      noticeForm.status_id ? parseInt(noticeForm.status_id) : null,
+        description:    noticeForm.description.trim() || null,
+      };
+      let savedNoticeId: number | null = editingNoticeId;
+      if (editingNoticeId === null) {
+        const result = await gql(`
+          mutation($objects: [common_notice_t_insert_input!]!) {
+            insert_common_notice_t(objects: $objects) { returning { notice_id } }
+          }
+        `, { objects: [obj] });
+        savedNoticeId = result.insert_common_notice_t.returning[0]?.notice_id ?? null;
+      } else {
+        await gql(`
+          mutation($nid: bigint!, $set: common_notice_t_set_input!) {
+            update_common_notice_t(where: { notice_id: { _eq: $nid } }, _set: $set) { affected_rows }
+          }
+        `, { nid: editingNoticeId, set: obj });
+      }
+
+      // Upload notice document
+      if (savedNoticeId && noticeFile) {
+        const fd = new FormData();
+        fd.append("file", noticeFile);
+        fd.append("ref_id", savedNoticeId.toString());
+        fd.append("ref_table", "notice_t");
+        fd.append("attachment_type", "Notice");
+        fd.append("bucket", "master-docs");
+        const res = await fetch("/api/files/attach", { method: "POST", body: fd });
+        if (!res.ok) {
+          const e = await res.json().catch(() => ({}));
+          throw new Error(e.error || "Document upload failed");
+        }
+      }
+
+      await loadNotices(clientId);
+      setNoticeDialog(false);
+      setNoticeSaved(true);
+      setTimeout(() => setNoticeSaved(false), 3000);
+    } catch (err: any) { setNoticeSaveErr(err.message ?? "Save failed"); }
+    finally { setNoticeSaving(false); }
+  };
+
+  // ── Registration save ───────────────────────────────────────────────────
+  const openRegNew = () => {
+    setEditingRegId(null); setRegForm({ ...BLANK_REGISTRATION });
+    setRegProofFile(null); setRegSaveErr(null); setRegDialog(true);
+  };
+  const openRegEdit = (r: Registration) => {
+    setEditingRegId(r.reg_typ_id);
+    setRegForm({
+      reg_type_lov_id: r.reg_type_lov_id?.toString() ?? "",
+      reg_no:          r.reg_no ?? "",
+      reg_date:        r.reg_date ?? "",
+      start_date:      r.start_date ?? "",
+      end_date:        r.end_date ?? "",
+      active_flag:     r.active_flag ?? true,
+    });
+    setRegProofFile(null); setRegSaveErr(null); setRegDialog(true);
+  };
+  const handleRegSave = async () => {
+    if (!clientId) return;
+    setRegSaving(true); setRegSaveErr(null);
+    try {
+      // Validation
+      if (!regForm.reg_type_lov_id) throw new Error("Registration Type is required");
+      if (!regForm.reg_no.trim())   throw new Error("Registration Number is required");
+      if (!regForm.reg_date)        throw new Error("Registration Date is required");
+      if (editingRegId === null && !regProofFile) throw new Error("Proof document is required for new registrations");
+
+      // Duplicate check — same reg_no with active_flag = true
+      const dupData = await gql(`
+        query($cid: Int!, $rno: String!) {
+          party_reg_typ_t(where: { client_id: { _eq: $cid }, reg_no: { _eq: $rno }, active_flag: { _eq: true } }) {
+            reg_typ_id
+          }
+        }
+      `, { cid: clientId, rno: regForm.reg_no.trim().toUpperCase() });
+      const dups = (dupData.party_reg_typ_t ?? []).filter((d: { reg_typ_id: number }) => d.reg_typ_id !== editingRegId);
+      if (dups.length > 0) throw new Error("An active registration with this number already exists");
+
+      const obj = {
+        client_id:       clientId,
+        reg_type_lov_id: regForm.reg_type_lov_id ? parseInt(regForm.reg_type_lov_id) : null,
+        reg_no:          regForm.reg_no.trim().toUpperCase(),
+        reg_date:        regForm.reg_date || null,
+        start_date:      regForm.start_date || null,
+        end_date:        regForm.end_date || null,
+        active_flag:     regForm.active_flag,
+      };
+
+      let savedRegId: number | null = editingRegId;
+      if (editingRegId === null) {
+        const result = await gql(`
+          mutation($objects: [party_reg_typ_t_insert_input!]!) {
+            insert_party_reg_typ_t(objects: $objects) { returning { reg_typ_id } }
+          }
+        `, { objects: [obj] });
+        savedRegId = result.insert_party_reg_typ_t.returning[0]?.reg_typ_id ?? null;
+      } else {
+        await gql(`
+          mutation($rid: Int!, $set: party_reg_typ_t_set_input!) {
+            update_party_reg_typ_t(where: { reg_typ_id: { _eq: $rid } }, _set: $set) { affected_rows }
+          }
+        `, { rid: editingRegId, set: obj });
+      }
+
+      // Upload proof file
+      if (savedRegId && regProofFile) {
+        const fd = new FormData();
+        fd.append("file", regProofFile);
+        fd.append("ref_id", savedRegId.toString());
+        fd.append("ref_table", "reg_typ_t");
+        fd.append("attachment_type", "RC");
+        fd.append("bucket", "master-docs");
+        const res = await fetch("/api/files/attach", { method: "POST", body: fd });
+        if (!res.ok) {
+          const e = await res.json().catch(() => ({}));
+          throw new Error(e.error || "Proof upload failed");
+        }
+      }
+
+      await loadRegistrations(clientId);
+
+      // Activate client on first registration
+      if (selectedClient && !selectedClient.is_register) {
+        try {
+          await gql(`
+            mutation($cid: Int!) {
+              update_party_client_t(where: { client_id: { _eq: $cid } }, _set: { is_register: true }) {
+                affected_rows
+              }
+            }
+          `, { cid: clientId });
+          // Update local state so the badge appears immediately
+          setSelectedClient(prev => prev ? { ...prev, is_register: true } : prev);
+          setClients(prev => prev.map(c => c.client_id === clientId ? { ...c, is_register: true } : c));
+        } catch { /* ignore — registration saved, activation failed */ }
+      }
+
+      setRegDialog(false);
+      setRegSaved(true);
+      setTimeout(() => setRegSaved(false), 3000);
+    } catch (err: any) { setRegSaveErr(err.message ?? "Save failed"); }
+    finally { setRegSaving(false); }
+  };
+
+  // ── Filtered client list ──────────────────────────────────────────────────
+  const filteredClients = clients.filter(c => {
+    const q = searchQuery.toLowerCase();
+    return (
+      c.legal_name?.toLowerCase().includes(q)  ||
+      c.trade_name?.toLowerCase().includes(q)  ||
+      c.computax_code?.toLowerCase().includes(q) ||
+      c.contact_no?.includes(q)
+    );
+  });
+
+  const isEditing = clientId > 0 && !viewMode;
+  const isViewing = clientId > 0 && viewMode;
+  const showForm  = clientId >= 0; // always show form (0 = new)
+
+  // ── Loading / error screens ───────────────────────────────────────────────────
+  if (lovLoading) return (
+    <div className="fixed inset-0 flex items-center justify-center bg-white/80 backdrop-blur-sm">
+      <div className="flex flex-col items-center gap-3">
+        <div className="w-10 h-10 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin" />
+        <p className="text-sm font-semibold text-slate-600">Loading…</p>
+      </div>
+    </div>
+  );
+
+  if (lovError) return (
+    <div className="fixed inset-0 flex items-center justify-center bg-slate-100 p-6">
+      <div className="bg-white border border-red-200 rounded-2xl shadow-lg p-8 max-w-sm text-center">
+        <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
+          <svg className="w-6 h-6 text-red-500" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+          </svg>
+        </div>
+        <h2 className="text-base font-bold text-slate-800 mb-2">Error Loading Data</h2>
+        <p className="text-sm text-slate-500">{lovError}</p>
+      </div>
+    </div>
+  );
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  return (
+    <div className="h-full bg-slate-100 flex flex-col">
+
+      {/* ── Header ── */}
+      <header className="bg-white border-b border-slate-200 shadow-sm px-6 py-2 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          {ksvLogo
+            ? <img src={ksvLogo} alt="KSV" className="h-8 object-contain" />
+            : <div className="h-8 w-24 bg-slate-200 animate-pulse rounded" />}
+          <div className="h-5 w-px bg-slate-300" />
+          <div>
+            <p className="text-xs font-semibold text-slate-400 uppercase tracking-widest">Client</p>
+            <p className="text-sm font-bold text-slate-800 leading-tight">Client Management</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-3">
+          <div className="text-right">
+            <p className="text-xs text-slate-400">Logged in as</p>
+            <p className="text-xs font-semibold text-slate-700">{session?.user?.name || "User"}</p>
+          </div>
+          {caLogo
+            ? <img src={caLogo} alt="CA" className="h-8 object-contain" />
+            : <div className="h-8 w-20 bg-slate-200 animate-pulse rounded" />}
+        </div>
+      </header>
+
+      {/* ── Main ── */}
+      <main className="flex-1 overflow-hidden p-4">
+        <div className="h-full flex gap-4 items-stretch">
+
+          {/* ══ LEFT: Client List ══════════════════════════════════════════════ */}
+          <div className="w-[380px] shrink-0 flex flex-col gap-3 h-full">
+
+            {/* Search bar + New button */}
+            <div className="flex gap-2">
+              <div className="relative flex-1">
+                <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                  <circle cx="11" cy="11" r="8" /><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35" />
+                </svg>
+                <input
+                  value={searchQuery}
+                  onChange={e => setSearchQuery(e.target.value)}
+                  placeholder="Search clients…"
+                  className="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-lg bg-white shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-400"
+                />
+              </div>
+              <button onClick={handleNewClient}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 transition whitespace-nowrap shadow-sm">
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
+                New Client
+              </button>
+            </div>
+
+            {/* Client list card */}
+            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden flex flex-col flex-1">
+              <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between shrink-0">
+                <span className="text-xs font-bold text-slate-600 uppercase tracking-wide">Clients</span>
+                <span className="text-xs text-slate-400">{filteredClients.length} record{filteredClients.length !== 1 ? "s" : ""}</span>
+              </div>
+              <div className="overflow-y-auto flex-1">
+                {clientsLoading ? (
+                  <div className="flex items-center justify-center py-10">
+                    <div className="w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
+                  </div>
+                ) : filteredClients.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center py-10 text-slate-400">
+                    <svg className="w-8 h-8 mb-2 opacity-40" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z" />
+                    </svg>
+                    <p className="text-xs">No clients found</p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {filteredClients.map(c => {
+                      const isSelected = c.client_id === clientId;
+                      return (
+                        <button key={c.client_id} onClick={() => handleClientRowClick(c)}
+                          className={`w-full text-left px-4 py-3 transition group ${isSelected
+                            ? "bg-indigo-50 border-l-4 border-l-indigo-600"
+                            : "hover:bg-slate-50 border-l-4 border-l-transparent"}`}>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className={`text-xs font-semibold truncate ${isSelected ? "text-indigo-800" : "text-slate-800"}`}>
+                                {c.legal_name}
+                              </p>
+                              {c.trade_name && (
+                                <p className="text-xs text-slate-400 truncate">{c.trade_name}</p>
+                              )}
+                              <div className="flex items-center gap-2 mt-1 flex-wrap">
+                                {c.computax_code && (
+                                  <span className="text-[10px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">{c.computax_code}</span>
+                                )}
+                                {c.contact_no && (
+                                  <span className="text-[10px] text-slate-400">{c.contact_no}</span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="shrink-0 text-right space-y-1">
+                              {c.org_type_id && (
+                                <span className="block text-[10px] bg-blue-50 text-blue-600 px-1.5 py-0.5 rounded-full font-medium whitespace-nowrap">
+                                  {label(lovOrgTypes, c.org_type_id)}
+                                </span>
+                              )}
+                              {c.is_register && (
+                                <span className="block text-[10px] bg-emerald-50 text-emerald-600 px-1.5 py-0.5 rounded-full font-medium">
+                                  Registered
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* ══ RIGHT: Detail Form ═════════════════════════════════════════════ */}
+          <div className="flex-1 min-w-0 overflow-y-auto space-y-4">
+
+            {/* Form card */}
+            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+
+              {/* Card header */}
+              <div className={`px-5 py-3 border-b border-slate-100 flex items-center justify-between
+                ${isEditing ? "bg-amber-50" : isViewing ? "bg-slate-50" : "bg-indigo-50"}`}>
+                <div className="flex items-center gap-2">
+                  <span className={`w-2 h-2 rounded-full ${isEditing ? "bg-amber-400" : isViewing ? "bg-slate-400" : "bg-indigo-500"}`} />
+                  <h2 className={`text-xs font-bold uppercase tracking-wide ${isEditing ? "text-amber-700" : isViewing ? "text-slate-600" : "text-indigo-700"}`}>
+                    {isEditing ? `Editing: ${selectedClient?.legal_name}` : isViewing ? `Viewing: ${selectedClient?.legal_name}` : "New Client"}
+                  </h2>
+                  {(isEditing || isViewing) && selectedClient?.is_register && (
+                    <span className="text-[10px] bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full font-semibold">Registered</span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {isViewing && (
+                    <button onClick={() => setViewMode(false)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-500 text-white hover:bg-amber-600 transition">
+                      <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                      </svg>
+                      Edit
+                    </button>
+                  )}
+                  {(isEditing || isViewing) && (
+                    <button onClick={handleNewClient}
+                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition">
+                      <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                      </svg>
+                      Add New Client
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* ── Tabs ── */}
+              <div className="flex border-b border-slate-100 overflow-x-auto">
+                {(["basic", "keypersons", "contacts", "services", "addresses", "registrations", "notices"] as Tab[]).map(tab => {
+                  const tabLabels: Record<Tab, string> = {
+                    basic: "Basic Info",
+                    keypersons: "Key Persons",
+                    contacts: "Contacts",
+                    services: "Services",
+                    addresses: "Addresses",
+                    registrations: "Registrations",
+                    notices: "Notices",
+                  };
+                  const countMap: Record<Tab, number | null> = {
+                    basic: null,
+                    keypersons: keyPersons.length || 0,
+                    contacts:  contacts.length  || 0,
+                    services:  services.length  || 0,
+                    addresses: addresses.length || 0,
+                    registrations: registrations.length || 0,
+                    notices:   notices.length   || 0,
+                  };
+                  const cnt = countMap[tab];
+                  const disabled = tab !== "basic" && clientId === 0;
+                  return (
+                    <button key={tab} disabled={disabled} onClick={() => setActiveTab(tab)}
+                      className={`flex items-center gap-1.5 px-5 py-3 text-xs font-semibold border-b-2 transition whitespace-nowrap
+                        ${activeTab === tab
+                          ? "border-indigo-600 text-indigo-700"
+                          : disabled
+                            ? "border-transparent text-slate-300 cursor-not-allowed"
+                            : "border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300"}`}>
+                      {tabLabels[tab]}
+                      {cnt !== null && cnt > 0 && (isEditing || isViewing) && (
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold
+                          ${activeTab === tab ? "bg-indigo-100 text-indigo-700" : "bg-slate-100 text-slate-500"}`}>
+                          {cnt}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="p-5">
+
+                {/* ── Tab: Basic Info ── */}
+                {activeTab === "basic" && (
+                  viewMode ? (
+                    /* ── View mode: card layout matching Key Person style ── */
+                    <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
+                      <div className="grid grid-cols-3 gap-x-6 gap-y-4">
+                        <div className="col-span-3">
+                          <p className="text-xs text-gray-500 font-medium">Legal Name</p>
+                          <p className="text-base font-bold text-gray-900 mt-0.5">{clientForm.legal_name || "—"}</p>
+                        </div>
+                        <div>
+                          <p className="text-xs text-gray-500 font-medium">Trade Name / DBA</p>
+                          <p className="text-sm font-medium text-gray-900 mt-0.5">{clientForm.trade_name || "—"}</p>
+                        </div>
+                        <div>
+                          <p className="text-xs text-gray-500 font-medium">Computax Code</p>
+                          <p className="text-sm font-medium text-gray-900 mt-0.5 font-mono">{clientForm.computax_code || "—"}</p>
+                        </div>
+                        <div>
+                          <p className="text-xs text-gray-500 font-medium">Organisation Type</p>
+                          <p className="text-sm font-medium text-gray-900 mt-0.5">{label(lovOrgTypes, clientForm.org_type_id)}</p>
+                        </div>
+                        <div>
+                          <p className="text-xs text-gray-500 font-medium">Group</p>
+                          <p className="text-sm font-medium text-gray-900 mt-0.5">{label(lovGroups, clientForm.group_id)}</p>
+                        </div>
+                        <div>
+                          <p className="text-xs text-gray-500 font-medium">Contact No</p>
+                          <p className="text-sm font-medium text-gray-900 mt-0.5">{clientForm.contact_no || "—"}</p>
+                        </div>
+                        <div>
+                          <p className="text-xs text-gray-500 font-medium">Date of Birth / Incorporation</p>
+                          <p className="text-sm font-medium text-gray-900 mt-0.5">{fmt(clientForm.date_of_birth)}</p>
+                        </div>
+                        <div>
+                          <p className="text-xs text-gray-500 font-medium">Register Status</p>
+                          <p className={`text-sm font-semibold mt-0.5 ${selectedClient?.is_register ? "text-emerald-600" : "text-slate-400"}`}>
+                            {selectedClient?.is_register ? "Registered" : "Not Registered"}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    /* ── Edit / New mode: form ── */
+                    <form onSubmit={handleClientSave}>
+                      <div className="grid grid-cols-2 gap-4 mb-4">
+
+                        <FField label="Legal Name" required error={clientErrors.legal_name} span={2}>
+                          <FInput
+                            value={clientForm.legal_name}
+                            onChange={v => setClientForm(f => ({ ...f, legal_name: v }))}
+                            placeholder="Full legal name"
+                            hasError={!!clientErrors.legal_name}
+                          />
+                        </FField>
+
+                        <FField label="Trade Name / DBA">
+                          <FInput
+                            value={clientForm.trade_name}
+                            onChange={v => setClientForm(f => ({ ...f, trade_name: v }))}
+                            placeholder="Trade name (optional)"
+                          />
+                        </FField>
+
+                        <FField label="Computax Code">
+                          <FInput
+                            value={clientForm.computax_code}
+                            onChange={v => setClientForm(f => ({ ...f, computax_code: v }))}
+                            placeholder="Computax / software code"
+                          />
+                        </FField>
+
+                        <FField label="Org Type" required error={clientErrors.org_type_id}>
+                          <FSelect
+                            value={clientForm.org_type_id}
+                            options={lovOrgTypes}
+                            onChange={v => setClientForm(f => ({ ...f, org_type_id: v }))}
+                            hasError={!!clientErrors.org_type_id}
+                            placeholder="Select organisation type"
+                          />
+                        </FField>
+
+                        <FField label="Group">
+                          <FSelect
+                            value={clientForm.group_id}
+                            options={lovGroups}
+                            onChange={v => setClientForm(f => ({ ...f, group_id: v }))}
+                            placeholder="Select group"
+                          />
+                        </FField>
+
+                        <FField label="Contact No">
+                          <FInput
+                            value={clientForm.contact_no}
+                            onChange={v => setClientForm(f => ({ ...f, contact_no: v }))}
+                            placeholder="Primary contact number"
+                          />
+                        </FField>
+
+                        <FField label="Date of Birth / Incorporation">
+                          <FInput
+                            type="date"
+                            value={clientForm.date_of_birth}
+                            onChange={v => setClientForm(f => ({ ...f, date_of_birth: v }))}
+                          />
+                        </FField>
+
+                        {isEditing && (
+                          <FField label="Register Flag" span={2}>
+                            <div className="flex items-center gap-3 pt-1">
+                              <span className={`text-xs font-semibold ${selectedClient?.is_register ? "text-emerald-600" : "text-slate-400"}`}>
+                                {selectedClient?.is_register ? "Registered" : "Not Registered"}
+                              </span>
+                              <span className="text-xs text-slate-400">(Managed by system)</span>
+                            </div>
+                          </FField>
+                        )}
+                      </div>
+
+                      {clientSaveErr && (
+                        <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2 mb-3">{clientSaveErr}</p>
+                      )}
+                      {clientSaved && (
+                        <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-3 py-2 mb-3">
+                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                          </svg>
+                          Client {isEditing ? "updated" : "saved"} successfully!
+                        </div>
+                      )}
+
+                      <div className="flex gap-2">
+                        <button type="submit" disabled={clientSaving}
+                          className={`px-5 py-1.5 rounded-lg text-xs font-bold text-white transition disabled:opacity-50
+                            ${isEditing ? "bg-amber-500 hover:bg-amber-600" : "bg-indigo-700 hover:bg-indigo-800"}`}>
+                          {clientSaving ? "Saving…" : isEditing ? "Update Client" : "Save Client"}
+                        </button>
+                        <button type="button" onClick={handleNewClient}
+                          className="px-5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 transition">
+                          {isEditing ? "New Client" : "Clear"}
+                        </button>
+                      </div>
+                    </form>
+                  )
+                )}
+
+                {/* ── Tab: Key Persons ── */}
+                {activeTab === "keypersons" && (
+                  <div>
+                    <div className="flex items-center justify-between mb-5">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-800">Key Persons</h3>
+                        <p className="text-xs text-slate-400 mt-0.5">Directors, partners, proprietors, authorised signatories</p>
+                      </div>
+                      {!viewMode && (
+                        <button onClick={openKeyPersonNew}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 transition">
+                          <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                          </svg>
+                          Add Key Person
+                        </button>
+                      )}
+                    </div>
+
+                    {kpSaved && (
+                      <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 mb-4">
+                        <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                        </svg>
+                        Key person saved successfully!
+                      </div>
+                    )}
+
+                    {keyPersonsLoading ? <Spinner /> : keyPersons.length === 0 ? (
+                      <EmptyState message={'No key persons added yet. Click "Add Key Person" to begin.'} />
+                    ) : (
+                      <div className="space-y-4">
+                        {keyPersons.map(kp => (
+                          <div key={kp.key_per_id} className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
+                            {/* Card header */}
+                            <div className="flex items-start justify-between gap-3 mb-4">
+                              <div className="flex items-center gap-3">
+                                {(() => {
+                                  const photoAtt = kp.attachments?.find(a => kpAttType(a) === "Photo");
+                                  return photoAtt ? (
+                                    <img
+                                      src={`/api/files/download?key=${encodeURIComponent(photoAtt.attach_path)}&bucket=${encodeURIComponent(photoAtt.attach_bkt)}`}
+                                      alt={kp.name}
+                                      className="w-10 h-10 rounded-full object-cover bg-slate-100 ring-2 ring-indigo-100 shrink-0"
+                                    />
+                                  ) : (
+                                    <div className="w-10 h-10 rounded-full bg-indigo-100 flex items-center justify-center shrink-0">
+                                      <svg className="w-5 h-5 text-indigo-500" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
+                                      </svg>
+                                    </div>
+                                  );
+                                })()}
+                                <div>
+                                  <p className="text-sm font-bold text-gray-900">{kp.name || "—"}</p>
+                                  {kp.desiganation && (
+                                    <p className="text-xs text-indigo-600 font-semibold mt-0.5">{label(lovKpDesig, kp.desiganation)}</p>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                {kp.bank_authorization && (
+                                  <span className="text-[10px] bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full font-semibold">Bank Auth</span>
+                                )}
+                                {!viewMode && (
+                                  <button onClick={() => openKpEdit(kp)}
+                                    className="flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-indigo-700 bg-slate-100 hover:bg-indigo-50 px-2.5 py-1 rounded-lg transition">
+                                    <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                                    </svg>
+                                    Edit
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Details grid */}
+                            <div className="grid grid-cols-3 gap-x-6 gap-y-3 pt-3 border-t border-gray-100">
+                              <div>
+                                <p className="text-xs text-gray-500 font-medium">Father&apos;s Name</p>
+                                <p className="text-sm font-medium text-gray-900 mt-0.5">{kp.father_name || "—"}</p>
+                              </div>
+                              <div>
+                                <p className="text-xs text-gray-500 font-medium">Date of Birth</p>
+                                <p className="text-sm font-medium text-gray-900 mt-0.5">{fmt(kp.dob)}</p>
+                              </div>
+                              <div>
+                                <p className="text-xs text-gray-500 font-medium">Gender</p>
+                                <p className="text-sm font-medium text-gray-900 mt-0.5">{kp.gender || "—"}</p>
+                              </div>
+                              <div>
+                                <p className="text-xs text-gray-500 font-medium">Aadhaar No</p>
+                                <p className="text-sm font-medium text-gray-900 mt-0.5 font-mono">{kp.aadhar || "—"}</p>
+                              </div>
+                              <div>
+                                <p className="text-xs text-gray-500 font-medium">PAN Number</p>
+                                <p className="text-sm font-medium text-gray-900 mt-0.5 font-mono tracking-wider">{kp.pan || "—"}</p>
+                              </div>
+                              <div>
+                                <p className="text-xs text-gray-500 font-medium">PAN Name</p>
+                                <p className="text-sm font-medium text-gray-900 mt-0.5">{kp.pan_name || "—"}</p>
+                              </div>
+                              <div>
+                                <p className="text-xs text-gray-500 font-medium">Mobile / CT No</p>
+                                <p className="text-sm font-medium text-gray-900 mt-0.5">{kp.ct_no || "—"}</p>
+                              </div>
+                              <div>
+                                <p className="text-xs text-gray-500 font-medium">Email</p>
+                                <p className="text-sm font-medium text-gray-900 mt-0.5 font-mono truncate">{kp.ct_email || "—"}</p>
+                              </div>
+                              <div>
+                                <p className="text-xs text-gray-500 font-medium">Designation</p>
+                                <p className="text-sm font-medium text-gray-900 mt-0.5">
+                                  {kp.desiganation ? label(lovKpDesig, kp.desiganation) : "—"}
+                                </p>
+                              </div>
+                              {(kp.sharing_ratio !== null && kp.sharing_ratio !== undefined) && (
+                                <div>
+                                  <p className="text-xs text-gray-500 font-medium">Sharing Ratio (%)</p>
+                                  <p className="text-sm font-medium text-gray-900 mt-0.5">{kp.sharing_ratio}</p>
+                                </div>
+                              )}
+                              {(kp.capital_contribution !== null && kp.capital_contribution !== undefined) && (
+                                <div>
+                                  <p className="text-xs text-gray-500 font-medium">Capital Contribution</p>
+                                  <p className="text-sm font-medium text-gray-900 mt-0.5">{kp.capital_contribution}</p>
+                                </div>
+                              )}
+                              <div>
+                                <p className="text-xs text-gray-500 font-medium">Bank Authorization</p>
+                                <p className="text-sm font-medium mt-0.5">
+                                  <span className={kp.bank_authorization ? "text-emerald-600" : "text-slate-400"}>
+                                    {kp.bank_authorization ? "Yes" : "No"}
+                                  </span>
+                                </p>
+                              </div>
+                            </div>
+
+                            {/* Document download links */}
+                            {kp.attachments && kp.attachments.filter(a => kpAttType(a) !== "Photo").length > 0 && (
+                              <div className="mt-3 pt-3 border-t border-gray-100 flex flex-wrap gap-2">
+                                {kp.attachments.filter(a => kpAttType(a) !== "Photo").map(att => {
+                                  const type = kpAttType(att);
+                                  const dlUrl = `/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`;
+                                  const docLabel = type === "PAN" ? "PAN Copy" : type === "Aadhar" ? "Aadhaar Copy" : type === "AddressProof" ? "Address Proof" : "Document";
+                                  return (
+                                    <a key={att.attachment_id}
+                                      href={dlUrl} target="_blank" rel="noopener noreferrer"
+                                      className="flex items-center gap-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 rounded-lg transition border border-indigo-100">
+                                      <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                                      </svg>
+                                      {docLabel}
+                                    </a>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* ── Tab: Contacts ── */}
+                {activeTab === "contacts" && (
+                  <div>
+                    <div className="flex justify-between items-center mb-4">
+                      <h3 className="text-xs font-bold text-slate-600 uppercase tracking-wide">Contact Details</h3>
+                      {!viewMode && (
+                        <button onClick={openContactNew}
+                          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 transition">
+                          <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                          </svg>
+                          Add Contact
+                        </button>
+                      )}
+                    </div>
+                    {contactSaved && (
+                      <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 mb-3">
+                        <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                        </svg>
+                        Contact saved successfully!
+                      </div>
+                    )}
+                    {contactsLoading ? <Spinner /> : contacts.length === 0 ? (
+                      <EmptyState message="No contacts yet — click Add Contact to begin." />
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs">
+                          <thead>
+                            <tr className="bg-slate-700 text-white">
+                              <th className="px-3 py-2 text-left font-semibold">Type</th>
+                              <th className="px-3 py-2 text-left font-semibold">Contact Person</th>
+                              <th className="px-3 py-2 text-left font-semibold">eMail</th>
+                              <th className="px-3 py-2 text-left font-semibold">Mobile</th>
+                              <th className="px-3 py-2 text-center font-semibold">Active</th>
+                              <th className="px-3 py-2 text-center font-semibold">Primary</th>
+                              <th className="px-3 py-2" />
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {contacts.map(c => (
+                              <tr key={c.ct_id} className="hover:bg-slate-50 transition">
+                                <td className="px-3 py-2 text-slate-600">{label(lovCtTypes, c.ct_type_id)}</td>
+                                <td className="px-3 py-2 font-semibold text-slate-800">{c.ct_person || "—"}</td>
+                                <td className="px-3 py-2 text-slate-500 font-mono">{c.ct_email || "—"}</td>
+                                <td className="px-3 py-2 text-slate-500">{c.ct_number || "—"}</td>
+                                <td className="px-3 py-2 text-center">{c.active_flag ? <Badge color="emerald" text="Yes" /> : <Badge color="red" text="No" />}</td>
+                                <td className="px-3 py-2 text-center">{c.primary_flag ? <Badge color="indigo" text="Primary" /> : null}</td>
+                                <td className="px-3 py-2">
+                                  {!viewMode && (
+                                    <button onClick={() => openContactEdit(c)}
+                                      className="text-indigo-600 hover:text-indigo-800 transition">
+                                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                                      </svg>
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* ── Tab: Services ── */}
+                {activeTab === "services" && (
+                  <div>
+                    <div className="flex justify-between items-center mb-4">
+                      <h3 className="text-xs font-bold text-slate-600 uppercase tracking-wide">Services Engaged</h3>
+                      {!viewMode && (
+                        <button onClick={openServiceNew}
+                          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 transition">
+                          <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                          </svg>
+                          Add Service
+                        </button>
+                      )}
+                    </div>
+                    {serviceSaved && (
+                      <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 mb-3">
+                        <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                        </svg>
+                        Service saved successfully!
+                      </div>
+                    )}
+                    {servicesLoading ? <Spinner /> : services.length === 0 ? (
+                      <EmptyState message="No services assigned yet." />
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs">
+                          <thead>
+                            <tr className="bg-slate-700 text-white">
+                              <th className="px-3 py-2 text-left font-semibold">Service Type</th>
+                              <th className="px-3 py-2 text-left font-semibold">Start Date</th>
+                              <th className="px-3 py-2 text-left font-semibold">End Date</th>
+                              <th className="px-3 py-2 text-center font-semibold">Active</th>
+                              <th className="px-3 py-2" />
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {services.map(s => (
+                              <tr key={s.service_id} className="hover:bg-slate-50 transition">
+                                <td className="px-3 py-2 font-semibold text-slate-800">{label(lovServices, s.service_lov_id)}</td>
+                                <td className="px-3 py-2 text-slate-500">{fmt(s.start_date)}</td>
+                                <td className="px-3 py-2 text-slate-500">{fmt(s.end_date)}</td>
+                                <td className="px-3 py-2 text-center">{s.active_flag ? <Badge color="emerald" text="Yes" /> : <Badge color="red" text="No" />}</td>
+                                <td className="px-3 py-2">
+                                  {!viewMode && (
+                                    <button onClick={() => openServiceEdit(s)} className="text-indigo-600 hover:text-indigo-800 transition">
+                                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                                      </svg>
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* ── Tab: Addresses ── */}
+                {activeTab === "addresses" && (
+                  <div>
+                    <div className="flex justify-between items-center mb-4">
+                      <h3 className="text-xs font-bold text-slate-600 uppercase tracking-wide">Addresses</h3>
+                      {!viewMode && (
+                        <button onClick={openAddressNew}
+                          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 transition">
+                          <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                          </svg>
+                          Add Address
+                        </button>
+                      )}
+                    </div>
+                    {addressSaved && (
+                      <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 mb-3">
+                        <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                        </svg>
+                        Address saved successfully!
+                      </div>
+                    )}
+                    {addressesLoading ? <Spinner /> : addresses.length === 0 ? (
+                      <EmptyState message="No addresses added yet." />
+                    ) : (
+                      <div className="grid grid-cols-2 gap-3">
+                        {addresses.map(a => (
+                          <div key={a.address_id}
+                            className={`relative rounded-xl border p-4 text-xs space-y-1
+                              ${!a.active_flag ? "opacity-50" : "border-slate-200 bg-white"}`}>
+                            {a.address_type_id && (
+                              <p className="font-bold text-slate-500 uppercase tracking-widest text-[10px]">{label(lovAddressType, a.address_type_id)}</p>
+                            )}
+                            {(a.door_no || a.street) && (
+                              <p className="font-semibold text-slate-800">{[a.door_no, a.street].filter(Boolean).join(", ")}</p>
+                            )}
+                            {a.area_locality && <p className="text-slate-600">{a.area_locality}</p>}
+                            {(a.taluk_city || a.district) && (
+                              <p className="text-slate-500">{[a.taluk_city, a.district].filter(Boolean).join(", ")}</p>
+                            )}
+                            {(a.state || a.pincode) && (
+                              <p className="text-slate-500">{[a.state, a.pincode].filter(Boolean).join(" – ")}</p>
+                            )}
+                            {a.address_line_1 && <p className="text-slate-400 text-[10px]">{a.address_line_1}</p>}
+                            {a.address_line_2 && <p className="text-slate-400 text-[10px]">{a.address_line_2}</p>}
+                            {a.attachments && a.attachments.length > 0 && (
+                              <div className="mt-2 flex flex-wrap gap-1.5">
+                                {a.attachments.map(att => {
+                                  const fileName = att.attach_path.split('/').pop() ?? "File";
+                                  const docLabel = fileName.replace(/\.[^/.]+$/, '');
+                                  return (
+                                    <a key={att.attachment_id}
+                                      href={`/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`}
+                                      target="_blank" rel="noopener noreferrer"
+                                      className="flex items-center gap-1 text-[10px] text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-full px-2 py-0.5 hover:bg-indigo-100 transition">
+                                      <svg className="w-2.5 h-2.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                                      </svg>
+                                      {docLabel}
+                                    </a>
+                                  );
+                                })}
+                              </div>
+                            )}
+                            {!viewMode && (
+                              <button onClick={() => openAddressEdit(a)}
+                                className="mt-2 text-indigo-600 hover:text-indigo-800 transition flex items-center gap-1">
+                                <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                                </svg>
+                                Edit
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* ── Tab: Registrations ── */}
+                {activeTab === "registrations" && (
+                  <div>
+                    <div className="flex justify-between items-center mb-4">
+                      <h3 className="text-xs font-bold text-slate-600 uppercase tracking-wide">Registrations</h3>
+                      {!viewMode && (
+                        <button onClick={openRegNew}
+                          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 transition">
+                          <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                          </svg>
+                          Add Registration
+                        </button>
+                      )}
+                    </div>
+                    {regSaved && (
+                      <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 mb-3">
+                        <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                        </svg>
+                        Registration saved successfully!
+                      </div>
+                    )}
+                    {regsLoading ? <Spinner /> : registrations.length === 0 ? (
+                      <EmptyState message="No registrations on record for this client." />
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs">
+                          <thead>
+                            <tr className="bg-slate-700 text-white">
+                              <th className="px-3 py-2 text-left font-semibold">Type</th>
+                              <th className="px-3 py-2 text-left font-semibold">Reg Number</th>
+                              <th className="px-3 py-2 text-left font-semibold">Reg Date</th>
+                              <th className="px-3 py-2 text-left font-semibold">Start</th>
+                              <th className="px-3 py-2 text-left font-semibold">End</th>
+                              <th className="px-3 py-2 text-center font-semibold">Active</th>
+                              <th className="px-3 py-2 text-left font-semibold">Proof</th>
+                              <th className="px-3 py-2" />
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {registrations.map(r => (
+                              <tr key={r.reg_typ_id} className="hover:bg-slate-50 transition">
+                                <td className="px-3 py-2 font-semibold text-slate-800">
+                                  {label(lovRegType, r.reg_type_lov_id)}
+                                </td>
+                                <td className="px-3 py-2 text-slate-600">{r.reg_no || "—"}</td>
+                                <td className="px-3 py-2 text-slate-500">{r.reg_date || "—"}</td>
+                                <td className="px-3 py-2 text-slate-500">{r.start_date || "—"}</td>
+                                <td className="px-3 py-2 text-slate-500">{r.end_date || "—"}</td>
+                                <td className="px-3 py-2 text-center">{r.active_flag ? <Badge color="emerald" text="Yes" /> : <Badge color="red" text="No" />}</td>
+                                <td className="px-3 py-2">
+                                  {(r.attachments ?? []).length > 0 ? (
+                                    <div className="flex flex-wrap gap-1">
+                                      {r.attachments!.map(att => (
+                                        <a key={att.attachment_id}
+                                          href={`/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`}
+                                          target="_blank" rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-semibold hover:bg-blue-100 transition">
+                                          <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v12m0 0l-3-3m3 3l3-3M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
+                                          </svg>
+                                          Doc
+                                        </a>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-300">-</span>
+                                  )}
+                                </td>
+                                <td className="px-3 py-2">
+                                  {!viewMode && (
+                                    <button onClick={() => openRegEdit(r)}
+                                      className="text-indigo-600 hover:text-indigo-800 transition">
+                                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                                      </svg>
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* ── Tab: Notices ── */}
+                {activeTab === "notices" && (
+                  <div>
+                    <div className="flex justify-between items-center mb-4">
+                      <h3 className="text-xs font-bold text-slate-600 uppercase tracking-wide">Notices</h3>
+                      {!viewMode && (
+                        <button onClick={openNoticeNew}
+                          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 transition">
+                          <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                          </svg>
+                          Add Notice
+                        </button>
+                      )}
+                    </div>
+                    {noticeSaved && (
+                      <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 mb-3">
+                        <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                        </svg>
+                        Notice saved successfully!
+                      </div>
+                    )}
+                    {noticesLoading ? <Spinner /> : notices.length === 0 ? (
+                      <EmptyState message="No notices on record for this client." />
+                    ) : (
+                      <div className="space-y-3">
+                        {notices.map(n => (
+                          <div key={n.notice_id}
+                            className="rounded-xl border border-slate-200 bg-white p-4 text-xs flex items-start justify-between gap-3">
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                {n.notice_from_id && (
+                                  <span className="bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full font-semibold text-[10px]">
+                                    {label(lovNoticeFrom, n.notice_from_id)}
+                                  </span>
+                                )}
+                                {n.status_id && (
+                                  <span className="bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full font-semibold text-[10px]">
+                                    {label(lovStatus, n.status_id)}
+                                  </span>
+                                )}
+                              </div>
+                            <p className="text-slate-700 leading-relaxed">{n.description || "—"}</p>
+                              {(n.notice_attacment_t ?? []).length > 0 && (
+                                <div className="flex flex-wrap gap-1 mt-1">
+                                  {n.notice_attacment_t.map(att => (
+                                    <a key={att.attachment_id}
+                                      href={`/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`}
+                                      target="_blank" rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-semibold hover:bg-blue-100 transition">
+                                      <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v12m0 0l-3-3m3 3l3-3M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
+                                      </svg>
+                                      {att.attach_path.split("/").pop() || "Doc"}
+                                    </a>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                            {!viewMode && (
+                              <button onClick={() => openNoticeEdit(n)}
+                                className="shrink-0 text-indigo-600 hover:text-indigo-800 transition">
+                                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                                </svg>
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      {/* ══ Contact Dialog ═════════════════════════════════════════════════════ */}
+      {contactDialog && (
+        <Dialog onClose={() => setContactDialog(false)}>
+          <DialogHeader title={editingContactId ? "Edit Contact" : "Add Contact"} />
+          <div className="grid grid-cols-2 gap-3 mt-1">
+            <FField label="Contact Type" span={2}>
+              <FSelect value={contactForm.ct_type_id} options={lovCtTypes}
+                onChange={v => setContactForm(f => ({ ...f, ct_type_id: v }))}
+                placeholder="Select type" />
+            </FField>
+            <FField label="Contact Person" span={2}>
+              <FInput value={contactForm.ct_person}
+                onChange={v => setContactForm(f => ({ ...f, ct_person: v }))}
+                placeholder="Person name" />
+            </FField>
+            <FField label="eMail">
+              <FInput type="email" value={contactForm.ct_email}
+                onChange={v => setContactForm(f => ({ ...f, ct_email: v }))}
+                placeholder="email@example.com" />
+            </FField>
+            <FField label="Mobile No">
+              <FInput value={contactForm.ct_number}
+                onChange={v => setContactForm(f => ({ ...f, ct_number: v }))}
+                placeholder="Mobile number" />
+            </FField>
+            <FField label="Active Flag">
+              <FToggle value={contactForm.active_flag}
+                onChange={v => setContactForm(f => ({ ...f, active_flag: v }))} />
+            </FField>
+            <FField label="Primary Contact">
+              <FToggle value={contactForm.primary_flag}
+                onChange={v => setContactForm(f => ({ ...f, primary_flag: v }))} />
+            </FField>
+          </div>
+          {contactSaveErr && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2 mt-3">{contactSaveErr}</p>}
+          <DialogFooter
+            onClose={() => setContactDialog(false)}
+            onConfirm={handleContactSave}
+            saving={contactSaving}
+            label={editingContactId ? "Update Contact" : "Save Contact"} />
+        </Dialog>
+      )}
+
+      {/* ══ Service Dialog ══════════════════════════════════════════════════════ */}
+      {serviceDialog && (
+        <Dialog onClose={() => setServiceDialog(false)}>
+          <DialogHeader title={editingServiceId ? "Edit Service" : "Add Service"} />
+          <div className="grid grid-cols-2 gap-3 mt-1">
+            <FField label="Service Type" required span={2}>
+              <FSelect value={serviceForm.service_lov_id} options={lovServices}
+                onChange={v => setServiceForm(f => ({ ...f, service_lov_id: v }))}
+                placeholder="Select service" />
+            </FField>
+            <FField label="Start Date">
+              <FInput type="date" value={serviceForm.start_date}
+                onChange={v => setServiceForm(f => ({ ...f, start_date: v }))} />
+            </FField>
+            <FField label="End Date">
+              <FInput type="date" value={serviceForm.end_date}
+                onChange={v => setServiceForm(f => ({ ...f, end_date: v }))} />
+            </FField>
+            <FField label="Active Flag" span={2}>
+              <FToggle value={serviceForm.active_flag}
+                onChange={v => setServiceForm(f => ({ ...f, active_flag: v }))} />
+            </FField>
+          </div>
+          {serviceSaveErr && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2 mt-3">{serviceSaveErr}</p>}
+          <DialogFooter
+            onClose={() => setServiceDialog(false)}
+            onConfirm={handleServiceSave}
+            saving={serviceSaving}
+            label={editingServiceId ? "Update Service" : "Save Service"} />
+        </Dialog>
+      )}
+
+      {/* ══ Address Dialog ══════════════════════════════════════════════════════ */}
+      {addressDialog && (
+        <Dialog onClose={() => setAddressDialog(false)} className="max-w-2xl max-h-[92vh] flex flex-col">
+          <DialogHeader title={editingAddressId ? "Edit Address" : "Add Address"} />
+          <div className="overflow-y-auto flex-1 pr-1">
+            <div className="grid grid-cols-2 gap-3 mt-1">
+              {/* Address Type from LOV */}
+              <FField label="Address Type" span={2}>
+                <FSelect value={addressForm.address_type_id} options={lovAddressType}
+                  onChange={v => setAddressForm(f => ({ ...f, address_type_id: v }))}
+                  placeholder="Select address type" />
+              </FField>
+
+              {/* Pincode + State row */}
+              <FField label="Pincode">
+                <div className="flex gap-2">
+                  <FInput value={addressForm.pincode}
+                    onChange={v => {
+                      const p = v.replace(/\D/g, "").slice(0, 6);
+                      setAddressForm(f => ({ ...f, pincode: p }));
+                      lookupAddrPincode(p);
+                    }}
+                    placeholder="6-digit pincode" />
+                  {addrPincodeLoading && (
+                    <span className="w-4 h-4 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin self-center shrink-0" />
+                  )}
+                </div>
+              </FField>
+              <FField label="State">
+                {addrPincodeResults.length > 0 ? (
+                  <FSelect
+                    value={addressForm.state}
+                    options={[...new Set(addrPincodeResults.map(r => r.state))].map(s => ({ label: s, value: s }))}
+                    onChange={v => setAddressForm(f => ({ ...f, state: v }))}
+                    placeholder="Select state" />
+                ) : (
+                  <FInput value={addressForm.state}
+                    onChange={v => setAddressForm(f => ({ ...f, state: v }))}
+                    placeholder="State" />
+                )}
+              </FField>
+
+              {/* District / Taluk / Area */}
+              <FField label="District">
+                {addrPincodeResults.length > 0 ? (
+                  <FSelect
+                    value={addressForm.district}
+                    options={[...new Set(addrPincodeResults.map(r => r.district))].map(d => ({ label: d, value: d }))}
+                    onChange={v => setAddressForm(f => ({ ...f, district: v }))}
+                    placeholder="Select district" />
+                ) : (
+                  <FInput value={addressForm.district}
+                    onChange={v => setAddressForm(f => ({ ...f, district: v }))}
+                    placeholder="District" />
+                )}
+              </FField>
+              <FField label="Taluk / City">
+                {addrPincodeResults.length > 0 ? (
+                  <FSelect
+                    value={addressForm.taluk_city}
+                    options={[...new Set(addrPincodeResults.map(r => r.taluk))].filter(Boolean).map(t => ({ label: t, value: t }))}
+                    onChange={v => setAddressForm(f => ({ ...f, taluk_city: v }))}
+                    placeholder="Select taluk" />
+                ) : (
+                  <FInput value={addressForm.taluk_city}
+                    onChange={v => setAddressForm(f => ({ ...f, taluk_city: v }))}
+                    placeholder="Taluk or city" />
+                )}
+              </FField>
+              <FField label="Area / Locality">
+                {addrPincodeResults.length > 0 ? (
+                  <FSelect
+                    value={addressForm.area_locality}
+                    options={[...new Set(addrPincodeResults.map(r => r.village_locality))].filter(Boolean).map(a => ({ label: a, value: a }))}
+                    onChange={v => setAddressForm(f => ({ ...f, area_locality: v }))}
+                    placeholder="Select area" />
+                ) : (
+                  <FInput value={addressForm.area_locality}
+                    onChange={v => setAddressForm(f => ({ ...f, area_locality: v }))}
+                    placeholder="Area or locality" />
+                )}
+              </FField>
+              <FField label="Door No / Flat No">
+                <FInput value={addressForm.door_no}
+                  onChange={v => setAddressForm(f => ({ ...f, door_no: v }))}
+                  placeholder="Door / Flat no." />
+              </FField>
+              <FField label="Street">
+                <FInput value={addressForm.street}
+                  onChange={v => setAddressForm(f => ({ ...f, street: v }))}
+                  placeholder="Street name" />
+              </FField>
+              <FField label="Address Line 1" span={2}>
+                <FInput value={addressForm.address_line_1}
+                  onChange={v => setAddressForm(f => ({ ...f, address_line_1: v }))}
+                  placeholder="Address line 1" />
+              </FField>
+              <FField label="Address Line 2" span={2}>
+                <FInput value={addressForm.address_line_2}
+                  onChange={v => setAddressForm(f => ({ ...f, address_line_2: v }))}
+                  placeholder="Address line 2 (optional)" />
+              </FField>
+              <FField label="Active">
+                <FToggle value={addressForm.active_flag}
+                  onChange={v => setAddressForm(f => ({ ...f, active_flag: v }))} />
+              </FField>
+            </div>
+
+            {/* ── Address Proof documents ────────────────────────────────── */}
+            <div className="mt-4 grid grid-cols-2 gap-3">
+              <KpFileInput
+                label="EB Bill"
+                hint="Latest electricity bill"
+                file={addrEbBillFile}
+                onChange={setAddrEbBillFile} />
+              <KpFileInput
+                label="Property Tax"
+                hint="Property tax receipt"
+                file={addrPropertyTaxFile}
+                onChange={setAddrPropertyTaxFile} />
+            </div>
+
+            {/* ── Rental Property ───────────────────────────────────────── */}
+            <div className="mt-4 border border-slate-200 rounded-xl p-4">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-xs font-bold text-slate-700 uppercase tracking-wide">Rental Property</span>
+                <div className="flex items-center gap-2">
+                  <FToggle value={addressForm.is_rental}
+                    onChange={v => setAddressForm(f => ({ ...f, is_rental: v }))} />
+                  <span className="text-xs text-slate-500">{addressForm.is_rental ? "Yes" : "No"}</span>
+                </div>
+              </div>
+
+              {addressForm.is_rental && (
+                <div className="mt-3 space-y-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <FField label="Landlord Name" span={2}>
+                      <FInput value={addressForm.landlord_name}
+                        onChange={v => setAddressForm(f => ({ ...f, landlord_name: v }))}
+                        placeholder="Full name of landlord" />
+                    </FField>
+                    <FField label="Landlord Aadhaar No" span={2}>
+                      <FInput value={addressForm.landlord_aadhar}
+                        onChange={v => setAddressForm(f => ({ ...f, landlord_aadhar: v.replace(/\D/g, "").slice(0, 12) }))}
+                        placeholder="12-digit Aadhaar number" />
+                    </FField>
+                    <FField label="Rent Start Date">
+                      <FInput value={addressForm.rent_start_date} type="date"
+                        onChange={v => setAddressForm(f => ({ ...f, rent_start_date: v }))} />
+                    </FField>
+                    <FField label="Rent Amount (₹)">
+                      <FInput value={addressForm.rent_amount}
+                        onChange={v => setAddressForm(f => ({ ...f, rent_amount: v.replace(/[^\d.]/g, "") }))}
+                        placeholder="Monthly rent" />
+                    </FField>
+                    <FField label="Advance Amount (₹)" span={2}>
+                      <FInput value={addressForm.advance_amount}
+                        onChange={v => setAddressForm(f => ({ ...f, advance_amount: v.replace(/[^\d.]/g, "") }))}
+                        placeholder="Security deposit / advance" />
+                    </FField>
+                  </div>
+
+                  {/* Landlord Aadhaar document */}
+                  <KpFileInput
+                    label="Landlord Aadhaar Document"
+                    hint="Scanned copy of landlord's Aadhaar"
+                    file={addrLandlordAadharFile}
+                    onChange={setAddrLandlordAadharFile} />
+
+                  {/* Rental Agreement */}
+                  <div>
+                    <KpFileInput
+                      label={`Rental Agreement${editingAddressId !== null && !addrWasRental ? " *" : ""}`}
+                      hint={editingAddressId !== null && !addrWasRental
+                        ? "Required — attach signed rental agreement"
+                        : "Rental agreement / lease deed"}
+                      file={addrRentalAgreementFile}
+                      onChange={setAddrRentalAgreementFile} />
+                    {editingAddressId !== null && !addrWasRental && !addrRentalAgreementFile && (
+                      <p className="text-[10px] text-amber-600 mt-1">Rental agreement is required when marking an address as rental.</p>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {addressSaveErr && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2 mt-3">{addressSaveErr}</p>}
+          <DialogFooter
+            onClose={() => setAddressDialog(false)}
+            onConfirm={handleAddressSave}
+            saving={addressSaving}
+            label={editingAddressId ? "Update Address" : "Save Address"} />
+        </Dialog>
+      )}
+
+      {/* ══ Notice Dialog ═══════════════════════════════════════════════════════ */}
+      {/* ══ Registration Dialog ════════════════════════════════════════════ */}
+      {regDialog && (
+        <Dialog onClose={() => setRegDialog(false)}>
+          <DialogHeader title={editingRegId ? "Edit Registration" : "Add Registration"} />
+          <div className="grid grid-cols-2 gap-3 mt-1">
+            <FField label="Registration Type *">
+              <FSelect value={regForm.reg_type_lov_id} options={lovRegType}
+                onChange={v => setRegForm(f => ({ ...f, reg_type_lov_id: v }))}
+                placeholder="Select type" />
+            </FField>
+            <FField label="Registration Number *">
+              <FInput value={regForm.reg_no}
+                onChange={v => setRegForm(f => ({ ...f, reg_no: v }))}
+                placeholder="Enter registration number" />
+            </FField>
+            <FField label="Registration Date *">
+              <FInput type="date" value={regForm.reg_date}
+                onChange={v => setRegForm(f => ({ ...f, reg_date: v }))} />
+            </FField>
+            <FField label="Start Date">
+              <FInput type="date" value={regForm.start_date}
+                onChange={v => setRegForm(f => ({ ...f, start_date: v }))} />
+            </FField>
+            <FField label="End Date">
+              <FInput type="date" value={regForm.end_date}
+                onChange={v => setRegForm(f => ({ ...f, end_date: v }))} />
+            </FField>
+            <FField label="Active">
+              <FToggle value={regForm.active_flag}
+                onChange={v => setRegForm(f => ({ ...f, active_flag: v }))} />
+            </FField>
+            <FField label={editingRegId ? "Replace Proof" : "Proof Document *"} span={2}>
+                <input type="file" accept=".pdf,.jpg,.jpeg,.png"
+                  onChange={e => setRegProofFile(e.target.files?.[0] ?? null)}
+                  className="w-full text-xs file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold
+                    file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer" />
+            </FField>
+            {editingRegId && (() => {
+              const existing = registrations.find(r => r.reg_typ_id === editingRegId);
+              const atts = existing?.attachments ?? [];
+              if (atts.length === 0) return null;
+              return (
+                <FField label="Existing Proof" span={2}>
+                  <div className="flex flex-wrap gap-1.5">
+                    {atts.map(att => (
+                      <a key={att.attachment_id}
+                        href={`/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`}
+                        target="_blank" rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 text-xs font-semibold hover:bg-blue-100 transition">
+                        <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v12m0 0l-3-3m3 3l3-3M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
+                        </svg>
+                        View Document
+                      </a>
+                    ))}
+                  </div>
+                </FField>
+              );
+            })()}
+          </div>
+          {regSaveErr && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2 mt-3">{regSaveErr}</p>}
+          <DialogFooter
+            onClose={() => setRegDialog(false)}
+            onConfirm={handleRegSave}
+            saving={regSaving}
+            label={editingRegId ? "Update Registration" : "Save Registration"} />
+        </Dialog>
+      )}
+
+      {noticeDialog && (        <Dialog onClose={() => setNoticeDialog(false)}>
+          <DialogHeader title={editingNoticeId ? "Edit Notice" : "Add Notice"} />
+          <div className="grid grid-cols-2 gap-3 mt-1">
+            <FField label="Notice From">
+              <FSelect value={noticeForm.notice_from_id} options={lovNoticeFrom}
+                onChange={v => setNoticeForm(f => ({ ...f, notice_from_id: v }))}
+                placeholder="Select notice from" />
+            </FField>
+            <FField label="Status">
+              <FSelect value={noticeForm.status_id} options={lovStatus}
+                onChange={v => setNoticeForm(f => ({ ...f, status_id: v }))}
+                placeholder="Select status" />
+            </FField>
+            <FField label="Description" span={2}>
+              <textarea
+                value={noticeForm.description}
+                onChange={e => setNoticeForm(f => ({ ...f, description: e.target.value }))}
+                rows={3}
+                placeholder="Notice description…"
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 resize-none"
+              />
+            </FField>
+            <FField label={editingNoticeId ? "Replace Document" : "Attach Document"} span={2}>
+              <input type="file" accept=".pdf,.jpg,.jpeg,.png"
+                onChange={e => setNoticeFile(e.target.files?.[0] ?? null)}
+                className="w-full text-xs file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold
+                  file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer" />
+            </FField>
+            {editingNoticeId && (() => {
+              const existing = notices.find(n => n.notice_id === editingNoticeId);
+              const atts = existing?.notice_attacment_t ?? [];
+              if (atts.length === 0) return null;
+              return (
+                <FField label="Existing Documents" span={2}>
+                  <div className="flex flex-wrap gap-1.5">
+                    {atts.map(att => (
+                      <a key={att.attachment_id}
+                        href={`/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`}
+                        target="_blank" rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 text-xs font-semibold hover:bg-blue-100 transition">
+                        <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v12m0 0l-3-3m3 3l3-3M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
+                        </svg>
+                        {att.attach_path.split("/").pop() || "View Document"}
+                      </a>
+                    ))}
+                  </div>
+                </FField>
+              );
+            })()}
+          </div>
+          {noticeSaveErr && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2 mt-3">{noticeSaveErr}</p>}
+          <DialogFooter
+            onClose={() => setNoticeDialog(false)}
+            onConfirm={handleNoticeSave}
+            saving={noticeSaving}
+            label={editingNoticeId ? "Update Notice" : "Save Notice"} />
+        </Dialog>
+      )}
+
+      {/* ══ Key Person Dialog ════════════════════════════════════════════════════ */}
+      {kpDialog && (() => {
+        const tabs = [
+          { key: "personal", label: "Personal Info" },
+          { key: "pan",      label: "PAN" },
+          ...(!isIndividual ? [{ key: "finance", label: "Finance" }] : []),
+          { key: "address",  label: "Address" },
+          { key: "contacts", label: "Contacts" },
+        ] as { key: typeof kpDialogTab; label: string }[];
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+            <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-3xl relative flex flex-col max-h-[92vh]">
+
+              {/* Header */}
+              <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 shrink-0">
+                <div className="flex items-center gap-3">
+                  <h2 className="text-sm font-bold text-slate-800">
+                    {editingKpId ? "Edit Key Person" : "Add Key Person"}
+                  </h2>
+                  {isIndividual && (
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-600 font-semibold">Individual</span>
+                  )}
+                </div>
+                <button onClick={() => setKpDialog(false)} className="text-slate-400 hover:text-slate-600 transition">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+
+              {/* Tabs */}
+              <div className="flex border-b border-slate-100 shrink-0 px-6">
+                {tabs.map(t => (
+                  <button key={t.key} onClick={() => setKpDialogTab(t.key)}
+                    className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition -mb-px
+                      ${kpDialogTab === t.key
+                        ? "border-indigo-600 text-indigo-700"
+                        : "border-transparent text-slate-400 hover:text-slate-600"}`}>
+                    {t.label}
+                    {t.key === "pan" && kpPanVerified && (
+                      <span className="ml-1.5 inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-emerald-500">
+                        <svg className="w-2 h-2 text-white" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                        </svg>
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+
+              {/* Body */}
+              <div className="overflow-y-auto flex-1 px-6 py-5">
+
+                {/* ══ PERSONAL INFO ══ */}
+                {kpDialogTab === "personal" && (
+                  <div className="flex gap-5">
+                    {/* Left: fields */}
+                    <div className="flex-1 grid grid-cols-2 gap-3">
+                      <FField label="Full Name" span={2}>
+                        <FInput value={kpForm.name}
+                          onChange={v => setKpForm(f => ({ ...f, name: v }))}
+                          placeholder="Legal name" />
+                      </FField>
+                      <FField label="Father's Name" span={2}>
+                        <FInput value={kpForm.father_name}
+                          onChange={v => setKpForm(f => ({ ...f, father_name: v }))}
+                          placeholder="Father's name" />
+                      </FField>
+                      <FField label="Date of Birth">
+                        <FInput value={kpForm.dob} type="date"
+                          onChange={v => setKpForm(f => ({ ...f, dob: v }))} />
+                      </FField>
+                      <FField label="Gender">
+                        <FSelect value={kpForm.gender}
+                          options={[{ label: "Male", value: "Male" }, { label: "Female", value: "Female" }, { label: "Other", value: "Other" }]}
+                          onChange={v => setKpForm(f => ({ ...f, gender: v }))}
+                          placeholder="Select gender" />
+                      </FField>
+                      <FField label="Designation" span={2}>
+                        <FSelect value={kpForm.desiganation} options={lovKpDesig}
+                          onChange={v => setKpForm(f => ({ ...f, desiganation: v }))}
+                          placeholder="Select designation"
+                          readOnly={isIndividual} />
+                      </FField>
+
+                      {/* Aadhaar row */}
+                      <div className="col-span-2">
+                        <FField label="Aadhaar No">
+                          <FInput value={kpForm.aadhar}
+                            onChange={v => setKpForm(f => ({ ...f, aadhar: v }))}
+                            placeholder="12-digit Aadhaar" />
+                        </FField>
+                        <div className="mt-2">
+                          <KpFileInput label="Upload Aadhaar" hint="Scanned copy of Aadhaar"
+                            file={kpAadhaarDocFile} onChange={setKpAadhaarDocFile} />
+                        </div>
+                        {(() => {
+                          const att = kpExistingAttachments.find(a => kpAttType(a) === "Aadhar");
+                          if (!att) return null;
+                          const dlUrl = `/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`;
+                          return (
+                            <div className="mt-1 flex items-center gap-1.5 text-xs text-emerald-700">
+                              <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                              </svg>
+                              Aadhaar copy uploaded.
+                              <a href={dlUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-indigo-600 hover:underline">View ↗</a>
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    </div>
+
+                    {/* Right: Photo */}
+                    <div className="w-40 shrink-0 flex flex-col items-center gap-3">
+                      <p className="text-xs font-semibold text-slate-600 w-full">Photo</p>
+                      <div className="w-32 h-32 rounded-2xl overflow-hidden border-2 border-slate-200 bg-slate-100 flex items-center justify-center">
+                        {kpPhotoPreview ? (
+                          <img src={kpPhotoPreview} alt="Preview" className="w-full h-full object-cover" />
+                        ) : (
+                          <svg className="w-12 h-12 text-slate-300" fill="none" stroke="currentColor" strokeWidth="1.2" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
+                          </svg>
+                        )}
+                      </div>
+                      <label className="cursor-pointer w-full text-center px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition border border-indigo-200">
+                        {kpPhotoFile ? "Change" : "Upload"}
+                        <input type="file" accept="image/*" className="hidden"
+                          onChange={e => {
+                            const fl = e.target.files?.[0] ?? null;
+                            setKpPhotoFile(fl);
+                            setKpPhotoPreview(fl ? URL.createObjectURL(fl) : "");
+                          }} />
+                      </label>
+                      {kpPhotoFile && (
+                        <button onClick={() => { setKpPhotoFile(null); setKpPhotoPreview(""); }}
+                          className="text-xs text-red-500 hover:text-red-700">Remove</button>
+                      )}
+                      <p className="text-[10px] text-slate-400 text-center">JPG/PNG · max 5 MB</p>
+                    </div>
+                  </div>
+                )}
+
+                {/* ══ PAN ══ */}
+                {kpDialogTab === "pan" && (
+                  <div className="space-y-4">
+                    {/* PAN number + upload */}
+                    <div className="grid grid-cols-2 gap-3">
+                      <FField label="PAN Number">
+                        <FInput value={kpForm.pan}
+                          onChange={v => { setKpForm(f => ({ ...f, pan: v.toUpperCase() })); setKpPanVerified(false); setKpPanApiName(""); }}
+                          placeholder="ABCDE1234F" />
+                      </FField>
+                      <div className="flex flex-col justify-end gap-1">
+                        <KpFileInput label="Upload PAN copy" hint="Scanned PAN card"
+                          file={kpPanDocFile} onChange={setKpPanDocFile} />
+                        {(() => {
+                          const att = kpExistingAttachments.find(a => kpAttType(a) === "PAN");
+                          if (!att) return null;
+                          const dlUrl = `/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`;
+                          return (
+                            <div className="flex items-center gap-1.5 text-xs text-emerald-700">
+                              <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                              </svg>
+                              PAN copy uploaded.
+                              <a href={dlUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-indigo-600 hover:underline">View ↗</a>
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    </div>
+
+                    {/* OTP mobile + send */}
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                      <p className="text-xs font-bold text-slate-600 uppercase tracking-wide">Verify via IT Portal OTP</p>
+                      <div className="grid grid-cols-2 gap-3 items-end">
+                        <FField label="Mobile No for OTP">
+                          <FInput value={kpOtpMobile}
+                            onChange={v => setKpOtpMobile(v.replace(/\D/g, "").slice(0, 10))}
+                            placeholder="10-digit mobile" />
+                        </FField>
+                        <button
+                          onClick={handleSendOtp}
+                          disabled={kpOtpSending || !kpForm.pan.trim() || !kpOtpMobile.trim() || kpPanVerified}
+                          className="flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 transition mb-0.5">
+                          {kpOtpSending
+                            ? <><span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />Sending…</>
+                            : "Send OTP"}
+                        </button>
+                      </div>
+
+                      {/* OTP entry — shown once reqId is received */}
+                      {kpOtpReqId && !kpPanVerified && (
+                        <FField label="Enter OTP (6 digits)">
+                          <div className="flex gap-2 items-center">
+                            <FInput value={kpOtpCode}
+                              onChange={handleKpOtpChange}
+                              placeholder="6-digit OTP" />
+                            {kpOtpValidating && (
+                              <span className="w-4 h-4 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin shrink-0" />
+                            )}
+                          </div>
+                        </FField>
+                      )}
+
+                      {/* Error */}
+                      {kpPanVerifyErr && (
+                        <p className="text-xs text-red-600 flex items-center gap-1">
+                          <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                          </svg>
+                          {kpPanVerifyErr}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* PAN Name display after verify */}
+                    <div className={`rounded-xl border p-4 transition ${kpPanVerified ? "border-emerald-200 bg-emerald-50" : "border-slate-200 bg-white"}`}>
+                      <p className="text-xs font-semibold text-slate-600 mb-2">Name as per PAN</p>
+                      {kpPanVerified ? (() => {
+                        const matched = nameMatchesMask(kpForm.name, kpPanApiName);
+                        return (
+                          <div className="space-y-2">
+                            <div className="flex items-start justify-between gap-3">
+                              <div>
+                                <p className="text-[10px] text-slate-500 mb-0.5">Name as per PAN (masked)</p>
+                                <p className="text-sm font-bold text-emerald-800 tracking-wide">{kpPanApiName}</p>
+                                <p className="text-[10px] text-emerald-600 mt-0.5 flex items-center gap-1">
+                                  <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                                  </svg>
+                                  Verified via IT Portal
+                                </p>
+                              </div>
+                              {matched ? (
+                                <span className="text-[10px] px-2 py-1 rounded-full bg-emerald-100 text-emerald-700 font-bold shrink-0">MATCHED</span>
+                              ) : (
+                                <span className="text-[10px] px-2 py-1 rounded-full bg-amber-100 text-amber-700 font-bold shrink-0">MISMATCH</span>
+                              )}
+                            </div>
+                            <div className="border-t border-slate-100 pt-2">
+                              <p className="text-[10px] text-slate-500 mb-0.5">Name in Basic Info</p>
+                              <p className={`text-xs font-semibold ${matched ? "text-emerald-700" : "text-amber-700"}`}>
+                                {kpForm.name || <span className="italic text-slate-400">—</span>}
+                              </p>
+                            </div>
+                          </div>
+                        );
+                      })() : (
+                        <p className="text-xs text-slate-400 italic">Name will appear here after OTP verification</p>
+                      )}
+                    </div>
+
+                    <FField label="PAN Name (manual / override)">
+                      <FInput value={kpForm.pan_name}
+                        onChange={v => setKpForm(f => ({ ...f, pan_name: v }))}
+                        placeholder="Synced from IT Portal or enter manually"
+                        readOnly={kpPanVerified} />
+                    </FField>
+                  </div>
+                )}
+
+                {/* ══ FINANCE (hidden for Individual) ══ */}
+                {kpDialogTab === "finance" && !isIndividual && (
+                  <div className="grid grid-cols-2 gap-3">
+                    <FField label="Sharing Ratio (%)">
+                      <FInput value={kpForm.sharing_ratio} type="number"
+                        onChange={v => setKpForm(f => ({ ...f, sharing_ratio: v }))}
+                        placeholder="e.g. 25" />
+                    </FField>
+                    <FField label="Capital Contribution">
+                      <FInput value={kpForm.capital_contribution} type="number"
+                        onChange={v => setKpForm(f => ({ ...f, capital_contribution: v }))}
+                        placeholder="Amount" />
+                    </FField>
+                    <FField label="Bank Authorization" span={2}>
+                      <div className="flex items-center gap-3 mt-1">
+                        <FToggle value={kpForm.bank_authorization}
+                          onChange={v => setKpForm(f => ({ ...f, bank_authorization: v }))} />
+                        <span className="text-xs text-slate-700">
+                          {kpForm.bank_authorization ? "Authorised for bank dealings" : "Not authorised"}
+                        </span>
+                      </div>
+                    </FField>
+                  </div>
+                )}
+
+                {/* ══ ADDRESS ══ */}
+                {kpDialogTab === "address" && (
+                  <div className="space-y-4">
+                    {/* Pincode — top */}
+                    <div className="grid grid-cols-2 gap-3 items-end">
+                      <FField label="Pincode">
+                        <div className="flex gap-2">
+                          <FInput value={kpForm.pincode}
+                            onChange={v => {
+                              const p = v.replace(/\D/g, "").slice(0, 6);
+                              setKpForm(f => ({ ...f, pincode: p }));
+                              lookupPincode(p);
+                            }}
+                            placeholder="6-digit pincode" />
+                          {kpPincodeLoading && (
+                            <span className="w-4 h-4 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin self-center shrink-0" />
+                          )}
+                        </div>
+                      </FField>
+                      <FField label="State">
+                        {kpPincodeResults.length > 0 ? (
+                          <FSelect
+                            value={kpForm.state}
+                            options={[...new Set(kpPincodeResults.map(r => r.state))].map(s => ({ label: s, value: s }))}
+                            onChange={v => setKpForm(f => ({ ...f, state: v }))}
+                            placeholder="Select state" />
+                        ) : (
+                          <FInput value={kpForm.state}
+                            onChange={v => setKpForm(f => ({ ...f, state: v }))}
+                            placeholder="State" />
+                        )}
+                      </FField>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <FField label="District">
+                        {kpPincodeResults.length > 0 ? (
+                          <FSelect
+                            value={kpForm.district}
+                            options={[...new Set(kpPincodeResults.map(r => r.district))].map(d => ({ label: d, value: d }))}
+                            onChange={v => setKpForm(f => ({ ...f, district: v }))}
+                            placeholder="Select district" />
+                        ) : (
+                          <FInput value={kpForm.district}
+                            onChange={v => setKpForm(f => ({ ...f, district: v }))}
+                            placeholder="District" />
+                        )}
+                      </FField>
+                      <FField label="Taluk / City">
+                        {kpPincodeResults.length > 0 ? (
+                          <FSelect
+                            value={kpForm.taluk_city}
+                            options={[...new Set(kpPincodeResults.map(r => r.taluk))].filter(Boolean).map(t => ({ label: t, value: t }))}
+                            onChange={v => setKpForm(f => ({ ...f, taluk_city: v }))}
+                            placeholder="Select taluk" />
+                        ) : (
+                          <FInput value={kpForm.taluk_city}
+                            onChange={v => setKpForm(f => ({ ...f, taluk_city: v }))}
+                            placeholder="Taluk or city" />
+                        )}
+                      </FField>
+                      <FField label="Area / Locality">
+                        {kpPincodeResults.length > 0 ? (
+                          <FSelect
+                            value={kpForm.area_locality}
+                            options={[...new Set(kpPincodeResults.map(r => r.village_locality))].filter(Boolean).map(a => ({ label: a, value: a }))}
+                            onChange={v => setKpForm(f => ({ ...f, area_locality: v }))}
+                            placeholder="Select area" />
+                        ) : (
+                          <FInput value={kpForm.area_locality}
+                            onChange={v => setKpForm(f => ({ ...f, area_locality: v }))}
+                            placeholder="Area or locality" />
+                        )}
+                      </FField>
+                      <FField label="Door No / Flat No">
+                        <FInput value={kpForm.door_no}
+                          onChange={v => setKpForm(f => ({ ...f, door_no: v }))}
+                          placeholder="Door / Flat no." />
+                      </FField>
+                      <FField label="Street">
+                        <FInput value={kpForm.street}
+                          onChange={v => setKpForm(f => ({ ...f, street: v }))}
+                          placeholder="Street name" />
+                      </FField>
+                      <FField label="Address Line 1">
+                        <FInput value={kpForm.address_line_1}
+                          onChange={v => setKpForm(f => ({ ...f, address_line_1: v }))}
+                          placeholder="Address line 1" />
+                      </FField>
+                      <FField label="Address Line 2">
+                        <FInput value={kpForm.address_line_2}
+                          onChange={v => setKpForm(f => ({ ...f, address_line_2: v }))}
+                          placeholder="Address line 2 (optional)" />
+                      </FField>
+                    </div>
+
+                    {/* Address Proof */}
+                    <div>
+                      <KpFileInput
+                        label="Address Proof"
+                        hint="Utility bill, bank statement, rental agreement, etc."
+                        file={kpAddrProofFile}
+                        onChange={setKpAddrProofFile} />
+                      {(() => {
+                        const att = kpExistingAttachments.find(a => kpAttType(a) === "AddressProof");
+                        if (!att) return null;
+                        const dlUrl = `/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`;
+                        return (
+                          <div className="mt-1 flex items-center gap-1.5 text-xs text-emerald-700">
+                            <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                            </svg>
+                            Address proof uploaded.
+                            <a href={dlUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-indigo-600 hover:underline">View ↗</a>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                )}
+
+                {/* ══ CONTACTS ══ */}
+                {kpDialogTab === "contacts" && (
+                  <div className="space-y-5">
+
+                    {/* Name read-only summary */}
+                    <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 flex items-center gap-3">
+                      <div className="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center shrink-0">
+                        <svg className="w-4 h-4 text-indigo-600" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                        </svg>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-slate-400 font-medium">Name (from Basic Info)</p>
+                        <p className="text-sm font-semibold text-slate-800">{kpForm.name || "—"}</p>
+                      </div>
+                    </div>
+
+                    {/* Editable contact fields */}
+                    <div className="grid grid-cols-2 gap-3">
+                      <FField label="Mobile / CT No">
+                        <FInput value={kpForm.ct_no}
+                          onChange={v => setKpForm(f => ({ ...f, ct_no: v }))}
+                          placeholder="Mobile number" />
+                      </FField>
+                      <FField label="Email">
+                        <FInput value={kpForm.ct_email} type="email"
+                          onChange={v => setKpForm(f => ({ ...f, ct_email: v }))}
+                          placeholder="Email address" />
+                      </FField>
+                    </div>
+
+                    {/* Confirmation toggle */}
+                    <div className={`flex items-start gap-3 p-4 rounded-xl border-2 transition ${kpAddAsContact ? "border-indigo-300 bg-indigo-50" : "border-slate-200 bg-white"}`}>
+                      <input
+                        type="checkbox"
+                        id="kpAddAsContact"
+                        checked={kpAddAsContact}
+                        onChange={e => setKpAddAsContact(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-indigo-600 shrink-0 cursor-pointer"
+                      />
+                      <label htmlFor="kpAddAsContact" className="cursor-pointer flex-1">
+                        <div className="flex items-center gap-2">
+                          <p className="text-sm font-semibold text-slate-800">
+                            {kpExistingContactId ? "Sync to client contact" : "Add as client contact"}
+                          </p>
+                          {kpExistingContactId && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold">ALREADY LINKED</span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {kpExistingContactId
+                            ? "A contact linked to this key person already exists. Saving will update it with the current details."
+                            : "The name, mobile and email above will be saved to the client\u2019s Contacts list when you save."}
+                        </p>
+                      </label>
+                    </div>
+
+                    {/* Options — shown only when opted in */}
+                    {kpAddAsContact && (
+                      <div className="grid grid-cols-2 gap-4 pt-1">
+                        <FField label="Contact Type" span={2}>
+                          <FSelect
+                            value={kpContactTypeId}
+                            options={lovCtTypes}
+                            placeholder="Select type"
+                            onChange={v => setKpContactTypeId(v)}
+                          />
+                        </FField>
+                        <FField label="Is Primary Contact">
+                          <div className="flex items-center gap-2 mt-1">
+                            <FToggle value={kpContactIsPrimary} onChange={v => setKpContactIsPrimary(v)} />
+                            <span className="text-xs text-slate-600">{kpContactIsPrimary ? "Primary" : "Not primary"}</span>
+                          </div>
+                        </FField>
+                        <FField label="Is Active">
+                          <div className="flex items-center gap-2 mt-1">
+                            <FToggle value={kpContactIsActive} onChange={v => setKpContactIsActive(v)} />
+                            <span className="text-xs text-slate-600">{kpContactIsActive ? "Active" : "Inactive"}</span>
+                          </div>
+                        </FField>
+                      </div>
+                    )}
+
+                  </div>
+                )}
+
+              </div>
+
+              {/* Footer */}
+              <div className="px-6 py-4 border-t border-slate-100 flex items-center justify-between gap-3 shrink-0">
+                <div className="flex-1 min-w-0">
+                  {kpUploadMsg && (
+                    <p className="text-xs text-indigo-600 flex items-center gap-1.5 truncate">
+                      <span className="w-3 h-3 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin shrink-0" />
+                      {kpUploadMsg}
+                    </p>
+                  )}
+                  {kpSaveErr && <p className="text-xs text-red-600 truncate">{kpSaveErr}</p>}
+                  {!kpPanVerified && kpForm.pan && (
+                    <p className="text-[10px] text-amber-600 flex items-center gap-1">
+                      <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                      </svg>
+                      PAN not yet verified — go to PAN tab to verify
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button onClick={() => setKpDialog(false)}
+                    className="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-200 text-slate-600 hover:bg-slate-50 transition">
+                    Cancel
+                  </button>
+                  <button
+                    onClick={handleKpSave}
+                    disabled={kpSaving || (!kpPanVerified && !!kpForm.pan && !editingKpId)}
+                    title={!kpPanVerified && !!kpForm.pan && !editingKpId ? "Verify PAN before saving" : undefined}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed transition">
+                    {kpSaving ? (
+                      <><span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />Saving…</>
+                    ) : (editingKpId ? "Update Key Person" : "Save Key Person")}
+                  </button>
+                </div>
+              </div>
+
+            </div>
+          </div>
+        );
+      })()}
+
+    </div>
+  );
+}
+
+// ─── Utility ──────────────────────────────────────────────────────────────────
+
+function fmt(d: string | null | undefined): string {
+  if (!d) return "—";
+  try {
+    const dt = new Date(d);
+    return dt.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+  } catch { return d; }
+}
+
+// ─── Micro-components ─────────────────────────────────────────────────────────
+
+function Spinner() {
+  return (
+    <div className="flex items-center justify-center py-8">
+      <div className="w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
+    </div>
+  );
+}
+
+function EmptyState({ message }: { message: string }) {
+  return (
+    <p className="text-xs text-slate-400 text-center py-8">{message}</p>
+  );
+}
+
+function Badge({ color, text }: { color: "emerald" | "red" | "indigo" | "slate" | "amber"; text: string }) {
+  const cls: Record<string, string> = {
+    emerald: "bg-emerald-50 text-emerald-700",
+    red:     "bg-red-50 text-red-600",
+    indigo:  "bg-indigo-50 text-indigo-700",
+    slate:   "bg-slate-100 text-slate-500",
+    amber:   "bg-amber-50 text-amber-700",
+  };
+  return <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-semibold ${cls[color]}`}>{text}</span>;
+}
+
+function Dialog({ children, onClose, className }: { children: React.ReactNode; onClose: () => void; className?: string }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+      <div className={`bg-white rounded-2xl shadow-xl border border-slate-200 w-full p-6 relative ${className ?? "max-w-lg"}`}>
+        <button onClick={onClose} className="absolute top-4 right-4 text-slate-400 hover:text-slate-600 transition">
+          <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function DialogHeader({ title }: { title: string }) {
+  return <h3 className="text-sm font-bold text-slate-800 mb-3">{title}</h3>;
+}
+
+function DialogFooter({
+  onClose, onConfirm, saving, label,
+}: { onClose: () => void; onConfirm: () => void; saving: boolean; label: string }) {
+  return (
+    <div className="flex justify-end gap-2 mt-5">
+      <button onClick={onClose}
+        className="px-4 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 transition">
+        Close
+      </button>
+      <button onClick={onConfirm} disabled={saving}
+        className="px-5 py-1.5 rounded-lg text-xs font-bold text-white bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 transition">
+        {saving ? "Saving…" : label}
+      </button>
+    </div>
+  );
+}
+
+// Form field helpers
+function FField({
+  label, required, error, children, span,
+}: { label: string; required?: boolean; error?: string; children: React.ReactNode; span?: number }) {
+  return (
+    <div className={span === 2 ? "col-span-2" : ""}>
+      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+        {label}{required && <span className="text-red-500 ml-0.5">*</span>}
+      </label>
+      {children}
+      {error && <p className="text-[10px] text-red-500 mt-0.5">{error}</p>}
+    </div>
+  );
+}
+
+function FInput({
+  value, onChange, placeholder, type = "text", hasError, onKeyDown, readOnly,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  type?: string;
+  hasError?: boolean;
+  onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
+  readOnly?: boolean;
+}) {
+  return (
+    <input
+      type={type}
+      value={value ?? ""}
+      onChange={e => { if (!readOnly) onChange(e.target.value); }}
+      placeholder={readOnly ? undefined : placeholder}
+      onKeyDown={onKeyDown}
+      readOnly={readOnly}
+      className={`w-full px-3 py-1.5 text-xs text-slate-800 border rounded-lg transition
+        ${readOnly
+          ? "border-slate-100 bg-slate-50 cursor-default focus:outline-none"
+          : `focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 ${hasError ? "border-red-400 bg-red-50" : "border-slate-200 bg-white"}`
+        }`}
+    />
+  );
+}
+
+function FSelect({
+  value, options, onChange, placeholder, hasError, readOnly,
+}: {
+  value: string;
+  options: { label: string; value: string }[];
+  onChange: (v: string) => void;
+  placeholder?: string;
+  hasError?: boolean;
+  readOnly?: boolean;
+}) {
+  if (readOnly) {
+    const display = options.find(o => o.value === value)?.label ?? (value || "—");
+    return (
+      <div className="w-full px-3 py-1.5 text-xs text-slate-800 border border-slate-100 rounded-lg bg-slate-50">
+        {display}
+      </div>
+    );
+  }
+  return (
+    <select
+      value={value ?? ""}
+      onChange={e => onChange(e.target.value)}
+      className={`w-full px-3 py-1.5 text-xs text-slate-800 border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition bg-white
+        ${hasError ? "border-red-400 bg-red-50" : "border-slate-200"}`}>
+      <option value="">{placeholder ?? "Select…"}</option>
+      {options.map(o => (
+        <option key={o.value} value={o.value}>{o.label}</option>
+      ))}
+    </select>
+  );
+}
+
+function FToggle({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button type="button" onClick={() => onChange(!value)}
+      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition
+        ${value ? "bg-indigo-600" : "bg-slate-200"}`}>
+      <span className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform
+        ${value ? "translate-x-4" : "translate-x-0.5"}`} />
+    </button>
+  );
+}
+
+function KpFileInput({
+  label, hint, file, onChange,
+}: { label: string; hint: string; file: File | null; onChange: (f: File | null) => void }) {
+  return (
+    <div>
+      <p className="text-xs font-bold text-slate-600 uppercase tracking-wide mb-1.5">{label}</p>
+      <div className={`flex items-center gap-3 rounded-xl border px-4 py-3 transition
+        ${file ? "border-indigo-200 bg-indigo-50" : "border-slate-200 bg-slate-50"}`}>
+        <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0
+          ${file ? "bg-indigo-100" : "bg-slate-200"}`}>
+          <svg className={`w-4 h-4 ${file ? "text-indigo-600" : "text-slate-400"}`} fill="none" stroke="currentColor" strokeWidth="1.75" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
+          </svg>
+        </div>
+        <div className="flex-1 min-w-0">
+          {file ? (
+            <p className="text-xs font-semibold text-indigo-700 truncate">{file.name}</p>
+          ) : (
+            <p className="text-xs text-slate-400">{hint}</p>
+          )}
+          <p className="text-[10px] text-slate-400 mt-0.5">PDF, JPG, PNG — max 10 MB</p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <label className="cursor-pointer text-xs font-semibold text-indigo-600 hover:text-indigo-800 transition">
+            {file ? "Change" : "Upload"}
+            <input type="file" accept=".pdf,image/*" className="hidden"
+              onChange={e => onChange(e.target.files?.[0] ?? null)} />
+          </label>
+          {file && (
+            <button onClick={() => onChange(null)} className="text-xs text-red-400 hover:text-red-600 transition">
+              Remove
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

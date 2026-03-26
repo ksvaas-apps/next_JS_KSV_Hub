@@ -1,15 +1,6 @@
 import { NextResponse } from 'next/server';
-import { S3Client, ListObjectsV2Command } from '@aws-sdk/client-s3';
-
-const s3Client = new S3Client({
-  region: process.env.S3_REGION || 'us-east-1',
-  endpoint: process.env.S3_URL,
-  credentials: {
-    accessKeyId: process.env.S3_ACCESS_KEY || '',
-    secretAccessKey: process.env.S3_SECRET_KEY || '',
-  },
-  forcePathStyle: true,
-});
+import { ListObjectsV2Command } from '@aws-sdk/client-s3';
+import { getS3Client, s3PublicUrl } from '@/app/lib/s3';
 
 export async function GET(request: Request) {
   try {
@@ -20,11 +11,11 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'bucket query param required' }, { status: 400 });
     }
     const cmd = new ListObjectsV2Command({ Bucket: bucketName });
-    const res = await s3Client.send(cmd);
+    const res = await getS3Client().send(cmd);
 
     const files = (res.Contents || []).map((item) => ({
       fileName: item.Key || '',
-      url: `${process.env.S3_URL}/${bucketName}/${encodeURIComponent(item.Key || '')}`,
+      url: s3PublicUrl(bucketName, encodeURIComponent(item.Key || '')),
       uploadedAt: item.LastModified ? new Date(item.LastModified).toLocaleString() : new Date().toLocaleString(),
       size: item.Size || 0,
     }));

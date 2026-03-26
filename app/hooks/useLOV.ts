@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useSession } from "next-auth/react";
 
 interface LOVItem {
   label: string;
@@ -24,8 +25,12 @@ export const useLOV = (
   const [data, setData] = useState<Record<string, LOVItem[]>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const { status } = useSession();
 
   useEffect(() => {
+    // Wait for the session to be confirmed before hitting the API.
+    // The middleware protects /api/* routes; firing before auth is ready yields 401.
+    if (status !== "authenticated") return;
     const fetchLOV = async () => {
       setLoading(true);
       setError(null);
@@ -94,8 +99,8 @@ query GetLOV {
     if (fieldNames.length > 0) {
       fetchLOV();
     }
-    // Use JSON.stringify to create a stable dependency since fieldNames is a new array each render
-  }, [JSON.stringify(fieldNames)]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(fieldNames) + "|" + status]);
 
   return { data, loading, error };
 };

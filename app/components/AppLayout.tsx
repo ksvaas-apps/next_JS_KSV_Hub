@@ -29,7 +29,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
 
       {/* Main Content Area - collapse nav on any interaction */}
       <main
-        className="flex-1 overflow-y-scroll bg-gradient-to-br from-gray-50 via-white to-gray-50 transition-all duration-150 ease-in-out"
+        className="flex-1 overflow-y-auto bg-gradient-to-br from-gray-50 via-white to-gray-50 transition-all duration-150 ease-in-out"
         onClick={() => { if (isNavExpanded) setIsNavExpanded(false); }}
       >
         {children}

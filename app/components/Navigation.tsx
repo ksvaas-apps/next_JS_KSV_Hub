@@ -71,6 +71,9 @@ const navigationItems: NavItem[] = [
     label: 'Client',
     href: '/client',
     icon: '👥',
+    children: [
+      { label: 'Client Management', href: '/client/client-management' },
+    ],
   },
   {
     label: 'Admin',

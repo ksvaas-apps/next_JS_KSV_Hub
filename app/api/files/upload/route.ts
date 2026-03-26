@@ -1,15 +1,6 @@
 import { NextResponse } from 'next/server';
-import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
-
-const s3Client = new S3Client({
-  region: process.env.S3_REGION || 'us-east-1',
-  endpoint: process.env.S3_URL,
-  credentials: {
-    accessKeyId: process.env.S3_ACCESS_KEY || '',
-    secretAccessKey: process.env.S3_SECRET_KEY || '',
-  },
-  forcePathStyle: true,
-});
+import { PutObjectCommand } from '@aws-sdk/client-s3';
+import { getS3Client, s3PublicUrl } from '@/app/lib/s3';
 
 export async function POST(request: Request) {
   try {
@@ -47,7 +38,7 @@ export async function POST(request: Request) {
 
     console.log('Uploading with S3 client. Bucket:', bucketName, 'Key:', fullKey, 'ContentType:', file.type, 'Size:', body.byteLength);
     try {
-      const result = await s3Client.send(cmd);
+      const result = await getS3Client().send(cmd);
       console.log('S3 put object result:', result);
     } catch (sendErr) {
       const sendMsg = sendErr instanceof Error ? sendErr.message : String(sendErr);
@@ -55,7 +46,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Upload failed', details: sendMsg }, { status: 500 });
     }
 
-    const url = `${process.env.S3_URL}/${bucketName}/${fullKey.split('/').map(part => encodeURIComponent(part)).join('/')}`;
+    const url = s3PublicUrl(bucketName, fullKey.split('/').map(part => encodeURIComponent(part)).join('/'));
     return NextResponse.json({ success: true, fileName: baseFileName, filePath: filePath || '', url });
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : String(err);

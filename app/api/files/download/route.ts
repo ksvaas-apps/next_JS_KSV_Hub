@@ -1,15 +1,6 @@
 import { NextResponse } from 'next/server';
-import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
-
-const s3Client = new S3Client({
-  region: process.env.S3_REGION || 'us-east-1',
-  endpoint: process.env.S3_URL,
-  credentials: {
-    accessKeyId: process.env.S3_ACCESS_KEY || '',
-    secretAccessKey: process.env.S3_SECRET_KEY || '',
-  },
-  forcePathStyle: true,
-});
+import { GetObjectCommand } from '@aws-sdk/client-s3';
+import { getS3Client } from '@/app/lib/s3';
 
 async function streamToBuffer(stream: any) {
   const chunks: any[] = [];
@@ -28,7 +19,7 @@ export async function GET(request: Request) {
     if (!bucketName) return NextResponse.json({ error: 'bucket query param required' }, { status: 400 });
 
     const cmd = new GetObjectCommand({ Bucket: bucketName, Key: key });
-    const resp = await s3Client.send(cmd);
+    const resp = await getS3Client().send(cmd);
 
     const body = resp.Body as any;
     const buffer = await streamToBuffer(body);
