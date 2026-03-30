@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { useLOV } from "@/app/hooks/useLOV";
+import PageHeader from "../../components/PageHeader";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -239,10 +240,6 @@ export default function ClientManagementPage() {
   const label = (list: { label: string; value: string }[], id: number | string | null) =>
     list.find(x => x.value?.toString() === id?.toString())?.label ?? "—";
 
-  // Logos
-  const [ksvLogo, setKsvLogo] = useState<string | null>(null);
-  const [caLogo, setCaLogo]   = useState<string | null>(null);
-
   // Client list + search
   const [clients, setClients]         = useState<Client[]>([]);
   const [clientsLoading, setClientsLoading] = useState(false);
@@ -368,17 +365,6 @@ export default function ClientManagementPage() {
     (lovOrgTypes.find(x => x.value?.toString() === selectedClient.org_type_id?.toString())
       ?.label?.toLowerCase().includes("individual") ?? false);
   const lovProprietorId = lovKpDesig.find(x => x.label?.toLowerCase().includes("proprietor"))?.value ?? "";
-
-  // ── Logos ────────────────────────────────────────────────────────────────
-  useEffect(() => {
-    fetch("/api/files/list?bucket=common").then(r => r.json()).then(d => {
-      if (!d.success) return;
-      const ksv = d.files.find((f: any) => f.fileName?.toLowerCase().includes("ksv"));
-      const ca  = d.files.find((f: any) => f.fileName?.toLowerCase().includes("ca"));
-      if (ksv) setKsvLogo(ksv.url);
-      if (ca)  setCaLogo(ca.url);
-    }).catch(() => {});
-  }, []);
 
   // ── Load client list ─────────────────────────────────────────────────────
   const loadClients = useCallback(async () => {
@@ -1483,7 +1469,7 @@ export default function ClientManagementPage() {
   if (lovLoading) return (
     <div className="fixed inset-0 flex items-center justify-center bg-white/80 backdrop-blur-sm">
       <div className="flex flex-col items-center gap-3">
-        <div className="w-10 h-10 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin" />
+        <div className="h-8 w-8 border-b-2 border-indigo-600 rounded-full animate-spin" />
         <p className="text-sm font-semibold text-slate-600">Loading…</p>
       </div>
     </div>
@@ -1508,27 +1494,7 @@ export default function ClientManagementPage() {
     <div className="h-full bg-slate-100 flex flex-col">
 
       {/* ── Header ── */}
-      <header className="bg-white border-b border-slate-200 shadow-sm px-6 py-2 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          {ksvLogo
-            ? <img src={ksvLogo} alt="KSV" className="h-8 object-contain" />
-            : <div className="h-8 w-24 bg-slate-200 animate-pulse rounded" />}
-          <div className="h-5 w-px bg-slate-300" />
-          <div>
-            <p className="text-xs font-semibold text-slate-400 uppercase tracking-widest">Client</p>
-            <p className="text-sm font-bold text-slate-800 leading-tight">Client Management</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="text-right">
-            <p className="text-xs text-slate-400">Logged in as</p>
-            <p className="text-xs font-semibold text-slate-700">{session?.user?.name || "User"}</p>
-          </div>
-          {caLogo
-            ? <img src={caLogo} alt="CA" className="h-8 object-contain" />
-            : <div className="h-8 w-20 bg-slate-200 animate-pulse rounded" />}
-        </div>
-      </header>
+      <PageHeader category="Client" title="Client Management" />
 
       {/* ── Main ── */}
       <main className="flex-1 overflow-hidden p-4">
@@ -1566,7 +1532,10 @@ export default function ClientManagementPage() {
               <div className="overflow-y-auto flex-1">
                 {clientsLoading ? (
                   <div className="flex items-center justify-center py-10">
-                    <div className="w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
+                    <div className="text-center">
+                      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto mb-3" />
+                      <p className="text-slate-500 text-xs">Loading clients...</p>
+                    </div>
                   </div>
                 ) : filteredClients.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-10 text-slate-400">
@@ -2498,7 +2467,7 @@ export default function ClientManagementPage() {
                     }}
                     placeholder="6-digit pincode" />
                   {addrPincodeLoading && (
-                    <span className="w-4 h-4 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin self-center shrink-0" />
+                    <span className="h-4 w-4 border-b-2 border-indigo-600 rounded-full animate-spin self-center shrink-0" />
                   )}
                 </div>
               </FField>
@@ -2988,7 +2957,7 @@ export default function ClientManagementPage() {
                           disabled={kpOtpSending || !kpForm.pan.trim() || !kpOtpMobile.trim() || kpPanVerified}
                           className="flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 transition mb-0.5">
                           {kpOtpSending
-                            ? <><span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />Sending…</>
+                            ? <><span className="h-3.5 w-3.5 border-b-2 border-white rounded-full animate-spin" />Sending…</>
                             : "Send OTP"}
                         </button>
                       </div>
@@ -3001,7 +2970,7 @@ export default function ClientManagementPage() {
                               onChange={handleKpOtpChange}
                               placeholder="6-digit OTP" />
                             {kpOtpValidating && (
-                              <span className="w-4 h-4 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin shrink-0" />
+                              <span className="h-4 w-4 border-b-2 border-indigo-600 rounded-full animate-spin shrink-0" />
                             )}
                           </div>
                         </FField>
@@ -3104,7 +3073,7 @@ export default function ClientManagementPage() {
                             }}
                             placeholder="6-digit pincode" />
                           {kpPincodeLoading && (
-                            <span className="w-4 h-4 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin self-center shrink-0" />
+                            <span className="h-4 w-4 border-b-2 border-indigo-600 rounded-full animate-spin self-center shrink-0" />
                           )}
                         </div>
                       </FField>
@@ -3303,7 +3272,7 @@ export default function ClientManagementPage() {
                 <div className="flex-1 min-w-0">
                   {kpUploadMsg && (
                     <p className="text-xs text-indigo-600 flex items-center gap-1.5 truncate">
-                      <span className="w-3 h-3 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin shrink-0" />
+                      <span className="h-3 w-3 border-b-2 border-indigo-600 rounded-full animate-spin shrink-0" />
                       {kpUploadMsg}
                     </p>
                   )}
@@ -3328,7 +3297,7 @@ export default function ClientManagementPage() {
                     title={!kpPanVerified && !!kpForm.pan && !editingKpId ? "Verify PAN before saving" : undefined}
                     className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed transition">
                     {kpSaving ? (
-                      <><span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />Saving…</>
+                      <><span className="h-3.5 w-3.5 border-b-2 border-white rounded-full animate-spin" />Saving…</>
                     ) : (editingKpId ? "Update Key Person" : "Save Key Person")}
                   </button>
                 </div>
@@ -3358,7 +3327,7 @@ function fmt(d: string | null | undefined): string {
 function Spinner() {
   return (
     <div className="flex items-center justify-center py-8">
-      <div className="w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
+      <div className="h-8 w-8 border-b-2 border-indigo-600 rounded-full animate-spin" />
     </div>
   );
 }

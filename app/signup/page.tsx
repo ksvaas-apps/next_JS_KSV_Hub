@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useLOV } from "@/app/hooks/useLOV";
 import { useAttachmentUpload } from "@/app/hooks/useAttachmentUpload";
+import PageHeader from "../components/PageHeader";
 
 export default function SignupPage() {
   const [form, setForm] = useState<any>({});
@@ -12,9 +13,6 @@ export default function SignupPage() {
   const [uploadProgress, setUploadProgress] = useState(0);
 
   const [dragResume, setDragResume] = useState(false);
-
-  const [ksvLogo, setKsvLogo] = useState<string | null>(null);
-  const [caLogo, setCaLogo] = useState<string | null>(null);
 
   const [errors, setErrors] = useState<any>({});
 
@@ -41,33 +39,6 @@ export default function SignupPage() {
 
   const bloodGroups = lovData["Blood Group"] || [];
   const maritalStatuses = lovData["Marital Status"] || [];
-
-  /* ================= FETCH LOGOS ================= */
-
-  useEffect(() => {
-    fetchLogos();
-  }, []);
-
-  const fetchLogos = async () => {
-    try {
-      const res = await fetch(`/api/files/list?bucket=common`);
-      const data = await res.json();
-
-      if (data.success) {
-        const ksv = data.files.find((f: any) =>
-          f.fileName.toLowerCase().includes("ksv")
-        );
-        const ca = data.files.find((f: any) =>
-          f.fileName.toLowerCase().includes("ca")
-        );
-
-        if (ksv) setKsvLogo(ksv.url);
-        if (ca) setCaLogo(ca.url);
-      }
-    } catch (err) {
-      console.error("Logo fetch failed", err);
-    }
-  };
 
   /* ================= VALIDATION FUNCTIONS ================= */
 
@@ -343,7 +314,7 @@ export default function SignupPage() {
       {lovLoading && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-white/80 backdrop-blur-sm">
           <div className="flex flex-col items-center gap-3">
-            <div className="w-10 h-10 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin" />
+            <div className="h-8 w-8 border-b-2 border-indigo-600 rounded-full animate-spin" />
             <p className="text-sm font-semibold text-slate-600">Loading form data…</p>
           </div>
         </div>
@@ -367,21 +338,7 @@ export default function SignupPage() {
       {!lovLoading && !lovError && (
         <>
           {/* ── Top bar ── */}
-          <header className="bg-white border-b border-slate-200 shadow-sm px-6 py-2 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              {ksvLogo
-                ? <img src={ksvLogo} alt="KSV" className="h-8 object-contain" />
-                : <div className="h-8 w-24 bg-slate-200 animate-pulse rounded" />}
-              <div className="h-5 w-px bg-slate-300" />
-              <div>
-                <p className="text-xs font-semibold text-slate-400 uppercase tracking-widest">KSV</p>
-                <p className="text-sm font-bold text-slate-800 leading-tight">Associate Signup</p>
-              </div>
-            </div>
-            {caLogo
-              ? <img src={caLogo} alt="CA" className="h-8 object-contain" />
-              : <div className="h-8 w-20 bg-slate-200 animate-pulse rounded" />}
-          </header>
+          <PageHeader category="KSV" title="Associate Signup" showUserInfo={false} />
 
           {/* ── Main ── */}
           <main className="flex-1 flex items-start justify-center py-6 px-4">

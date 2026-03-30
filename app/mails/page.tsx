@@ -3,14 +3,13 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { useLOV } from "@/app/hooks/useLOV";
+import PageHeader from "../components/PageHeader";
 import { useFlowsApi } from "@/app/hooks/useFlowsApi";
 
 export default function MailsPage() {
   // ===== NextAuth Session =====
   const { data: session } = useSession();
 
-  const [ksvLogo, setKsvLogo] = useState<string | null>(null);
-  const [caLogo, setCaLogo] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"my-mails" | "team-mails" | "unread-mails" | "advanced-search">("my-mails");
 
   // Fetch LOV data
@@ -27,7 +26,7 @@ export default function MailsPage() {
   const [assignedToError, setAssignedToError] = useState<string | null>(null);
 
   // Status multi-select dropdown
-  const [selectedStatus, setSelectedStatus] = useState<string[]>([]);
+  const [selectedStatus, setSelectedStatus] = useState<string[]>(["Open"]);
   const [statusDropdownOpen, setStatusDropdownOpen] = useState(false);
 
   // Sub Status multi-select dropdown
@@ -39,7 +38,15 @@ export default function MailsPage() {
   const [assignedToDropdownOpen, setAssignedToDropdownOpen] = useState(false);
 
   // Mails data fetching
-  const [mailsData, setMailsData] = useState<any[]>([]);
+  const [mailsData, setMailsData] = useState<any[]>([]);  
+  
+  function SmallSpinner() {
+    return (
+      <span className="inline-block align-middle">
+        <span className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white block" />
+      </span>
+    );
+  }
   const [mailsLoading, setMailsLoading] = useState(false);
   const [mailsError, setMailsError] = useState<string | null>(null);
 
@@ -245,14 +252,14 @@ export default function MailsPage() {
   /* ================= FETCH LOGOS ================= */
 
   useEffect(() => {
-    fetchLogos();
     fetchAssignedTo();
   }, []);
 
-  // Fetch mails when view mode or filters change (also runs once on initial mount)
+  // Fetch mails when view mode or filters change (wait for LOV data to be ready)
   useEffect(() => {
-    fetchMails();
-  }, [viewMode, selectedStatus, selectedSubStatus, selectedAssignedTo]);
+    if (!lovLoading) fetchMails();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewMode, selectedStatus, selectedSubStatus, selectedAssignedTo, lovData]);
 
   // Handle click outside to close dropdowns
   useEffect(() => {
@@ -372,6 +379,14 @@ export default function MailsPage() {
         // Team: assigned_to is NOT null AND junk = false
         baseCondition.push({ assigned_to: { _is_null: false } });
         baseCondition.push({ junk: { _eq: false } });
+        // Apply status/sub_status filters
+        if (selectedSubStatus.length > 0) {
+          const statusIds = selectedSubStatus.map((s: any) => s.value);
+          baseCondition.push({ status_id: { _in: statusIds } });
+        } else if (selectedStatus.length > 0) {
+          const allIdsForStatus = lovData["Mail Status"]?.filter((item: any) => selectedStatus.includes(item.addl_value1)).map((item: any) => item.value) || [];
+          if (allIdsForStatus.length > 0) baseCondition.push({ status_id: { _in: allIdsForStatus } });
+        }
         // Apply assigned to filter if selected
         if (selectedAssignedTo.length > 0) {
           const employeeIds = selectedAssignedTo.map((emp: any) => emp.employee_id);
@@ -384,6 +399,9 @@ export default function MailsPage() {
         if (selectedSubStatus.length > 0) {
           const statusIds = selectedSubStatus.map((s: any) => s.value);
           baseCondition.push({ status_id: { _in: statusIds } });
+        } else if (selectedStatus.length > 0) {
+          const allIdsForStatus = lovData["Mail Status"]?.filter((item: any) => selectedStatus.includes(item.addl_value1)).map((item: any) => item.value) || [];
+          if (allIdsForStatus.length > 0) baseCondition.push({ status_id: { _in: allIdsForStatus } });
         }
         baseCondition.push({ junk: { _eq: false } });
         // Apply assigned to filter if selected
@@ -398,6 +416,9 @@ export default function MailsPage() {
         if (selectedSubStatus.length > 0) {
           const statusIds = selectedSubStatus.map((s: any) => s.value);
           baseCondition.push({ status_id: { _in: statusIds } });
+        } else if (selectedStatus.length > 0) {
+          const allIdsForStatus = lovData["Mail Status"]?.filter((item: any) => selectedStatus.includes(item.addl_value1)).map((item: any) => item.value) || [];
+          if (allIdsForStatus.length > 0) baseCondition.push({ status_id: { _in: allIdsForStatus } });
         }
         if (selectedAssignedTo.length > 0) {
           const employeeIds = selectedAssignedTo.map((emp: any) => emp.employee_id);
@@ -781,8 +802,8 @@ export default function MailsPage() {
     try {
       setUpdateLoading(true);
 
-      // Get current user (default to 1 if not available)
-      const currentUserId = 1; // TODO: Replace with actual user context
+      // Get current user from session
+      const currentUserId = (session?.user as any)?.userId ?? null;
 
       const updateObject = {
         mail_upt_id: generateUUID(),
@@ -941,8 +962,8 @@ export default function MailsPage() {
     try {
       setReplySending(true);
 
-      // Get current user (default to 1 if not available)
-      const currentUserId = 1; // TODO: Replace with actual user context
+      // Get current user from session
+      const currentUserId = (session?.user as any)?.userId ?? null;
 
       // Convert attachments to base64 format
       let attachmentsData: any[] = [];
@@ -1347,7 +1368,7 @@ export default function MailsPage() {
 
     try {
       setMailUpdateSaving(true);
-      const currentUserId = 1; // TODO: Replace with actual user context
+      const currentUserId = (session?.user as any)?.userId ?? null;
       const mailIds = bulkMails.map((m: any) => m.id);
 
       const res = await fetch("/api/graphql", {
@@ -1466,7 +1487,7 @@ export default function MailsPage() {
 
     try {
       setTaskLoading(true);
-      const currentUserId = 1; // TODO: Replace with actual user context
+      const currentUserId = (session?.user as any)?.userId ?? null;
       const taskCreatedStatus = lovData["Mail Status"]?.find((status: any) => status.label === "Task Created");
       const taskCreatedStatusId = taskCreatedStatus?.value || "";
 
@@ -1617,7 +1638,7 @@ export default function MailsPage() {
 
     try {
       setTaskUpdateLoading(true);
-      const currentUserId = 1; // TODO: Replace with actual user context
+      const currentUserId = (session?.user as any)?.userId ?? null;
       const taskUpdatedMailStatus = lovData["Mail Status"]?.find((status: any) => status.label === "Task Updated");
       const taskUpdatedMailStatusId = taskUpdatedMailStatus?.value || "";
 
@@ -1720,7 +1741,7 @@ export default function MailsPage() {
 
     try {
       setUpdateLoading(true);
-      const currentUserId = 1; // TODO: Replace with actual user context
+      const currentUserId = (session?.user as any)?.userId ?? null;
 
       // Create update for each mail
       const updateObjects = bulkMailList.map((mail: any) => ({
@@ -2007,7 +2028,7 @@ export default function MailsPage() {
 
     try {
       setTaskUpdateLoading(true);
-      const currentUserId = 1; // TODO: Replace with actual user context
+      const currentUserId = (session?.user as any)?.userId ?? null;
 
       // Find "Task Updated" status from Task Status LOV
       const taskUpdatedStatus = lovData["Task Status"]?.find((status: any) => status.label === "Task Updated" || status.lov_name === "Task Updated");
@@ -2206,8 +2227,8 @@ export default function MailsPage() {
     try {
       setTaskLoading(true);
       
-      // Get current user (default to 1 if not available)
-      const currentUserId = 1; // TODO: Replace with actual user context
+      // Get current user from session
+      const currentUserId = (session?.user as any)?.userId ?? null;
 
       // Find "Task Created" status from Mail Status LOV
       const taskCreatedStatus = lovData["Mail Status"]?.find((status: any) => status.label === "Task Created");
@@ -2367,58 +2388,11 @@ export default function MailsPage() {
     setTaskDescription(selectedMailDetail?.body_preview || "");
   };
 
-  const fetchLogos = async () => {
-    try {
-      const res = await fetch(`/api/files/list?bucket=common`);
-      const data = await res.json();
-
-      if (data.success) {
-        const ksv = data.files.find((f: any) =>
-          f.fileName.toLowerCase().includes("ksv")
-        );
-        const ca = data.files.find((f: any) =>
-          f.fileName.toLowerCase().includes("ca")
-        );
-
-        if (ksv) setKsvLogo(ksv.url);
-        if (ca) setCaLogo(ca.url);
-      }
-    } catch (err) {
-      // console.error("Logo fetch failed", err);
-    }
-  };
-
   return (
     <div className="h-full w-full flex flex-col bg-gradient-to-br from-gray-50 via-white to-gray-100 overflow-hidden">
 
       {/* ================= MODERN STICKY HEADER ================= */}
-      <header className="sticky top-0 z-40 bg-white/80 backdrop-blur-xl border-b border-gray-200 shadow-sm flex-shrink-0">
-        <div className="w-full px-8 py-4 flex justify-between items-center">
-          <div className="flex items-center gap-3">
-            {ksvLogo ? (
-              <img src={ksvLogo} className="h-8 object-contain" />
-            ) : (
-              <div className="h-8 w-32 bg-gradient-to-r from-indigo-200 to-emerald-200 animate-pulse rounded" />
-            )}
-            <div>
-              <h1 className="text-lg font-bold bg-gradient-to-r from-indigo-900 to-indigo-700 bg-clip-text text-transparent">Mails Management</h1>
-              <p className="text-xs text-gray-500">Manage client communications</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-4">
-            <div className="text-right">
-              <p className="text-sm font-semibold text-gray-900">{session?.user?.name || "User"}</p>
-              <p className="text-xs text-gray-500">Logged in</p>
-            </div>
-            {caLogo ? (
-              <img src={caLogo} className="h-8 object-contain" />
-            ) : (
-              <div className="h-8 w-24 bg-gradient-to-r from-indigo-200 to-emerald-200 animate-pulse rounded" />
-            )}
-          </div>
-        </div>
-      </header>
+      <PageHeader category="Communication" title="Mails Management" sticky />
 
       {/* ================= MAIN ================= */}
       <main className="flex-1 overflow-y-auto p-8 bg-emerald-100">
@@ -2784,12 +2758,14 @@ export default function MailsPage() {
               )}
 
           {/* ================= MAILS TABLE ================= */}
-          {mailsLoading && (
-            <div className="flex items-center justify-center py-12">
+          {mailsLoading ? (  
+            <div className="flex items-center justify-center py-10">
               <div className="text-center">
-                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mx-auto mb-4"></div>
-                <p className="text-indigo-900 font-semibold">Loading mails...</p>
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto mb-3"></div>
+                <p className="text-slate-500 text-xs">Loading mails...</p>
               </div>
+            </div>
+          ) : mailsError ? (  
             </div>
           )}
 
@@ -3068,8 +3044,8 @@ export default function MailsPage() {
                   {mailDetailLoading && (
                     <div className="flex items-center justify-center py-12">
                       <div className="text-center">
-                        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mx-auto mb-4"></div>
-                        <p className="text-indigo-900 font-semibold">Loading mail details...</p>
+                        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto mb-3"></div>
+                        <p className="text-slate-500 text-xs">Loading mail details...</p>
                       </div>
                     </div>
                   )}
@@ -3186,7 +3162,7 @@ export default function MailsPage() {
                         >
                           {mailUpdateSaving ? (
                             <>
-                              <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                              <div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white"></div>
                               Saving...
                             </>
                           ) : (
@@ -3205,8 +3181,8 @@ export default function MailsPage() {
                   {mailUpdatesLoading && (
                     <div className="flex items-center justify-center py-12">
                       <div className="text-center">
-                        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-600 mx-auto mb-3"></div>
-                        <p className="text-indigo-900 font-semibold text-sm">Loading updates...</p>
+                        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto mb-3"></div>
+                        <p className="text-slate-500 text-xs">Loading updates...</p>
                       </div>
                     </div>
                   )}
@@ -3292,7 +3268,7 @@ export default function MailsPage() {
                       >
                         {updateLoading ? (
                           <>
-                            <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white inline-block mr-2"></div>
+                            <div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white inline-block mr-2"></div>
                             Submitting...
                           </>
                         ) : (
@@ -3330,8 +3306,8 @@ export default function MailsPage() {
                   {attachmentsLoading && (
                     <div className="flex items-center justify-center py-12">
                       <div className="text-center">
-                        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mx-auto mb-4"></div>
-                        <p className="text-indigo-900 font-semibold">Loading attachments...</p>
+                        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto mb-3"></div>
+                        <p className="text-slate-500 text-xs">Loading attachments...</p>
                       </div>
                     </div>
                   )}
@@ -3555,7 +3531,7 @@ export default function MailsPage() {
                   >
                     {replySending ? (
                       <>
-                        <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white inline-block"></div>
+                        <div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white inline-block"></div>
                         Sending...
                       </>
                     ) : (
@@ -3955,7 +3931,7 @@ export default function MailsPage() {
                   >
                     {composeSending ? (
                       <>
-                        <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white inline-block"></div>
+                        <div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white inline-block"></div>
                         Sending...
                       </>
                     ) : (
@@ -4140,7 +4116,7 @@ export default function MailsPage() {
                       >
                         {taskLoading ? (
                           <>
-                            <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white inline-block mr-2"></div>
+                            <div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white inline-block mr-2"></div>
                             {bulkOperationType === 'create-task' ? 'Creating...' : 'Creating...'}
                           </>
                         ) : (
@@ -4212,7 +4188,8 @@ export default function MailsPage() {
                         <label className="block text-sm font-bold text-indigo-900 mb-1">Task <span className="text-red-600">*</span></label>
                         {openTasksLoading ? (
                           <div className="text-center py-4">
-                            <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-indigo-600 mx-auto"></div>
+                            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto mb-3"></div>
+                            <p className="text-slate-500 text-xs">Loading tasks...</p>
                           </div>
                         ) : (
                           <FloatingSelect
@@ -4323,7 +4300,7 @@ export default function MailsPage() {
                           >
                             {taskUpdateLoading ? (
                               <>
-                                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white inline-block mr-2"></div>
+                                <div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white inline-block mr-2"></div>
                                 Updating...
                               </>
                             ) : (

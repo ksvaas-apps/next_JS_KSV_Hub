@@ -27,7 +27,7 @@ export default function MailsPage() {
   const [assignedToError, setAssignedToError] = useState<string | null>(null);
 
   // Status multi-select dropdown
-  const [selectedStatus, setSelectedStatus] = useState<string[]>([]);
+  const [selectedStatus, setSelectedStatus] = useState<string[]>(["Open"]);
   const [statusDropdownOpen, setStatusDropdownOpen] = useState(false);
 
   // Sub Status multi-select dropdown
@@ -251,10 +251,11 @@ export default function MailsPage() {
     fetchAssignedTo();
   }, []);
 
-  // Fetch mails when view mode or filters change (also runs once on initial mount)
+  // Fetch mails when view mode or filters change (wait for LOV data to be ready)
   useEffect(() => {
-    fetchMails();
-  }, [viewMode, selectedStatus, selectedSubStatus, selectedAssignedTo]);
+    if (!lovLoading) fetchMails();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewMode, selectedStatus, selectedSubStatus, selectedAssignedTo, lovData]);
 
   // Handle click outside to close dropdowns
   useEffect(() => {
@@ -374,6 +375,14 @@ export default function MailsPage() {
         // Team: assigned_to is NOT null AND junk = false
         baseCondition.push({ assigned_to: { _is_null: false } });
         baseCondition.push({ junk: { _eq: false } });
+        // Apply status/sub_status filters
+        if (selectedSubStatus.length > 0) {
+          const statusIds = selectedSubStatus.map((s: any) => s.value);
+          baseCondition.push({ status_id: { _in: statusIds } });
+        } else if (selectedStatus.length > 0) {
+          const allIdsForStatus = lovData["Mail Status"]?.filter((item: any) => selectedStatus.includes(item.addl_value1)).map((item: any) => item.value) || [];
+          if (allIdsForStatus.length > 0) baseCondition.push({ status_id: { _in: allIdsForStatus } });
+        }
         // Apply assigned to filter if selected
         if (selectedAssignedTo.length > 0) {
           const employeeIds = selectedAssignedTo.map((emp: any) => emp.employee_id);
@@ -386,6 +395,9 @@ export default function MailsPage() {
         if (selectedSubStatus.length > 0) {
           const statusIds = selectedSubStatus.map((s: any) => s.value);
           baseCondition.push({ status_id: { _in: statusIds } });
+        } else if (selectedStatus.length > 0) {
+          const allIdsForStatus = lovData["Mail Status"]?.filter((item: any) => selectedStatus.includes(item.addl_value1)).map((item: any) => item.value) || [];
+          if (allIdsForStatus.length > 0) baseCondition.push({ status_id: { _in: allIdsForStatus } });
         }
         baseCondition.push({ junk: { _eq: false } });
         // Apply assigned to filter if selected
@@ -400,6 +412,9 @@ export default function MailsPage() {
         if (selectedSubStatus.length > 0) {
           const statusIds = selectedSubStatus.map((s: any) => s.value);
           baseCondition.push({ status_id: { _in: statusIds } });
+        } else if (selectedStatus.length > 0) {
+          const allIdsForStatus = lovData["Mail Status"]?.filter((item: any) => selectedStatus.includes(item.addl_value1)).map((item: any) => item.value) || [];
+          if (allIdsForStatus.length > 0) baseCondition.push({ status_id: { _in: allIdsForStatus } });
         }
         if (selectedAssignedTo.length > 0) {
           const employeeIds = selectedAssignedTo.map((emp: any) => emp.employee_id);
@@ -783,8 +798,8 @@ export default function MailsPage() {
     try {
       setUpdateLoading(true);
 
-      // Get current user (default to 1 if not available)
-      const currentUserId = 1; // TODO: Replace with actual user context
+      // Get current user from session
+      const currentUserId = (session?.user as any)?.userId ?? null;
 
       const updateObject = {
         mail_upt_id: generateUUID(),
@@ -943,8 +958,8 @@ export default function MailsPage() {
     try {
       setReplySending(true);
 
-      // Get current user (default to 1 if not available)
-      const currentUserId = 1; // TODO: Replace with actual user context
+      // Get current user from session
+      const currentUserId = (session?.user as any)?.userId ?? null;
 
       // Convert attachments to base64 format
       let attachmentsData: any[] = [];
@@ -1349,7 +1364,7 @@ export default function MailsPage() {
 
     try {
       setMailUpdateSaving(true);
-      const currentUserId = 1; // TODO: Replace with actual user context
+      const currentUserId = (session?.user as any)?.userId ?? null;
       const mailIds = bulkMails.map((m: any) => m.id);
 
       const res = await fetch("/api/graphql", {
@@ -1468,7 +1483,7 @@ export default function MailsPage() {
 
     try {
       setTaskLoading(true);
-      const currentUserId = 1; // TODO: Replace with actual user context
+      const currentUserId = (session?.user as any)?.userId ?? null;
       const taskCreatedStatus = lovData["Mail Status"]?.find((status: any) => status.label === "Task Created");
       const taskCreatedStatusId = taskCreatedStatus?.value || "";
 
@@ -1619,7 +1634,7 @@ export default function MailsPage() {
 
     try {
       setTaskUpdateLoading(true);
-      const currentUserId = 1; // TODO: Replace with actual user context
+      const currentUserId = (session?.user as any)?.userId ?? null;
       const taskUpdatedMailStatus = lovData["Mail Status"]?.find((status: any) => status.label === "Task Updated");
       const taskUpdatedMailStatusId = taskUpdatedMailStatus?.value || "";
 
@@ -1722,7 +1737,7 @@ export default function MailsPage() {
 
     try {
       setUpdateLoading(true);
-      const currentUserId = 1; // TODO: Replace with actual user context
+      const currentUserId = (session?.user as any)?.userId ?? null;
 
       // Create update for each mail
       const updateObjects = bulkMailList.map((mail: any) => ({
@@ -2009,7 +2024,7 @@ export default function MailsPage() {
 
     try {
       setTaskUpdateLoading(true);
-      const currentUserId = 1; // TODO: Replace with actual user context
+      const currentUserId = (session?.user as any)?.userId ?? null;
 
       // Find "Task Updated" status from Task Status LOV
       const taskUpdatedStatus = lovData["Task Status"]?.find((status: any) => status.label === "Task Updated" || status.lov_name === "Task Updated");
@@ -2208,8 +2223,8 @@ export default function MailsPage() {
     try {
       setTaskLoading(true);
       
-      // Get current user (default to 1 if not available)
-      const currentUserId = 1; // TODO: Replace with actual user context
+      // Get current user from session
+      const currentUserId = (session?.user as any)?.userId ?? null;
 
       // Find "Task Created" status from Mail Status LOV
       const taskCreatedStatus = lovData["Mail Status"]?.find((status: any) => status.label === "Task Created");
@@ -2397,8 +2412,11 @@ export default function MailsPage() {
       <div className="bg-white border-b border-slate-200 shadow-sm px-6 py-2 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-3">
           {ksvLogo ? <img src={ksvLogo} alt="KSV" className="h-8 object-contain" /> : <span className="font-bold text-indigo-700 text-sm">KSV</span>}
-          <span className="text-xs text-slate-400">|</span>
-          <span className="text-xs font-semibold text-slate-600 uppercase tracking-wide">Mails Management</span>
+          <div className="h-5 w-px bg-slate-300" />
+          <div>
+            <p className="text-xs font-semibold text-slate-400 uppercase tracking-widest">Communication</p>
+            <p className="text-sm font-bold text-slate-800 leading-tight">Mails Management</p>
+          </div>
         </div>
         <div className="flex items-center gap-3">
           <span className="text-xs text-slate-500">Logged in as <span className="font-semibold text-slate-700">{session?.user?.name || "User"}</span></span>
@@ -2998,7 +3016,7 @@ export default function MailsPage() {
                           className="px-5 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
                         >
                           {mailUpdateSaving ? (
-                            <><div className="animate-spin rounded-full h-3 w-3 border-b-2 border-white"></div>Saving...</>
+                            <><div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white"></div>Saving...</>
                           ) : "✓ Save Changes"}
                         </button>
                       </div>
@@ -3015,7 +3033,10 @@ export default function MailsPage() {
                   <div className="p-4">
                   {mailUpdatesLoading && (
                     <div className="flex items-center justify-center py-8">
-                      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto"></div>
+                      <div className="text-center">
+                        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto mb-3"></div>
+                        <p className="text-slate-500 text-xs">Loading mail updates...</p>
+                      </div>
                     </div>
                   )}
                   {mailUpdatesError && (
@@ -3072,7 +3093,7 @@ export default function MailsPage() {
                       disabled={updateLoading}
                       className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
                     >
-                      {updateLoading ? (<><div className="animate-spin rounded-full h-3 w-3 border-b-2 border-white inline-block"></div>Submitting...</>) :
+                      {updateLoading ? (<><div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white inline-block"></div>Submitting...</>) :
                         (bulkOperationType === 'internal-update' ? `Submit (${bulkMailList.length})` : 'Submit')}
                     </button>
                   </div>
@@ -3098,7 +3119,10 @@ export default function MailsPage() {
                 <div className="p-5 flex-1 overflow-y-auto">
                   {attachmentsLoading && (
                     <div className="flex items-center justify-center py-10">
-                      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto"></div>
+                      <div className="text-center">
+                        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto mb-3"></div>
+                        <p className="text-slate-500 text-xs">Loading attachments...</p>
+                      </div>
                     </div>
                   )}
                   {!attachmentsLoading && attachmentsList.length === 0 && (
@@ -3235,7 +3259,7 @@ export default function MailsPage() {
                   <button onClick={submitReply} disabled={replySending || !replyContent.trim()}
                     className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
                   >
-                    {replySending ? (<><div className="animate-spin rounded-full h-3 w-3 border-b-2 border-white"></div>Sending...</>) : "↩ Send Reply"}
+                    {replySending ? (<><div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white"></div>Sending...</>) : "↩ Send Reply"}
                   </button>
                 </div>
               </div>
@@ -3520,7 +3544,7 @@ export default function MailsPage() {
                     disabled={composeSending || !composeGroup || composeToList.length === 0 || !composeSubject.trim() || !composeBody.trim()}
                     className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
                   >
-                    {composeSending ? (<><div className="animate-spin rounded-full h-3 w-3 border-b-2 border-white"></div>Sending...</>) : "Send Mail"}
+                    {composeSending ? (<><div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white"></div>Sending...</>) : "Send Mail"}
                   </button>
                 </div>
               </div>
@@ -3675,7 +3699,7 @@ export default function MailsPage() {
                       disabled={taskLoading}
                       className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      {taskLoading ? (<><div className="animate-spin rounded-full h-3 w-3 border-b-2 border-white inline-block mr-1"></div>Creating...</>) :
+                      {taskLoading ? (<><div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white inline-block mr-1"></div>Creating...</>) :
                         (bulkOperationType === 'create-task' ? `Create Task (${bulkMailList.length})` : 'Create Task')}
                     </button>
                   </div>
@@ -3817,7 +3841,7 @@ export default function MailsPage() {
                             disabled={taskUpdateLoading || !selectedTask}
                             className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed"
                           >
-                            {taskUpdateLoading ? (<><div className="animate-spin rounded-full h-3 w-3 border-b-2 border-white inline-block mr-1"></div>Updating...</>) :
+                            {taskUpdateLoading ? (<><div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white inline-block mr-1"></div>Updating...</>) :
                               (bulkOperationType === 'update-task' ? `Update Task (${bulkMailList.length})` : 'Update Task')}
                           </button>
                         </div>

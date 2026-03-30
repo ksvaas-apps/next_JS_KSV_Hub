@@ -429,7 +429,7 @@ export default function Dashboard() {
           <div className="bg-white rounded-2xl p-12 shadow-lg border border-gray-100">
             <div className="text-center">
               <div className="inline-block">
-                <div className="animate-spin rounded-full h-16 w-16 border-4 border-gray-200 border-t-indigo-500 mx-auto mb-6"></div>
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto mb-3"></div>
                 <p className="text-lg font-semibold text-gray-900">Fetching Dashboard Data</p>
                 <p className="text-sm text-gray-500 mt-2">Loading your analytics and insights...</p>
                 <div className="mt-4 space-y-2">

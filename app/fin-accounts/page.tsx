@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { useLOV } from "@/app/hooks/useLOV";
+import PageHeader from "../components/PageHeader";
 
 // ─── GraphQL Helper ───────────────────────────────────────────────────────────
 async function gql(query: string, variables?: Record<string, unknown>) {
@@ -27,10 +28,6 @@ export default function FinAccountsPage() {
     "Account Type",
     "CV Loan",
   ]);
-
-  // ===== UI State =====
-  const [ksvLogo, setKsvLogo] = useState<string | null>(null);
-  const [caLogo, setCaLogo] = useState<string | null>(null);
 
   // ===== Form State =====
   const [group, setGroup] = useState("");
@@ -72,30 +69,6 @@ export default function FinAccountsPage() {
   // ===== Refs for event debouncing =====
   const accNumRef = useRef<NodeJS.Timeout | null>(null);
   const acctEmailRef = useRef<NodeJS.Timeout | null>(null);
-
-  // ===== Fetch Logos on Mount =====
-  useEffect(() => {
-    fetchLogos();
-  }, []);
-
-  const fetchLogos = async () => {
-    try {
-      const res = await fetch(`/api/files/list?bucket=common`);
-      const data = await res.json();
-      if (data.success) {
-        const ksv = data.files.find((f: any) =>
-          f.fileName.toLowerCase().includes("ksv")
-        );
-        const ca = data.files.find((f: any) =>
-          f.fileName.toLowerCase().includes("ca")
-        );
-        if (ksv) setKsvLogo(ksv.url);
-        if (ca) setCaLogo(ca.url);
-      }
-    } catch (err) {
-      console.error("Logo fetch failed", err);
-    }
-  };
 
   // ===== Fetch Clients for Group =====
   useEffect(() => {
@@ -625,21 +598,7 @@ export default function FinAccountsPage() {
   return (
     <div className="min-h-screen bg-emerald-100">
       {/* Header */}
-      <div className="bg-emerald-100 px-8 py-6 flex justify-between items-center border-b-2 border-gray-200">
-        <div>
-          {ksvLogo && (
-            <img src={ksvLogo} alt="KSV" className="h-10" />
-          )}
-        </div>
-        <div className="flex items-center gap-3">
-          <p className="text-sm text-indigo-900">
-            Logged in as: <span className="font-semibold">{session?.user?.name || "User"}</span>
-          </p>
-          {caLogo && (
-            <img src={caLogo} alt="CA" className="h-10" />
-          )}
-        </div>
-      </div>
+      <PageHeader category="Finance" title="Fin Account Management" />
 
       {/* Main Content */}
       <main className="mx-auto p-8 max-w-7xl">

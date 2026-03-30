@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useLOV } from "@/app/hooks/useLOV";
+import PageHeader from "../../components/PageHeader";
 
 export default function SignupApprovalsPage() {
   const [approvals, setApprovals] = useState<any[]>([]);
@@ -9,8 +10,6 @@ export default function SignupApprovalsPage() {
   const [selectedApproval, setSelectedApproval] = useState<any>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [editForm, setEditForm] = useState<any>({});
-  const [ksvLogo, setKsvLogo] = useState<string | null>(null);
-  const [caLogo, setCaLogo] = useState<string | null>(null);
   const [showApprovalModal, setShowApprovalModal] = useState(false);
   const [approvalForm, setApprovalForm] = useState<any>({
     employee_category: "",
@@ -34,28 +33,8 @@ export default function SignupApprovalsPage() {
   const employeeRoles = lovData["Role"] || [];
 
   useEffect(() => {
-    fetchLogos();
     fetchApprovals();
   }, []);
-
-  const fetchLogos = async () => {
-    try {
-      const res = await fetch(`/api/files/list?bucket=common`);
-      const data = await res.json();
-      if (data.success) {
-        const ksv = data.files.find((f: any) =>
-          f.fileName.toLowerCase().includes("ksv")
-        );
-        const ca = data.files.find((f: any) =>
-          f.fileName.toLowerCase().includes("ca")
-        );
-        if (ksv) setKsvLogo(ksv.url);
-        if (ca) setCaLogo(ca.url);
-      }
-    } catch (err) {
-      console.error("Logo fetch failed", err);
-    }
-  };
 
   const fetchApprovals = async () => {
     try {
@@ -514,7 +493,10 @@ export default function SignupApprovalsPage() {
   if (loading) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-gray-50 via-white to-gray-50 flex items-center justify-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-indigo-500"></div>
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto mb-3"></div>
+          <p className="text-slate-500 text-xs">Loading...</p>
+        </div>
       </div>
     );
   }
@@ -522,23 +504,7 @@ export default function SignupApprovalsPage() {
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-50 via-white to-gray-50">
       {/* Header */}
-      <header className="sticky top-0 z-40 bg-white/80 backdrop-blur-xl border-b border-gray-200 shadow-sm">
-        <div className="px-6 py-4 flex justify-between items-center">
-          <div className="flex items-center gap-3">
-            {ksvLogo && (
-              <img src={ksvLogo} className="h-8 object-contain" />
-            )}
-            <div>
-              <h1 className="text-xl font-bold text-gray-900">
-                Signup Approvals
-              </h1>
-              <p className="text-xs text-gray-500">
-                Review and approve signup applications
-              </p>
-            </div>
-          </div>
-        </div>
-      </header>
+      <PageHeader category="Admin" title="Signup Approvals" sticky />
 
       <div className="p-6 md:p-8">
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

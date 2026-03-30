@@ -50,17 +50,23 @@ const navigationItems: NavItem[] = [
     children: [
       { label: 'Fin Institution', href: '/finance/institutions' },
       { label: 'Fin Account', href: '/finance/accounts' },
-      { label: 'Statement Import', href: '/finance/statement-import' },
+      { label: 'Statement Import', href: '/finance/stmt-import' },
       { label: 'Stmt Error Mgt', href: '/finance/stmt-errors' },
       { label: 'Stmt Validation', href: '/finance/stmt-validation' },
-      { label: 'Loan Repayment Error Mgmt', href: '/finance/loan-errors' },
-      { label: 'Loan Repayment Validation', href: '/finance/loan-validation' },
+      { label: 'Loan Repayment Error Mgmt', href: '/finance/rpmt-errors' },
+      { label: 'Loan Repayment Validation', href: '/finance/rpmt-validation' },
     ],
   },
   {
     label: 'GST',
     href: '/gst',
     icon: '📋',
+    children: [
+      { label: 'Invoice Management', href: '/gst/invoices' },
+      { label: 'Invoice Verification', href: '/gst/verification' },
+      { label: 'Reconciliation', href: '/gst/reconciliation' },
+      { label: 'Credit Ledger', href: '/gst/credit-ledger' },
+    ],
   },
   {
     label: 'Task',
@@ -73,6 +79,7 @@ const navigationItems: NavItem[] = [
     icon: '👥',
     children: [
       { label: 'Client Management', href: '/client/client-management' },
+      { label: 'Requirements', href: '/client/requirements' },
     ],
   },
   {
@@ -82,6 +89,7 @@ const navigationItems: NavItem[] = [
     children: [
       { label: 'Signup Approvals', href: '/admin/signup-approvals' },
       { label: 'LOV Management', href: '/admin/lov-management' },
+      { label: 'View Report', href: '/admin/view-report' },
     ],
   },
   {
@@ -90,6 +98,7 @@ const navigationItems: NavItem[] = [
     icon: '💬',
     children: [
       { label: 'Mail Dashboard', href: '/communication/mails' },
+      { label: 'Call Dashboard', href: '/communication/calls' },
     ],
   },
   {

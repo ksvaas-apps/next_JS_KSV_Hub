@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { useLOV } from "@/app/hooks/useLOV";
+import PageHeader from "../components/PageHeader";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type Institution = {
@@ -46,10 +47,6 @@ export default function FinInstitutionsPage() {
   const getTypeLabel = (id: number | string) =>
     finInstTypes.find(t => t.value?.toString() === id?.toString())?.label ?? "";
 
-  // Logos
-  const [ksvLogo, setKsvLogo] = useState<string | null>(null);
-  const [caLogo, setCaLogo]   = useState<string | null>(null);
-
   // Institution state — insId 0 = new record mode, >0 = editing
   const [insId, setInsId]           = useState(0);
   const [insForm, setInsForm]       = useState(BLANK);
@@ -79,19 +76,6 @@ export default function FinInstitutionsPage() {
   const [branchSaveErr, setBranchSaveErr]       = useState<string | null>(null);
   const [branchSaved, setBranchSaved]           = useState(false);
 
-  // ── Logos ─────────────────────────────────────────────────────────────────
-  useEffect(() => {
-    fetch("/api/files/list?bucket=common")
-      .then(r => r.json())
-      .then(d => {
-        if (!d.success) return;
-        const ksv = d.files.find((f: any) => f.fileName.toLowerCase().includes("ksv"));
-        const ca  = d.files.find((f: any) => f.fileName.toLowerCase().includes("ca"));
-        if (ksv) setKsvLogo(ksv.url);
-        if (ca)  setCaLogo(ca.url);
-      })
-      .catch(() => {});
-  }, []);
 
   // ── Debounced search (only fires in new-record mode) ──────────────────────
   const runSearch = useCallback(async (form: typeof BLANK) => {
@@ -302,24 +286,7 @@ export default function FinInstitutionsPage() {
     <div className="min-h-screen flex flex-col bg-emerald-100">
 
       {/* ── Header ── */}
-      <header className="bg-emerald-100 border-b-2 border-gray-200">
-        <div className="w-full px-8 py-6 flex justify-between items-center">
-          <div>
-            {ksvLogo
-              ? <img src={ksvLogo} alt="KSV" className="h-10 object-contain" />
-              : <div className="h-10 w-32 bg-emerald-200 animate-pulse rounded" />}
-          </div>
-
-          <div className="flex items-center gap-3">
-            <p className="text-sm text-indigo-900">
-              Logged in as: <span className="font-semibold">{session?.user?.name || "User"}</span>
-            </p>
-            {caLogo
-              ? <img src={caLogo} alt="CA" className="h-10 object-contain" />
-              : <div className="h-10 w-24 bg-emerald-200 animate-pulse rounded" />}
-          </div>
-        </div>
-      </header>
+      <PageHeader category="Finance" title="Financial Institutions" />
 
       <main className="flex-1 p-8">
         <div className="max-w-5xl mx-auto space-y-6">

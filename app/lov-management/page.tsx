@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useSession } from "next-auth/react";
+import PageHeader from "../components/PageHeader";
 // ─── Date Formatting Helper ───────────────────────────────────────────────────
 function formatDate(dateString: string | null | undefined): string {
   if (!dateString) return "—";
@@ -28,10 +29,6 @@ export default function LOVManagementPage() {
   // ===== NextAuth Session =====
   const { data: session } = useSession();
 
-  // ===== UI State =====
-  const [ksvLogo, setKsvLogo] = useState<string | null>(null);
-  const [caLogo, setCaLogo] = useState<string | null>(null);
-
   // ===== Field Selection =====
   const [fieldNames, setFieldNames] = useState<any[]>([]);
   const [selectedField, setSelectedField] = useState("");
@@ -55,28 +52,8 @@ export default function LOVManagementPage() {
 
   // ===== Fetch Logos on Mount =====
   useEffect(() => {
-    fetchLogos();
     fetchFieldNames();
   }, []);
-
-  const fetchLogos = async () => {
-    try {
-      const res = await fetch(`/api/files/list?bucket=common`);
-      const data = await res.json();
-      if (data.success) {
-        const ksv = data.files.find((f: any) =>
-          f.fileName.toLowerCase().includes("ksv")
-        );
-        const ca = data.files.find((f: any) =>
-          f.fileName.toLowerCase().includes("ca")
-        );
-        if (ksv) setKsvLogo(ksv.url);
-        if (ca) setCaLogo(ca.url);
-      }
-    } catch (err) {
-      console.error("Logo fetch failed", err);
-    }
-  };
 
   const fetchFieldNames = async () => {
     setFieldLoading(true);
@@ -279,21 +256,7 @@ export default function LOVManagementPage() {
   return (
     <div className="min-h-screen bg-emerald-100">
       {/* Header */}
-      <div className="bg-emerald-100 px-8 py-6 flex justify-between items-center border-b-2 border-gray-200">
-        <div>
-          {ksvLogo && (
-            <img src={ksvLogo} alt="KSV" className="h-10" />
-          )}
-        </div>
-        <div className="flex items-center gap-3">
-          <p className="text-sm text-indigo-900">
-            Logged in as: <span className="font-semibold">{session?.user?.name || "User"}</span>
-          </p>
-          {caLogo && (
-            <img src={caLogo} alt="CA" className="h-10" />
-          )}
-        </div>
-      </div>
+      <PageHeader category="Admin" title="LOV Management" />
 
       {/* Main Content */}
       <main className="mx-auto p-8 max-w-6xl">

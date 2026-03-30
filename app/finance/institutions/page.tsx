@@ -1,8 +1,18 @@
+
 "use client";
+
+function SmallSpinner() {
+  return (
+    <span className="inline-block align-middle">
+      <span className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white block" />
+    </span>
+  );
+}
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { useLOV } from "@/app/hooks/useLOV";
+import PageHeader from "../../components/PageHeader";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type Institution = {
@@ -46,10 +56,6 @@ export default function FinInstitutionsPage() {
   const getTypeLabel = (id: number | string) =>
     finInstTypes.find(t => t.value?.toString() === id?.toString())?.label ?? "";
 
-  // Logos
-  const [ksvLogo, setKsvLogo] = useState<string | null>(null);
-  const [caLogo, setCaLogo]   = useState<string | null>(null);
-
   // Institution state — insId 0 = new record mode, >0 = editing
   const [insId, setInsId]           = useState(0);
   const [insForm, setInsForm]       = useState(BLANK);
@@ -79,19 +85,6 @@ export default function FinInstitutionsPage() {
   const [branchSaveErr, setBranchSaveErr]       = useState<string | null>(null);
   const [branchSaved, setBranchSaved]           = useState(false);
 
-  // ── Logos ─────────────────────────────────────────────────────────────────
-  useEffect(() => {
-    fetch("/api/files/list?bucket=common")
-      .then(r => r.json())
-      .then(d => {
-        if (!d.success) return;
-        const ksv = d.files.find((f: any) => f.fileName.toLowerCase().includes("ksv"));
-        const ca  = d.files.find((f: any) => f.fileName.toLowerCase().includes("ca"));
-        if (ksv) setKsvLogo(ksv.url);
-        if (ca)  setCaLogo(ca.url);
-      })
-      .catch(() => {});
-  }, []);
 
   // ── Debounced search (only fires in new-record mode) ──────────────────────
   const runSearch = useCallback(async (form: typeof BLANK) => {
@@ -280,7 +273,7 @@ export default function FinInstitutionsPage() {
   if (lovLoading) return (
     <div className="fixed inset-0 flex items-center justify-center bg-white/80 backdrop-blur-sm">
       <div className="flex flex-col items-center gap-3">
-        <div className="w-10 h-10 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin" />
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600" />
         <p className="text-sm font-semibold text-slate-600">Loading…</p>
       </div>
     </div>
@@ -306,27 +299,7 @@ export default function FinInstitutionsPage() {
     <div className="min-h-screen bg-slate-100 flex flex-col">
 
       {/* ── Top bar ── */}
-      <header className="bg-white border-b border-slate-200 shadow-sm px-6 py-2 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          {ksvLogo
-            ? <img src={ksvLogo} alt="KSV" className="h-8 object-contain" />
-            : <div className="h-8 w-24 bg-slate-200 animate-pulse rounded" />}
-          <div className="h-5 w-px bg-slate-300" />
-          <div>
-            <p className="text-xs font-semibold text-slate-400 uppercase tracking-widest">Finance</p>
-            <p className="text-sm font-bold text-slate-800 leading-tight">Financial Institutions</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="text-right">
-            <p className="text-xs text-slate-400">Logged in as</p>
-            <p className="text-xs font-semibold text-slate-700">{session?.user?.name || "User"}</p>
-          </div>
-          {caLogo
-            ? <img src={caLogo} alt="CA" className="h-8 object-contain" />
-            : <div className="h-8 w-20 bg-slate-200 animate-pulse rounded" />}
-        </div>
-      </header>
+      <PageHeader category="Finance" title="Financial Institutions" />
 
       {/* ── Main ── */}
       <main className="flex-1 p-6">
@@ -377,9 +350,10 @@ export default function FinInstitutionsPage() {
 
                 <div className="flex gap-2">
                   <button type="submit" disabled={insSaving}
-                    className={`px-5 py-1.5 rounded-lg text-xs font-bold text-white transition disabled:opacity-50
-                      ${isEditing ? "bg-amber-500 hover:bg-amber-600" : "bg-indigo-700 hover:bg-indigo-800"}`}>
-                    {insSaving ? "Saving…" : isEditing ? "Update Institution" : "Save Institution"}
+                    className={`px-5 py-1.5 rounded-lg text-xs font-bold text-white transition disabled:opacity-50 min-w-[120px] flex items-center justify-center gap-1
+                      ${isEditing ? "bg-amber-500 hover:bg-amber-600" : "bg-indigo-700 hover:bg-indigo-800"}`}
+                  >
+                    {insSaving ? <><SmallSpinner /><span>Saving…</span></> : <span>{isEditing ? "Update Institution" : "Save Institution"}</span>}
                   </button>
                   <button type="button" onClick={resetAll}
                     className="px-5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 transition">
@@ -459,7 +433,7 @@ export default function FinInstitutionsPage() {
                     disabled={ifscLoading || ifscCode.length < 3}
                     className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-indigo-100 text-indigo-700 hover:bg-indigo-200 disabled:opacity-50 transition flex items-center gap-1.5 whitespace-nowrap">
                     {ifscLoading
-                      ? <><span className="w-3 h-3 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" /> Looking up…</>
+                      ? <><div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-indigo-600" /> Looking up…</>
                       : <><svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8" /><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35" /></svg> Lookup</>}
                   </button>
                   {showBranchFields && (
@@ -510,7 +484,7 @@ export default function FinInstitutionsPage() {
 
                 {branchesLoading ? (
                   <div className="flex items-center gap-2 py-6 text-xs text-slate-500">
-                    <div className="w-4 h-4 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin" /> Loading branches…
+                    <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-indigo-600" /> Loading branches…
                   </div>
                 ) : branches.length === 0 ? (
                   <div className="py-8 text-center border-2 border-dashed border-slate-200 rounded-xl">

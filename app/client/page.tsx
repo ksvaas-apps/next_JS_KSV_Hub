@@ -1,4 +1,14 @@
+
 "use client";
+
+  const [loading, setLoading] = useState(false);
+  function SmallSpinner() {
+    return (
+      <span className="inline-block align-middle">
+        <span className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white block" />
+      </span>
+    );
+  }
 
 import { useState } from "react";
 import Image from "next/image";
@@ -31,8 +41,12 @@ export default function ClientPage() {
   };
 
   const handleSubmit = () => {
-    console.log(form);
-    alert("Submitted Successfully");
+    setLoading(true);
+    setTimeout(() => {
+      setLoading(false);
+      console.log(form);
+      alert("Submitted Successfully");
+    }, 1200);
   };
 
   return (
@@ -169,9 +183,10 @@ export default function ClientPage() {
 
             <button
               onClick={handleSubmit}
-              className="px-8 py-3 bg-[#2e468e] text-white rounded-full hover:opacity-90"
+              className="px-8 py-3 bg-[#2e468e] text-white rounded-full hover:opacity-90 min-w-[120px] flex items-center justify-center gap-1"
+              disabled={loading}
             >
-              Submit
+              {loading ? <><SmallSpinner /><span>Submit</span></> : <span>Submit</span>}
             </button>
           </div>
 

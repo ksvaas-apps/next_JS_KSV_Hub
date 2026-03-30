@@ -1,8 +1,18 @@
+
 "use client";
+
+function SmallSpinner() {
+  return (
+    <span className="inline-block align-middle">
+      <span className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-indigo-600 block" />
+    </span>
+  );
+}
 
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { useLOV } from "@/app/hooks/useLOV";
+import PageHeader from "../../components/PageHeader";
 
 // ─── GraphQL Helper ───────────────────────────────────────────────────────────
 async function gql(query: string, variables?: Record<string, unknown>) {
@@ -27,10 +37,6 @@ export default function FinAccountsPage() {
     "Account Type",
     "CV Loan",
   ]);
-
-  // ===== UI State =====
-  const [ksvLogo, setKsvLogo] = useState<string | null>(null);
-  const [caLogo, setCaLogo] = useState<string | null>(null);
 
   // ===== Form State =====
   const [group, setGroup] = useState("");
@@ -74,30 +80,6 @@ export default function FinAccountsPage() {
   // ===== Refs for event debouncing =====
   const accNumRef = useRef<NodeJS.Timeout | null>(null);
   const acctEmailRef = useRef<NodeJS.Timeout | null>(null);
-
-  // ===== Fetch Logos on Mount =====
-  useEffect(() => {
-    fetchLogos();
-  }, []);
-
-  const fetchLogos = async () => {
-    try {
-      const res = await fetch(`/api/files/list?bucket=common`);
-      const data = await res.json();
-      if (data.success) {
-        const ksv = data.files.find((f: any) =>
-          f.fileName.toLowerCase().includes("ksv")
-        );
-        const ca = data.files.find((f: any) =>
-          f.fileName.toLowerCase().includes("ca")
-        );
-        if (ksv) setKsvLogo(ksv.url);
-        if (ca) setCaLogo(ca.url);
-      }
-    } catch (err) {
-      console.error("Logo fetch failed", err);
-    }
-  };
 
   // ===== Fetch Clients for Group =====
   useEffect(() => {
@@ -691,17 +673,7 @@ export default function FinAccountsPage() {
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col">
       {/* Top Bar */}
-      <div className="bg-white border-b border-slate-200 shadow-sm px-6 py-2 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-3">
-          {ksvLogo ? <img src={ksvLogo} alt="KSV" className="h-8" /> : <span className="font-bold text-indigo-700 text-sm">KSV</span>}
-          <span className="text-xs text-slate-400">|</span>
-          <span className="text-xs font-semibold text-slate-600 uppercase tracking-wide">Fin Account Management</span>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="text-xs text-slate-500">Logged in as <span className="font-semibold text-slate-700">{session?.user?.name || "User"}</span></span>
-          {caLogo && <img src={caLogo} alt="CA" className="h-8" />}
-        </div>
-      </div>
+      <PageHeader category="Finance" title="Financial Accounts" />
 
       {/* Content */}
       <div className="flex-1 p-5 space-y-4">
@@ -827,8 +799,10 @@ export default function FinAccountsPage() {
                 className="px-5 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200"
               >Reset</button>
               <button onClick={handleFetchAccount} disabled={loading}
-                className="px-5 py-1.5 rounded-lg text-xs font-bold bg-white text-indigo-700 border border-indigo-200 hover:bg-indigo-50 disabled:opacity-50"
-              >{loading ? "Searching..." : "Search"}</button>
+                className="px-5 py-1.5 rounded-lg text-xs font-bold bg-white text-indigo-700 border border-indigo-200 hover:bg-indigo-50 disabled:opacity-50 min-w-[90px] flex items-center justify-center gap-1"
+              >
+                {loading ? <><SmallSpinner /><span>Search</span></> : <span>Search</span>}
+              </button>
               <button onClick={handleGetInClick} disabled={loading}
                 className="px-5 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50"
               >{loading ? "Saving..." : "Save Account"}</button>
@@ -858,7 +832,12 @@ export default function FinAccountsPage() {
             </div>
 
             {clientAccountsLoading ? (
-              <div className="px-5 py-6 text-xs text-slate-400 text-center">Loading accounts…</div>
+              <div className="flex items-center justify-center py-8">
+                <div className="text-center">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto mb-3"></div>
+                  <p className="text-slate-500 text-xs">Loading accounts...</p>
+                </div>
+              </div>
             ) : clientAccounts.length === 0 ? (
               <div className="px-5 py-6 text-xs text-slate-400 text-center">No accounts found for this client. Use the form above to add one.</div>
             ) : (
