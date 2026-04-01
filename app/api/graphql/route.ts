@@ -33,8 +33,9 @@ export async function POST(request: Request) {
     clearTimeout(timeoutId);
 
     const text = await resp.text();
-    // console.log('graphql response status', resp.status);
-    //console.log('graphql response body', text);
+    if (!resp.ok) {
+      console.error('GraphQL upstream error', resp.status, text);
+    }
 
     // forward raw response with status so client can inspect
     return new Response(text, { status: resp.status, headers: { 'Content-Type': 'application/json' } });
@@ -42,7 +43,7 @@ export async function POST(request: Request) {
     if (err.name === 'AbortError') {
       return NextResponse.json({ error: 'GraphQL endpoint timeout' }, { status: 504 });
     }
-    // console.error('proxy error', err);
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    console.error('GraphQL proxy error:', err.message);
+    return NextResponse.json({ error: 'Internal server error', detail: err.message }, { status: 500 });
   }
 }

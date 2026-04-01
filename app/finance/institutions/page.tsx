@@ -1,18 +1,13 @@
-
+﻿
 "use client";
 
-function SmallSpinner() {
-  return (
-    <span className="inline-block align-middle">
-      <span className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white block" />
-    </span>
-  );
-}
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
+import { gql } from "@/app/lib/gql";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../../components/PageHeader";
+import SmallSpinner from "@/app/components/SmallSpinner";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type Institution = {
@@ -30,17 +25,7 @@ type Branch = {
   address: string;
 };
 
-// ─── GQL helper ───────────────────────────────────────────────────────────────
-async function gql(query: string, variables?: Record<string, unknown>) {
-  const res = await fetch("/api/graphql", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, variables }),
-  });
-  const json = await res.json();
-  if (json.errors) throw new Error(json.errors[0]?.message || "GraphQL error");
-  return json.data;
-}
+
 
 const BLANK = { ins_name: "", ins_short_name: "", ins_type_id: "", stmt_email: "" };
 
@@ -305,7 +290,7 @@ export default function FinInstitutionsPage() {
       <main className="flex-1 p-6">
         <div className="max-w-5xl mx-auto space-y-5">
 
-          {/* ══ Institution Card ══ */}
+          {/* â•â• Institution Card â•â• */}
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
 
             {/* Card header */}
@@ -369,7 +354,7 @@ export default function FinInstitutionsPage() {
                     <span className="text-xs font-semibold text-indigo-700">
                       {searchResults.length} match{searchResults.length !== 1 ? "es" : ""} — click to select
                     </span>
-                    <button onClick={() => setShowSearch(false)} className="text-slate-400 hover:text-slate-600 leading-none text-lg">×</button>
+                    <button onClick={() => setShowSearch(false)} className="text-slate-400 hover:text-slate-600 leading-none text-lg">&times;</button>
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-xs">
@@ -399,7 +384,7 @@ export default function FinInstitutionsPage() {
             </div>
           </div>
 
-          {/* ══ Branches Card (only when editing) ══ */}
+          {/* â•â• Branches Card (only when editing) â•â• */}
           {isEditing && selectedInst && (
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
 

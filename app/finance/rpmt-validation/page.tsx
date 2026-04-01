@@ -1,22 +1,12 @@
-"use client";
+﻿"use client";
 
 import { useState, useEffect, useMemo, useCallback, Suspense } from "react";
 import { useSession } from "next-auth/react";
+import { gql } from "@/app/lib/gql";
+import { formatDate } from "@/app/lib/utils";
 import { useRouter, useSearchParams } from "next/navigation";
 import PageHeader from "../../components/PageHeader";
 
-// ─── GraphQL Helper ───────────────────────────────────────────────────────────
-
-async function gql(query: string, variables?: Record<string, unknown>) {
-  const res = await fetch("/api/graphql", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, variables }),
-  });
-  const json = await res.json();
-  if (json.errors) throw new Error(json.errors[0]?.message || "GraphQL error");
-  return json.data;
-}
 
 // ─── Queries & Mutations ──────────────────────────────────────────────────────
 
@@ -136,12 +126,6 @@ type RowEdits = Partial<{
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function formatDate(str: string | null | undefined): string {
-  if (!str) return "";
-  const parts = str.split(/[-/]/);
-  if (parts.length === 3 && parts[0].length === 4) return `${parts[2]}-${parts[1]}-${parts[0]}`;
-  return str;
-}
 
 function toISODate(val: string): string | null {
   if (!val) return null;
@@ -198,7 +182,7 @@ function ValidationBadge({ value, label }: { value: string | number | null | und
   if (abs <= 1) {
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-600 text-[10px] font-bold">
-        {tag}±{abs.toFixed(2)}
+        {tag}Â±{abs.toFixed(2)}
       </span>
     );
   }

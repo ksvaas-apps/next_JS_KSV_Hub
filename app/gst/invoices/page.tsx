@@ -1,18 +1,13 @@
-"use client";
+﻿"use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from "react";
 import { useSession } from "next-auth/react";
+import { gql } from "@/app/lib/gql";
 import { useLOV } from "@/app/hooks/useLOV";
 import LoadingCard from "@/app/components/LoadingCard";
 import PageHeader from "../../components/PageHeader";
+import SmallSpinner from "@/app/components/SmallSpinner";
 
-function SmallSpinner() {
-  return (
-    <span className="inline-block align-middle">
-      <span className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white block" />
-    </span>
-  );
-}
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -45,18 +40,6 @@ function generateMonthOptions() {
 }
 const MONTH_OPTIONS = generateMonthOptions();
 
-// ─── GraphQL Helper ───────────────────────────────────────────────────────────
-
-async function gql(query: string, variables?: Record<string, unknown>) {
-  const res = await fetch("/api/graphql", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, variables }),
-  });
-  const json = await res.json();
-  if (json.errors) throw new Error(json.errors[0]?.message || "GraphQL error");
-  return json.data;
-}
 
 // ─── Queries & Mutations ──────────────────────────────────────────────────────
 
@@ -671,7 +654,7 @@ function GstInvoicePage() {
       {/* ── Body ── */}
       <div className="flex-1 overflow-hidden p-4 flex gap-4">
 
-        {/* ══ LEFT: Upload Card ══ */}
+        {/* â•â• LEFT: Upload Card â•â• */}
         <div className="w-80 shrink-0 flex flex-col bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
 
           {/* Card header */}
@@ -846,7 +829,7 @@ function GstInvoicePage() {
           </div>
         </div>
 
-        {/* ══ RIGHT: Search & Browse Card ══ */}
+        {/* â•â• RIGHT: Search & Browse Card â•â• */}
         <div className="flex-1 flex flex-col bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden min-w-0">
 
           {/* Card header */}

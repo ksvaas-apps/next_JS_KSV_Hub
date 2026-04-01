@@ -2,19 +2,8 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
+import { gql } from "@/app/lib/gql";
 
-// --- GraphQL Helper -----------------------------------------------------------
-
-async function gql(query: string, variables?: Record<string, unknown>) {
-  const res = await fetch("/api/graphql", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, variables }),
-  });
-  const json = await res.json();
-  if (json.errors) throw new Error(json.errors[0]?.message || "GraphQL error");
-  return json.data;
-}
 
 // --- Queries ------------------------------------------------------------------
 
@@ -30,8 +19,8 @@ const Q_CLIENTS = `
 const Q_LOV = `
   query req_lov {
     common_lov_t(
-      where: { field_name: { _in: ["Group","Payment Type","Asset Type","Attachment Type","Client Party Type","Investment Type","Business Type","CV Loan","Reasons"] }, active_flag: { _eq: true } }
-    ) { field_name lov_id value }
+      where: { field_name: { _in: ["Group","Payment Type","Asset Type","Attachment Type","Client Party Type","Investment Type","Business Type","CV Loan","Reasons","Account Type"] }, active_flag: { _eq: true } }
+    ) { field_name lov_id value addl_value1 }
   }
 `;
 
@@ -79,7 +68,8 @@ const Q_ACCOUNTS = `
   query accounts($where: fins_account_t_bool_exp = {}) {
     fins_account_t(where: $where, order_by: [{ account_number: asc }]) {
       account_id account_number acct_email stmt_pwd active_flag
-      fin_ins_t { ins_name } fin_ins_branch_t { branch_name } lov_t { value }
+      ins_id ins_branch_id account_type_id od_cc_limit stmt_mail_sub cv_loan_typ vehicle_id
+      fin_ins_t { ins_name lov_t { value } } fin_ins_branch_t { branch_name } lov_t { value }
     }
   }
 `;
@@ -224,6 +214,20 @@ const M_INSERT_ACCOUNT = `
   }
 `;
 
+const M_UPDATE_ACCOUNT = `
+  mutation upd_account($account_id: Int!, $_set: fins_account_t_set_input = {}) {
+    update_fins_account_t_by_pk(pk_columns: { account_id: $account_id }, _set: $_set) { account_id }
+  }
+`;
+
+const Q_DUP_ACCOUNT = `
+  query dup_account($normalized: String!, $account_id: Int) {
+    fins_account_t(where: { normalized_account_number: { _eq: $normalized }, active_flag: { _eq: true }, account_id: { _neq: $account_id } }) {
+      account_id fin_ins_t { ins_name }
+    }
+  }
+`;
+
 const M_INSERT_ATTACHMENT = `
   mutation ins_attach($object: common_attachment_t_insert_input!) {
     insert_common_attachment_t(objects: [$object]) { returning { attachment_id } }
@@ -317,12 +321,12 @@ const Q_DUP_PAYMENT = `
 
 // --- Types --------------------------------------------------------------------
 
-interface LovItem { lov_id: number; value: string; field_name?: string; }
+interface LovItem { lov_id: number; value: string; field_name?: string; addl_value1?: string | null; }
 interface ClientRow { client_id: number; legal_name: string; }
 interface BizType { busisness_id: number; lov_t: { value: string; lov_id: number }; active_flag: boolean; }
 interface DocReq { doc_id: number; lov_t: { lov_id: number; value: string }; }
 interface AssetRow { asset_id: number; asset_name: string; asset_type_id: number; purchase_date: string | null; sold_date: string | null; active_flag: boolean; lov_asset_type?: { value: string } | null; purchase_from?: string | null; gstn?: string | null; }
-interface AccountRow { account_id: number; account_number: string; acct_email: string | null; stmt_pwd: string | null; active_flag: boolean; fin_ins_t?: { ins_name: string } | null; fin_ins_branch_t?: { branch_name: string } | null; lov_t?: { value: string } | null; }
+interface AccountRow { account_id: number; account_number: string; acct_email: string | null; stmt_pwd: string | null; active_flag: boolean; ins_id: number; ins_branch_id: number | null; account_type_id: number; od_cc_limit: string | null; stmt_mail_sub: string | null; cv_loan_typ: number | null; vehicle_id: string | null; fin_ins_t?: { ins_name: string; lov_t?: { value: string } | null } | null; fin_ins_branch_t?: { branch_name: string } | null; lov_t?: { value: string } | null; }
 interface LedgerRow { balance_id: number; party_id: number; detail_id: number; balance_date: string; amount: number; client_party_t?: { name: string; pan_no: string | null; gst_no: string | null; start_date: string | null; end_date: string | null; active_flag: boolean } | null; lov_t?: { value: string } | null; }
 interface InvestRow { investment_id: number; investment_type_id: number; invst_name: string | null; invst_pan: string | null; account_no: string | null; amount: number; bank_name_id: number | null; branch_name_id: number | null; start_date: string | null; end_date: string | null; active_flag: boolean; fin_ins_t?: { ins_name: string } | null; fin_ins_branch_t?: { branch_name: string } | null; lov_t?: { value: string } | null; }
 interface StockRow { stock_id: number; name: string; quantity: number; value: number; stock_date: string; }
@@ -379,6 +383,23 @@ const ASSET_TYPE_LABELS: Record<string, string[]> = {
   C: ["Vehicle", "Commercial Vehicle"],
   M: ["Machine"],
   OA: ["Other Asset"],
+};
+
+// Human-readable names per account panelMode
+const ACCOUNT_PANEL_NAMES: Record<string, string> = {
+  A: "Bank Account",
+  P: "Power & Fuel Account",
+  F: "Fastag Account",
+  All: "Loan Account",
+  CC: "Credit Card",
+};
+
+// addl_value1 filter for Account Type LOV per panelMode
+const ACCOUNT_TYPE_ADDL1_MAP: Record<string, string> = {
+  A: "Bank",
+  P: "Fuel",
+  All: "Loan",
+  F: "Fastag",
 };
 
 // Account type labels for filtering
@@ -449,14 +470,14 @@ interface FSelectProps {
 function FSelect({ label, value, options, onChange, placeholder = "Select...", disabled = false, required = false }: FSelectProps) {
   return (
     <div className="flex flex-col gap-1">
-      <label className="text-xs font-semibold text-gray-600 uppercase tracking-wide">
+      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
         {label}{required && <span className="text-red-500 ml-1">*</span>}
       </label>
       <select
         value={value ?? ""}
         onChange={e => onChange(e.target.value === "" ? null : (isNaN(Number(e.target.value)) ? e.target.value : Number(e.target.value)))}
         disabled={disabled}
-        className="border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-400 bg-white disabled:bg-gray-50 disabled:text-gray-400"
+        className="px-2.5 py-1.5 text-xs text-slate-800 border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition disabled:bg-slate-50 disabled:text-slate-400"
       >
         <option value="">{placeholder}</option>
         {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -473,13 +494,13 @@ function FInput({ label, value, onChange, placeholder = "", type = "text", disab
 }) {
   return (
     <div className="flex flex-col gap-1">
-      <label className="text-xs font-semibold text-gray-600 uppercase tracking-wide">
+      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
         {label}{required && <span className="text-red-500 ml-1">*</span>}
       </label>
       <input
         type={type} value={value} onChange={e => onChange(e.target.value)}
         placeholder={placeholder} disabled={disabled}
-        className="border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-400 bg-white disabled:bg-gray-50 disabled:text-gray-400"
+        className="px-2.5 py-1.5 text-xs text-slate-800 border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition disabled:bg-slate-50 disabled:text-slate-400"
       />
     </div>
   );
@@ -509,12 +530,12 @@ function Modal({ open, onClose, title, children, size = "md" }: {
 // --- Helpers ------------------------------------------------------------------
 
 function fmtDate(d: string | null | undefined) {
-  if (!d) return "â€”";
+  if (!d) return "—";
   return new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 }
 
 function fmtAmt(n: number | null | undefined) {
-  if (n === null || n === undefined) return "â€”";
+  if (n === null || n === undefined) return "—";
   return new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(n));
 }
 
@@ -551,6 +572,8 @@ export default function RequirementsPage() {
   // -- LOV data --
   const [allLov, setAllLov] = useState<LovItem[]>([]);
   const [lovLoaded, setLovLoaded] = useState(false);
+  const [lovError, setLovError] = useState<string | null>(null);
+  const [lovRetry, setLovRetry] = useState(0);
   const [finInsts, setFinInsts] = useState<FinInst[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
 
@@ -558,6 +581,8 @@ export default function RequirementsPage() {
   const [bizTypes, setBizTypes] = useState<BizType[]>([]);
   const [selectedBizIds, setSelectedBizIds] = useState<number[]>([]);
   const [savingBiz, setSavingBiz] = useState(false);
+  const [bizEditMode, setBizEditMode] = useState(true);
+  const [filterEditMode, setFilterEditMode] = useState(true);
 
   // -- Document requirement --
   const [docReqs, setDocReqs] = useState<DocReq[]>([]);
@@ -571,6 +596,8 @@ export default function RequirementsPage() {
   const [addReqBizId, setAddReqBizId] = useState<number | null>(null);
   const [addReqDocId, setAddReqDocId] = useState<number | null>(null);
   const [addReqSaving, setAddReqSaving] = useState(false);
+  const [addReqExistingDocIds, setAddReqExistingDocIds] = useState<number[]>([]);
+  const [addReqLoadingDocs, setAddReqLoadingDocs] = useState(false);
 
   // -- Payments modal (for assets) --
   const [paymentsModal, setPaymentsModal] = useState(false);
@@ -588,6 +615,7 @@ export default function RequirementsPage() {
   const [payRefNo, setPayRefNo] = useState("");
   const [payDate, setPayDate] = useState("");
   const [payCvLoan, setPayCvLoan] = useState<number | null>(null);
+  const [payAccTypeId, setPayAccTypeId] = useState<number | null>(null);
   const [payFile, setPayFile] = useState<File | null>(null);
   const [savingPayment, setSavingPayment] = useState(false);
 
@@ -665,12 +693,38 @@ export default function RequirementsPage() {
   const [directDocTypeId, setDirectDocTypeId] = useState<number | null>(null);
   const [uploadingDirect, setUploadingDirect] = useState(false);
 
+  // -- Bank Account modal --
+  const [bankAccModal, setBankAccModal] = useState(false);
+  const [bankAccEditId, setBankAccEditId] = useState<number | null>(null);
+  const [bankAccInsId, setBankAccInsId] = useState<number | null>(null);
+  const [bankAccBranchId, setBankAccBranchId] = useState<number | null>(null);
+  const [bankAccTypeId, setBankAccTypeId] = useState<number | null>(null);
+  const [bankAccNum, setBankAccNum] = useState("");
+  const [bankAccEmail, setBankAccEmail] = useState("");
+  const [bankAccPwd, setBankAccPwd] = useState("");
+  const [bankAccOdLimit, setBankAccOdLimit] = useState("");
+  const [bankAccStmtSub, setBankAccStmtSub] = useState("");
+  const [bankAccVehicleNo, setBankAccVehicleNo] = useState("");
+  const [bankAccCvLoan, setBankAccCvLoan] = useState<number | null>(null);
+  const [bankAccBranches, setBankAccBranches] = useState<Branch[]>([]);
+  const [savingBankAcc, setSavingBankAcc] = useState(false);
+  const [bankAccRepayFile, setBankAccRepayFile] = useState<File | null>(null);
+
+  // -- Branch add modal (IFSC) --
+  const [showBranchModal, setShowBranchModal] = useState(false);
+  const [branchIfsc, setBranchIfsc] = useState("");
+  const [branchNameInput, setBranchNameInput] = useState("");
+  const [branchAddrInput, setBranchAddrInput] = useState("");
+  const [branchIfscResult, setBranchIfscResult] = useState<any>(null);
+  const [addingBranch, setAddingBranch] = useState(false);
+
   // -----------------------------------------------------------------------------
   // Load all LOVs + financial institutions on auth
   // -----------------------------------------------------------------------------
 
   useEffect(() => {
     if (status !== "authenticated" || lovLoaded) return;
+    setLovError(null);
     (async () => {
       try {
         const [lovRes, instRes] = await Promise.all([
@@ -680,11 +734,11 @@ export default function RequirementsPage() {
         setAllLov(lovRes.common_lov_t ?? []);
         setFinInsts(instRes.fins_fin_ins_t ?? []);
         setLovLoaded(true);
-      } catch {
-        toast("Failed to load LOVs", "error");
+      } catch (e: any) {
+        setLovError(e.message || "Unknown error");
       }
     })();
-  }, [status, lovLoaded]);
+  }, [status, lovLoaded, lovRetry]);
 
   // --- LOV helpers -------------------------------------------------------------
 
@@ -693,7 +747,7 @@ export default function RequirementsPage() {
   }
 
   function getLovLabel(fieldName: string, id: number | null | undefined) {
-    if (!id) return "â€”";
+    if (!id) return "—";
     return allLov.find(l => l.field_name === fieldName && l.lov_id === id)?.value ?? String(id);
   }
 
@@ -714,6 +768,7 @@ export default function RequirementsPage() {
     setDocReqs([]);
     setSelectedDocReq(null);
     setActivePanel(null);
+    setFilterEditMode(true);
     if (!selectedGroup || status !== "authenticated") return;
     setLoadingClients(true);
     gql(Q_CLIENTS, { group: selectedGroup })
@@ -730,12 +785,16 @@ export default function RequirementsPage() {
     setDocReqs([]);
     setSelectedDocReq(null);
     setActivePanel(null);
+    setBizEditMode(true);
     if (!selectedClient) return;
     gql(Q_BUSINESS_TYPES, { client_id: selectedClient })
       .then(d => {
         const rows: BizType[] = d.party_business_t ?? [];
         setBizTypes(rows);
-        setSelectedBizIds(rows.filter(r => r.active_flag).map(r => r.lov_t.lov_id));
+        const activeIds = rows.filter(r => r.active_flag).map(r => r.lov_t.lov_id);
+        setSelectedBizIds(activeIds);
+        // If client already has saved biz types, skip step 1 and go straight to step 2
+        if (activeIds.length > 0) setBizEditMode(false);
       })
       .catch(() => toast("Failed to load business types", "error"));
   }, [selectedClient]);
@@ -752,6 +811,19 @@ export default function RequirementsPage() {
       .then(d => setDocReqs(d.party_doc_business_t ?? []))
       .catch(() => toast("Failed to load document requirements", "error"));
   }, [selectedBizIds, bizTypes]);
+
+  // --- Fetch existing doc types for selected biz type in Add Req modal ------
+
+  useEffect(() => {
+    setAddReqDocId(null);
+    setAddReqExistingDocIds([]);
+    if (!addReqBizId) return;
+    setAddReqLoadingDocs(true);
+    gql(Q_DOC_REQS, { b_ids: [addReqBizId] })
+      .then(d => setAddReqExistingDocIds((d.party_doc_business_t ?? []).map((r: DocReq) => r.doc_id)))
+      .catch(() => {})
+      .finally(() => setAddReqLoadingDocs(false));
+  }, [addReqBizId]);
 
   // --- Save business types ---------------------------------------------------
 
@@ -786,6 +858,7 @@ export default function RequirementsPage() {
       const rows: BizType[] = d.party_business_t ?? [];
       setBizTypes(rows);
       setSelectedBizIds(rows.filter(r => r.active_flag).map(r => r.lov_t.lov_id));
+      setBizEditMode(false);
       toast("Business types saved", "success");
     } catch (e: any) {
       toast(e.message || "Save failed", "error");
@@ -838,8 +911,12 @@ export default function RequirementsPage() {
         setActivePanel("assets");
       } else if (ACCOUNT_MODE_MAP[docLabel]) {
         const mode = ACCOUNT_MODE_MAP[docLabel];
+        const addl1 = ACCOUNT_TYPE_ADDL1_MAP[mode];
         const typeLabels = ACCOUNT_TYPE_LABELS[mode] ?? [];
-        const typeIds = allLov.filter(l => l.field_name === "Payment Type" && typeLabels.some(tl => l.value.toLowerCase().includes(tl.toLowerCase()))).map(l => l.lov_id);
+        const typeIds = allLov.filter(l =>
+          l.field_name === "Account Type" &&
+          (addl1 ? l.addl_value1 === addl1 : typeLabels.some(tl => l.value.toLowerCase().includes(tl.toLowerCase())))
+        ).map(l => l.lov_id);
         const where = { client_id: { _eq: selectedClient }, active_flag: { _eq: true }, ...(typeIds.length ? { account_type_id: { _in: typeIds } } : {}) };
         const d = await gql(Q_ACCOUNTS, { where });
         setAccounts(d.fins_account_t ?? []);
@@ -961,7 +1038,7 @@ export default function RequirementsPage() {
   function resetPayForm() {
     setPayEditId(null); setPayAccNo(""); setPayBankId(null); setPayBranchId(null);
     setPayBranches([]); setPayAmount(""); setPayModeId(null); setPayRefNo("");
-    setPayDate(""); setPayCvLoan(null); setPayFile(null);
+    setPayDate(""); setPayCvLoan(null); setPayAccTypeId(null); setPayFile(null);
   }
 
   function openEditPayment(row: PaymentRow) {
@@ -973,7 +1050,7 @@ export default function RequirementsPage() {
     setPayModeId(row.payment_mode_id);
     setPayRefNo(row.ref_no ?? "");
     setPayDate(row.payment_date?.split("T")[0] ?? "");
-    setPayCvLoan(null);
+    setPayCvLoan(null); setPayAccTypeId(null);
     if (row.ins_id) loadPayBranches(row.ins_id);
   }
 
@@ -991,13 +1068,18 @@ export default function RequirementsPage() {
     }
     const pmLabel = getLovLabel("Payment Type", payModeId).toLowerCase();
     const isCash = pmLabel.includes("cash");
+    const isLoan = pmLabel.includes("loan") || pmLabel.includes("emi") || pmLabel.includes("mortgage");
     if (!isCash && !payBankId) {
       toast("Bank is required for non-cash payments", "warning");
       return;
     }
+    if (isLoan && payBankId && payAccNo.trim() && !payAccTypeId) {
+      toast("Account Type is required for loan payments", "warning");
+      return;
+    }
     setSavingPayment(true);
     try {
-      // Duplicate check
+      // Duplicate check for payment
       if (!payEditId && payAccNo.trim()) {
         const norm = normalizeStr(payAccNo);
         const dup = await gql(Q_DUP_PAYMENT, {
@@ -1010,6 +1092,51 @@ export default function RequirementsPage() {
           return;
         }
       }
+
+      // For loan payments: create/find account in fins_account_t
+      let loanAccountId: number | null = null;
+      if (isLoan && payBankId && payAccNo.trim() && payAccTypeId) {
+        const norm = normalizeStr(payAccNo);
+        const accTypeLabel = allLov.find(l => l.lov_id === payAccTypeId)?.value ?? "";
+        const isCvLoanType = accTypeLabel === "CV Loan";
+        // Check for existing account
+        const dupAcc = await gql(Q_DUP_ACCOUNT, { normalized: norm, account_id: payEditId ? -1 : undefined });
+        if ((dupAcc.fins_account_t ?? []).length > 0) {
+          loanAccountId = dupAcc.fins_account_t[0].account_id;
+        } else {
+          const accRes = await gql(M_INSERT_ACCOUNT, {
+            objects: [{
+              client_id: selectedClient,
+              ins_id: payBankId,
+              ins_branch_id: payBranchId,
+              account_number: payAccNo.trim().toUpperCase(),
+              normalized_account_number: norm,
+              account_type_id: payAccTypeId,
+              cv_loan_typ: isCvLoanType ? payCvLoan : null,
+              active_flag: true,
+              creation_date: nowStr(),
+              created_by: session?.user?.userId ?? null,
+              last_updated_date: nowStr(),
+              last_updated_by: session?.user?.userId ?? null,
+            }],
+          });
+          loanAccountId = accRes.insert_fins_account_t?.returning?.[0]?.account_id ?? null;
+        }
+        // Upload repayment schedule linked to fins_account_t
+        if (payFile && loanAccountId) {
+          try {
+            const fd = new FormData();
+            fd.append("file", payFile);
+            fd.append("ref_table", "fins_account_t");
+            fd.append("ref_id", String(loanAccountId));
+            fd.append("attachment_type", "Repayment Schedule");
+            fd.append("client_id", String(selectedClient));
+            const r = await fetch("/api/files/attach", { method: "POST", body: fd });
+            if (!r.ok) toast("Account saved but repayment schedule upload failed", "warning");
+          } catch { toast("Repayment schedule upload failed", "warning"); }
+        }
+      }
+
       const base = {
         asset_id: paymentAssetId,
         account_no: payAccNo.trim() ? normalizeStr(payAccNo).toUpperCase() : null,
@@ -1413,6 +1540,160 @@ export default function RequirementsPage() {
     await loadPanel(docLabel);
   }
 
+  // --- Bank Account helpers -------------------------------------------------
+
+  function getBankAccTypeLabel(typeId: number | null) {
+    if (!typeId) return "";
+    return allLov.find(l => l.field_name === "Account Type" && l.lov_id === typeId)?.value ?? "";
+  }
+
+  async function loadBankAccBranches(insId: number) {
+    try {
+      const d = await gql(Q_BRANCHES, { ins_id: insId });
+      setBankAccBranches(d.fins_fin_ins_branch_t ?? []);
+    } catch { setBankAccBranches([]); }
+  }
+
+  function openAddBankAcc() {
+    setBankAccEditId(null); setBankAccInsId(null); setBankAccBranchId(null);
+    setBankAccTypeId(null); setBankAccNum(""); setBankAccEmail(""); setBankAccPwd("");
+    setBankAccOdLimit(""); setBankAccStmtSub(""); setBankAccVehicleNo(""); setBankAccCvLoan(null);
+    setBankAccBranches([]); setBankAccRepayFile(null);
+    setBankAccModal(true);
+  }
+
+  function openEditBankAcc(row: AccountRow) {
+    setBankAccEditId(row.account_id); setBankAccInsId(row.ins_id);
+    setBankAccBranchId(row.ins_branch_id); setBankAccTypeId(row.account_type_id);
+    setBankAccNum(row.account_number); setBankAccEmail(row.acct_email ?? "");
+    setBankAccPwd(row.stmt_pwd ?? ""); setBankAccOdLimit(row.od_cc_limit ?? "");
+    setBankAccStmtSub(row.stmt_mail_sub ?? ""); setBankAccVehicleNo(row.vehicle_id ?? "");
+    setBankAccCvLoan(row.cv_loan_typ ?? null); setBankAccRepayFile(null);
+    if (row.ins_id) loadBankAccBranches(row.ins_id);
+    setBankAccModal(true);
+  }
+
+  function closeBankAccModal() {
+    setBankAccModal(false); setBankAccEditId(null); setBankAccInsId(null);
+    setBankAccBranchId(null); setBankAccTypeId(null); setBankAccNum("");
+    setBankAccEmail(""); setBankAccPwd(""); setBankAccOdLimit("");
+    setBankAccStmtSub(""); setBankAccVehicleNo(""); setBankAccCvLoan(null);
+    setBankAccBranches([]); setBankAccRepayFile(null);
+  }
+
+  async function saveBankAccount() {
+    if (!selectedClient) return;
+    if (!bankAccInsId || !bankAccNum.trim() || !bankAccTypeId) {
+      toast("Institution, account number and account type are required", "warning"); return;
+    }
+    const normalizedAccNum = bankAccNum.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+    if (!normalizedAccNum) { toast("Invalid account number", "warning"); return; }
+    if (!bankAccBranchId) { toast("Branch is required for bank accounts", "warning"); return; }
+    const typeLabel = getBankAccTypeLabel(bankAccTypeId);
+    const showCvLoan = typeLabel === "CV Loan";
+    const showOdCc = ["OD", "CC"].some(t => typeLabel.includes(t));
+    if (showCvLoan && !bankAccCvLoan) { toast("CV Loan Type is required", "warning"); return; }
+    if (showOdCc && !bankAccOdLimit) { toast("OD / CC Limit is required", "warning"); return; }
+
+    setSavingBankAcc(true);
+    try {
+      const dupRes = await gql(Q_DUP_ACCOUNT, {
+        normalized: normalizedAccNum, account_id: bankAccEditId ?? 0,
+      });
+      if ((dupRes.fins_account_t ?? []).length > 0) {
+        const dupAcc = dupRes.fins_account_t[0];
+        await gql(M_WARNING_LOG, {
+          objects: [{ client_id: selectedClient, message: `Duplicate account: ${bankAccNum} in ${dupAcc.fin_ins_t?.ins_name}`, created_by: session?.user?.userId ?? null }],
+        }).catch(() => null);
+        toast(`Warning: Account ${bankAccNum} already exists in ${dupAcc.fin_ins_t?.ins_name ?? "the system"}`, "warning");
+        setSavingBankAcc(false);
+        return;
+      }
+      const base = {
+        ins_id: bankAccInsId, ins_branch_id: bankAccBranchId,
+        account_type_id: bankAccTypeId,
+        account_number: bankAccNum.trim(), normalized_account_number: normalizedAccNum,
+        acct_email: bankAccEmail.trim() || null, stmt_pwd: bankAccPwd || null,
+        od_cc_limit: bankAccOdLimit || null, stmt_mail_sub: bankAccStmtSub || null,
+        vehicle_id: bankAccVehicleNo || null, cv_loan_typ: bankAccCvLoan,
+        last_updated_by: session?.user?.userId ?? null, last_updated_date: nowStr(),
+      };
+      let savedAccountId: number;
+      if (bankAccEditId) {
+        await gql(M_UPDATE_ACCOUNT, { account_id: bankAccEditId, _set: base });
+        savedAccountId = bankAccEditId;
+        toast("Account updated", "success");
+      } else {
+        const insRes = await gql(M_INSERT_ACCOUNT, {
+          objects: [{ ...base, client_id: selectedClient, active_flag: true, start_date: todayStr(), created_by: session?.user?.userId ?? null, creation_date: nowStr() }],
+        });
+        savedAccountId = insRes.insert_fins_account_t.returning[0].account_id;
+        toast("Account saved", "success");
+      }
+      if (panelMode === "All" && bankAccRepayFile) {
+        const fd = new FormData();
+        fd.append("file", bankAccRepayFile);
+        fd.append("ref_id", String(savedAccountId));
+        fd.append("ref_table", "fins_account_t");
+        fd.append("attachment_type", "Repayment Schedule");
+        fd.append("bucket", "attachments");
+        const upRes = await fetch("/api/files/attach", { method: "POST", body: fd });
+        if (!upRes.ok) toast("Account saved but repayment schedule upload failed", "warning");
+      }
+      closeBankAccModal();
+      await refreshCurrentPanel();
+    } catch (e: any) {
+      toast(e.message || "Save failed", "error");
+    } finally {
+      setSavingBankAcc(false);
+    }
+  }
+
+  // --- Branch add (IFSC lookup) ---------------------------------------------
+
+  function closeBranchModal() {
+    setShowBranchModal(false); setBranchIfsc(""); setBranchNameInput(""); setBranchAddrInput(""); setBranchIfscResult(null);
+  }
+
+  async function checkBranchIfsc() {
+    if (!branchIfsc || branchIfsc.trim().length !== 11) { toast("IFSC code must be 11 characters", "warning"); return; }
+    try {
+      const res = await fetch(`/api/ifsc/${branchIfsc.trim().toUpperCase()}`);
+      const result = await res.json();
+      if (result?.IFSC === branchIfsc.trim().toUpperCase()) {
+        setBranchIfscResult(result); setBranchNameInput(result.BRANCH); setBranchAddrInput(result.ADDRESS);
+      } else {
+        toast("IFSC not found, please check", "warning");
+        setBranchIfscResult(null); setBranchNameInput(""); setBranchAddrInput("");
+      }
+    } catch { toast("Error checking IFSC", "error"); setBranchIfscResult(null); }
+  }
+
+  async function addBankBranch() {
+    if (!bankAccInsId || !branchIfsc || !branchNameInput) { toast("IFSC code and branch name are required", "warning"); return; }
+    setAddingBranch(true);
+    try {
+      const data = await gql(
+        `mutation AddBranch($objects: [fins_fin_ins_branch_t_insert_input!] = {}) {
+          insert_fins_fin_ins_branch_t(objects: $objects, on_conflict: {
+            constraint: ifsc_code_uq,
+            update_columns: [branch_name, address, last_updated_by, last_updated_date]
+          }) { returning { ins_branch_id branch_name } }
+        }`,
+        { objects: [{ ins_id: bankAccInsId, ifsc_code: branchIfsc.trim().toUpperCase(), branch_name: branchNameInput, address: branchAddrInput, created_by: session?.user?.userId ?? null, last_updated_by: session?.user?.userId ?? null }] },
+      );
+      if (data.insert_fins_fin_ins_branch_t?.returning?.[0]) {
+        toast("Branch added", "success");
+        const newBranchId = data.insert_fins_fin_ins_branch_t.returning[0].ins_branch_id;
+        await loadBankAccBranches(bankAccInsId);
+        setBankAccBranchId(newBranchId);
+        closeBranchModal();
+      }
+    } catch (e: any) {
+      toast(e.message || "Failed to add branch", "error");
+    } finally { setAddingBranch(false); }
+  }
+
   // --- Derived filtered attachment type options for modal -------------------
 
   function filteredAttachTypes() {
@@ -1426,7 +1707,7 @@ export default function RequirementsPage() {
 
   const bizLovOptions = getLov("Business Type");
 
-  if (status === "loading" || !lovLoaded) {
+  if (status === "loading" || (!lovLoaded && !lovError)) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-gray-50 via-white to-gray-100 flex items-center justify-center">
         <div className="text-gray-500 text-sm animate-pulse">Loading...</div>
@@ -1434,66 +1715,157 @@ export default function RequirementsPage() {
     );
   }
 
+  if (lovError) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-gray-50 via-white to-gray-100 flex items-center justify-center">
+        <div className="text-center max-w-sm">
+          <p className="text-red-600 font-semibold text-sm mb-2">Failed to load page data</p>
+          <p className="text-gray-400 text-xs mb-1">Check your connection and try again.</p>
+          <p className="text-red-400 text-[10px] font-mono bg-red-50 border border-red-100 rounded px-3 py-1.5 mb-4 break-all">{lovError}</p>
+          <button
+            onClick={() => setLovRetry(r => r + 1)}
+            className="bg-indigo-600 text-white text-xs font-semibold px-4 py-2 rounded-lg hover:bg-indigo-700 transition-colors"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-50 via-white to-gray-100">
-      {/* -- Sticky Header -- */}
-      <div className="sticky top-0 z-20 backdrop-blur-xl bg-white/80 border-b border-gray-200/60 shadow-sm">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
+      {/* -- Sticky Header (title + filter bar + doc req tabs) -- */}
+      <div className="sticky top-0 z-20 backdrop-blur-xl bg-white/80 shadow-sm">
+
+        {/* Row 1: title + client/biz chips */}
+        <div className="max-w-7xl mx-auto px-6 py-3 flex items-center justify-between gap-6 border-b border-gray-200/60">
           <div>
-            <h1 className="text-xl font-bold bg-gradient-to-r from-indigo-900 to-indigo-600 bg-clip-text text-transparent">
+            <h1 className="text-xl font-bold bg-gradient-to-r from-indigo-900 to-indigo-600 bg-clip-text text-transparent leading-tight">
               Document Requirements
             </h1>
             <p className="text-xs text-gray-500 mt-0.5">Manage client business types and document requirements</p>
           </div>
-          {selectedClient && (
-            <span className="text-xs bg-indigo-50 text-indigo-700 px-3 py-1 rounded-full font-medium border border-indigo-100">
-              {clients.find(c => c.client_id === selectedClient)?.legal_name}
-            </span>
+          {!filterEditMode && (
+            <div className="shrink-0 flex items-center gap-2 flex-wrap justify-end">
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                {groupOptions.find(g => Number(g.value) === selectedGroup)?.label}
+              </span>
+              <span className="text-slate-300">›</span>
+              <span className="text-xs font-semibold text-slate-700">
+                {clients.find(c => c.client_id === selectedClient)?.legal_name}
+              </span>
+              <button
+                onClick={() => setFilterEditMode(true)}
+                className="text-[10px] font-semibold text-slate-500 hover:text-indigo-600 border border-slate-200 hover:border-indigo-300 px-2 py-0.5 rounded-lg transition-colors"
+              >
+                Edit
+              </button>
+              {!bizEditMode && selectedBizIds.length > 0 && (
+                <>
+                  <span className="text-slate-200 font-light">|</span>
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Business:</span>
+                  {bizLovOptions
+                    .filter(o => selectedBizIds.includes(Number(o.value)))
+                    .map(opt => (
+                      <span key={opt.value} className="text-[10px] font-semibold bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full border border-indigo-200">
+                        {opt.label}
+                      </span>
+                    ))}
+                  <button
+                    onClick={() => setBizEditMode(true)}
+                    className="text-[10px] font-semibold text-slate-500 hover:text-indigo-600 border border-slate-200 hover:border-indigo-300 px-2 py-0.5 rounded-lg transition-colors"
+                  >
+                    Edit
+                  </button>
+                </>
+              )}
+            </div>
           )}
         </div>
+
+        {/* Row 2: filter dropdowns (only while selecting) */}
+        {filterEditMode && (
+          <div className="border-b border-slate-100 px-6 py-3">
+            <div className="max-w-7xl mx-auto flex items-end gap-3">
+              <div className="w-44">
+                <FSelect label="Group" value={selectedGroup} options={groupOptions}
+                  onChange={v => setSelectedGroup(v as number | null)}
+                  placeholder="Select Group" />
+              </div>
+              <div className="w-64">
+                <FSelect
+                  label="Client" value={selectedClient}
+                  options={clients.map(c => ({ label: c.legal_name, value: c.client_id }))}
+                  onChange={v => { setSelectedClient(v as number | null); if (v) setFilterEditMode(false); }}
+                  placeholder={loadingClients ? "Loading..." : "Select Client"}
+                  disabled={!selectedGroup || loadingClients}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Row 3: document requirement tabs (after biz saved) */}
+        {!filterEditMode && !bizEditMode && selectedBizIds.length > 0 && (
+          <div className="border-b border-slate-100">
+            <div className="max-w-7xl mx-auto px-6 flex items-center justify-between">
+              {docReqs.length === 0 ? (
+                <p className="text-xs text-amber-600 py-2.5">No requirements yet — use &ldquo;+ Add&rdquo; to configure one.</p>
+              ) : (
+                <div className="flex items-end gap-0 overflow-x-auto flex-1">
+                  {docReqs.map(d => {
+                    const isActive = selectedDocReq === d.doc_id;
+                    return (
+                      <button
+                        key={d.doc_id}
+                        onClick={() => { setSelectedDocReq(d.doc_id); loadPanel(d.lov_t.value); }}
+                        disabled={loadingPanel}
+                        className={`shrink-0 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap
+                          ${isActive
+                            ? "border-indigo-600 text-indigo-700 bg-indigo-50/60"
+                            : "border-transparent text-slate-500 hover:text-indigo-600 hover:border-indigo-300"
+                          }`}
+                      >
+                        {isActive && loadingPanel
+                          ? <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded-full border-2 border-indigo-400 border-t-transparent animate-spin inline-block" />{d.lov_t.value}</span>
+                          : d.lov_t.value
+                        }
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <button
+                onClick={() => {
+                  setAddReqBizId(null);
+                  setAddReqDocId(null);
+                  setShowAddReqModal(true);
+                  if (allDocTypes.length === 0) {
+                    gql(Q_ALL_DOC_TYPES)
+                      .then(d => setAllDocTypes(d.party_doc_business_t ?? []))
+                      .catch((e: any) => toast(e.message || "Failed to load document types", "error"));
+                  }
+                }}
+                className="shrink-0 text-[10px] font-semibold text-indigo-600 hover:text-indigo-800 border border-indigo-200 hover:border-indigo-400 px-3 py-1 rounded-lg transition-colors ml-4 my-2"
+              >
+                + Add
+              </button>
+            </div>
+          </div>
+        )}
+
       </div>
 
       <div className="max-w-7xl mx-auto px-6 py-6 space-y-6">
 
-        {/* -- Filter Card -- */}
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
-          <div className="grid grid-cols-2 gap-4">
-            <FSelect label="Group" value={selectedGroup} options={groupOptions} onChange={v => setSelectedGroup(v as number | null)} placeholder="Select Group" />
-            <FSelect
-              label="Client" value={selectedClient}
-              options={clients.map(c => ({ label: c.legal_name, value: c.client_id }))}
-              onChange={v => setSelectedClient(v as number | null)}
-              placeholder={loadingClients ? "Loading..." : "Select Client"}
-              disabled={!selectedGroup || loadingClients}
-            />
-          </div>
-        </div>
-
         {selectedClient && (
           <>
-            {/* -- Step Indicators -- */}
-            <div className="flex items-center gap-2 text-xs">
-              <span className="flex items-center gap-1.5 font-semibold text-indigo-700">
-                <span className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10px]">1</span>
-                Select business types &amp; save
-              </span>
-              <span className="flex-1 border-t border-dashed border-gray-300" />
-              <span className={docReqs.length > 0 ? "flex items-center gap-1.5 font-semibold text-indigo-700" : "flex items-center gap-1.5 font-semibold text-gray-400"}>
-                <span className={docReqs.length > 0 ? "w-5 h-5 rounded-full flex items-center justify-center text-[10px] bg-indigo-600 text-white" : "w-5 h-5 rounded-full flex items-center justify-center text-[10px] bg-gray-200 text-gray-500"}>2</span>
-                Pick a document requirement
-              </span>
-              <span className="flex-1 border-t border-dashed border-gray-300" />
-              <span className={activePanel ? "flex items-center gap-1.5 font-semibold text-indigo-700" : "flex items-center gap-1.5 font-semibold text-gray-400"}>
-                <span className={activePanel ? "w-5 h-5 rounded-full flex items-center justify-center text-[10px] bg-indigo-600 text-white" : "w-5 h-5 rounded-full flex items-center justify-center text-[10px] bg-gray-200 text-gray-500"}>3</span>
-                Manage data &amp; attachments
-              </span>
-            </div>
-
             {/* -- Business Types Card -- */}
-            <div className="bg-gradient-to-br from-indigo-900 to-indigo-700 rounded-2xl shadow-lg p-5 text-white">
+            {bizEditMode && <div className="bg-gradient-to-br from-indigo-900 to-indigo-700 rounded-2xl shadow-lg p-5 text-white">
               <div className="flex items-center justify-between mb-4">
                 <div>
-                  <h2 className="font-semibold text-sm">Step 1 - Business Types</h2>
+                  <h2 className="font-semibold text-sm">Business Types</h2>
                   <p className="text-indigo-300 text-xs mt-0.5">Select all applicable types then click Save</p>
                 </div>
                 <button
@@ -1519,59 +1891,7 @@ export default function RequirementsPage() {
                   );
                 })}
               </div>
-            </div>
-
-            {/* -- Document Requirement Selector -- */}
-            {selectedBizIds.length > 0 && (
-              <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
-                <div className="flex items-center justify-between mb-3">
-                  <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Step 2 - Document Requirement</p>
-                  <button
-                    onClick={() => {
-                      setAddReqBizId(null);
-                      setAddReqDocId(null);
-                      setShowAddReqModal(true);
-                      if (allDocTypes.length === 0) {
-                        gql(Q_ALL_DOC_TYPES)
-                          .then(d => setAllDocTypes(d.party_doc_business_t ?? []))
-                          .catch((e: any) => toast(e.message || "Failed to load document types", "error"));
-                      }
-                    }}
-                    className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 border border-indigo-200 hover:border-indigo-400 px-3 py-1 rounded-lg transition-colors"
-                  >
-                    + Add Requirement
-                  </button>
-                </div>
-                {docReqs.length === 0 ? (
-                  <p className="text-sm text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-4 py-3">
-                    No document requirements found. Save your business type selection first, then use &ldquo;+ Add Requirement&rdquo; to configure one.
-                  </p>
-                ) : (
-                  <div className="flex items-end gap-4">
-                    <div className="flex-1">
-                      <FSelect
-                        label="Select Requirement"
-                        value={selectedDocReq}
-                        options={docReqs.map(d => ({ label: d.lov_t.value, value: d.doc_id }))}
-                        onChange={v => setSelectedDocReq(v as number | null)}
-                        placeholder="Choose a document requirement..."
-                      />
-                    </div>
-                    <button
-                      onClick={() => {
-                        if (!selectedDocReq) { toast("Select a document requirement", "warning"); return; }
-                        const label = docReqs.find(d => d.doc_id === selectedDocReq)?.lov_t.value ?? "";
-                        loadPanel(label);
-                      }}
-                      disabled={loadingPanel || !selectedDocReq}
-                      className="px-5 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50 flex items-center gap-2"
-                    >
-                      {loadingPanel ? <span className="animate-spin">Loading...</span> : "Load Data"}
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
+            </div>}
 
             {/* -- Assets Panel -- */}
             {activePanel === "assets" && (
@@ -1599,7 +1919,7 @@ export default function RequirementsPage() {
                           <td className="px-4 py-3 font-medium text-gray-800">{row.asset_name}</td>
                           <td className="px-4 py-3 text-gray-600">{row.lov_asset_type?.value ?? getLovLabel("Asset Type", row.asset_type_id)}</td>
                           <td className="px-4 py-3 text-gray-600">{fmtDate(row.purchase_date)}</td>
-                          <td className="px-4 py-3 text-gray-600">{row.sold_date ? fmtDate(row.sold_date) : <span className="text-gray-300">â€”</span>}</td>
+                          <td className="px-4 py-3 text-gray-600">{row.sold_date ? fmtDate(row.sold_date) : <span className="text-gray-300">—</span>}</td>
                           <td className="px-4 py-3">
                             <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${row.active_flag ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600"}`}>
                               {row.active_flag ? "Active" : "Inactive"}
@@ -1623,8 +1943,11 @@ export default function RequirementsPage() {
             {/* -- Accounts Panel -- */}
             {activePanel === "accounts" && (
               <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-                <div className="px-5 py-4 border-b border-gray-100">
+                <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
                   <h2 className="font-bold text-gray-800 text-sm">Accounts</h2>
+                  <button onClick={openAddBankAcc} className="bg-indigo-600 text-white text-xs font-semibold px-3 py-1.5 rounded-lg hover:bg-indigo-700 transition-colors">
+                    + Add {ACCOUNT_PANEL_NAMES[panelMode] ?? "Account"}
+                  </button>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
@@ -1641,17 +1964,20 @@ export default function RequirementsPage() {
                       ) : accounts.map(row => (
                         <tr key={row.account_id} className="hover:bg-gray-50 transition-colors">
                           <td className="px-4 py-3 font-medium text-gray-800 font-mono text-xs">{row.account_number}</td>
-                          <td className="px-4 py-3 text-gray-600">{row.lov_t?.value ?? "â€”"}</td>
-                          <td className="px-4 py-3 text-gray-600">{row.fin_ins_t?.ins_name ?? "â€”"}</td>
-                          <td className="px-4 py-3 text-gray-600">{row.fin_ins_branch_t?.branch_name ?? "â€”"}</td>
-                          <td className="px-4 py-3 text-gray-500 text-xs">{row.acct_email ?? "â€”"}</td>
+                          <td className="px-4 py-3 text-gray-600">{row.lov_t?.value ?? "—"}</td>
+                          <td className="px-4 py-3 text-gray-600">{row.fin_ins_t?.ins_name ?? "—"}</td>
+                          <td className="px-4 py-3 text-gray-600">{row.fin_ins_branch_t?.branch_name ?? "—"}</td>
+                          <td className="px-4 py-3 text-gray-500 text-xs">{row.acct_email ?? "—"}</td>
                           <td className="px-4 py-3">
                             <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${row.active_flag ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600"}`}>
                               {row.active_flag ? "Active" : "Inactive"}
                             </span>
                           </td>
                           <td className="px-4 py-3">
-                            <button onClick={() => openAttachments("account_t", row.account_id, "L")} className="text-xs text-gray-500 hover:text-gray-700 font-medium">Attachments</button>
+                            <div className="flex items-center gap-2">
+                              <button onClick={() => openEditBankAcc(row)} className="text-xs text-indigo-600 hover:text-indigo-800 font-medium">Edit</button>
+                              <button onClick={() => openAttachments("fins_account_t", row.account_id, "L")} className="text-xs text-gray-500 hover:text-gray-700 font-medium">Attachments</button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -1687,10 +2013,10 @@ export default function RequirementsPage() {
                         <tr><td colSpan={7} className="px-4 py-10 text-center text-gray-400">No ledger entries found</td></tr>
                       ) : ledger.map(row => (
                         <tr key={row.balance_id} className="hover:bg-gray-50 transition-colors">
-                          <td className="px-4 py-3 font-medium text-gray-800">{row.client_party_t?.name ?? "â€”"}</td>
-                          <td className="px-4 py-3 text-gray-600 text-xs font-mono">{row.client_party_t?.pan_no ?? "â€”"}</td>
-                          <td className="px-4 py-3 text-gray-600 text-xs font-mono">{row.client_party_t?.gst_no ?? "â€”"}</td>
-                          <td className="px-4 py-3 text-gray-600">{row.lov_t?.value ?? "â€”"}</td>
+                          <td className="px-4 py-3 font-medium text-gray-800">{row.client_party_t?.name ?? "—"}</td>
+                          <td className="px-4 py-3 text-gray-600 text-xs font-mono">{row.client_party_t?.pan_no ?? "—"}</td>
+                          <td className="px-4 py-3 text-gray-600 text-xs font-mono">{row.client_party_t?.gst_no ?? "—"}</td>
+                          <td className="px-4 py-3 text-gray-600">{row.lov_t?.value ?? "—"}</td>
                           <td className="px-4 py-3 text-gray-600">{fmtDate(row.balance_date)}</td>
                           <td className="px-4 py-3 text-right font-medium text-gray-800">{fmtAmt(row.amount)}</td>
                           <td className="px-4 py-3">
@@ -1733,13 +2059,13 @@ export default function RequirementsPage() {
                         <tr><td colSpan={9} className="px-4 py-10 text-center text-gray-400">No investments found</td></tr>
                       ) : investments.map(row => (
                         <tr key={row.investment_id} className="hover:bg-gray-50 transition-colors">
-                          <td className="px-4 py-3 text-gray-600">{row.lov_t?.value ?? "â€”"}</td>
-                          <td className="px-4 py-3 font-medium text-gray-800">{row.invst_name || row.account_no || "â€”"}</td>
-                          <td className="px-4 py-3 text-gray-600 text-xs font-mono">{row.invst_pan ?? "â€”"}</td>
-                          <td className="px-4 py-3 text-gray-600">{row.fin_ins_t?.ins_name ?? "â€”"}</td>
+                          <td className="px-4 py-3 text-gray-600">{row.lov_t?.value ?? "—"}</td>
+                          <td className="px-4 py-3 font-medium text-gray-800">{row.invst_name || row.account_no || "—"}</td>
+                          <td className="px-4 py-3 text-gray-600 text-xs font-mono">{row.invst_pan ?? "—"}</td>
+                          <td className="px-4 py-3 text-gray-600">{row.fin_ins_t?.ins_name ?? "—"}</td>
                           <td className="px-4 py-3 text-right font-medium text-gray-800">{fmtAmt(row.amount)}</td>
                           <td className="px-4 py-3 text-gray-600">{fmtDate(row.start_date)}</td>
-                          <td className="px-4 py-3 text-gray-600">{row.end_date ? fmtDate(row.end_date) : <span className="text-gray-300">â€”</span>}</td>
+                          <td className="px-4 py-3 text-gray-600">{row.end_date ? fmtDate(row.end_date) : <span className="text-gray-300">—</span>}</td>
                           <td className="px-4 py-3">
                             <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${row.active_flag ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600"}`}>
                               {row.active_flag ? "Active" : "Inactive"}
@@ -1775,7 +2101,7 @@ export default function RequirementsPage() {
                   <table className="w-full text-sm">
                     <thead className="bg-gray-50 border-b border-gray-100">
                       <tr>
-                        {["Stock Name", "Quantity", "Value (â‚¹)", "Stock Date", "Actions"].map(h => (
+                        {["Stock Name", "Quantity", "Value (₹)", "Stock Date", "Actions"].map(h => (
                           <th key={h} className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">{h}</th>
                         ))}
                       </tr>
@@ -1803,7 +2129,7 @@ export default function RequirementsPage() {
             {/* -- Direct Upload Panel -- */}
             {activePanel === "direct-upload" && (
               <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
-                <h2 className="font-bold text-gray-800 text-sm mb-4">{directDocType} â€” Upload Document</h2>
+                <h2 className="font-bold text-gray-800 text-sm mb-4">{directDocType} — Upload Document</h2>
                 <div className="flex items-end gap-4">
                   <div className="flex-1">
                     <label className="text-xs font-semibold text-gray-600 uppercase tracking-wide block mb-1">File</label>
@@ -1963,7 +2289,7 @@ export default function RequirementsPage() {
           <FInput label="Stock Name" value={stockName} onChange={setStockName} placeholder="Stock name" required />
           <div className="grid grid-cols-2 gap-4">
             <FInput label="Quantity" value={stockQty} onChange={setStockQty} type="number" placeholder="0" required />
-            <FInput label="Value (â‚¹)" value={stockValue} onChange={setStockValue} type="number" placeholder="0.00" required />
+            <FInput label="Value (₹)" value={stockValue} onChange={setStockValue} type="number" placeholder="0.00" required />
           </div>
           <FInput label="Stock Date" value={stockDate} onChange={setStockDate} type="date" required />
           <div className="flex gap-3 pt-2">
@@ -2009,7 +2335,7 @@ export default function RequirementsPage() {
           <FSelect label="Ledger Type" value={ledgerDetailId} options={clientPartyTypeOptions} onChange={v => setLedgerDetailId(v as number | null)} required />
           <div className="grid grid-cols-2 gap-4">
             <FInput label="Balance Date" value={ledgerDate} onChange={setLedgerDate} type="date" required />
-            <FInput label="Amount (â‚¹)" value={ledgerAmount} onChange={setLedgerAmount} type="number" placeholder="0.00" required />
+            <FInput label="Amount (₹)" value={ledgerAmount} onChange={setLedgerAmount} type="number" placeholder="0.00" required />
           </div>
           <div className="flex gap-3 pt-2">
             <button onClick={closeLedgerModal} className="flex-1 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50 transition-colors">Cancel</button>
@@ -2123,9 +2449,19 @@ export default function RequirementsPage() {
                     </div>
                   )}
 
-                  {/* Loan-specific: CV Loan type */}
+                  {/* Loan-specific fields */}
                   {isLoan && (
-                    <FSelect label="CV Loan Type" value={payCvLoan} options={getLov("CV Loan")} onChange={v => setPayCvLoan(v as number | null)} placeholder="If CV loan, select type..." />
+                    <div className="grid grid-cols-2 gap-3">
+                      <FSelect
+                        label="Account Type" value={payAccTypeId} required
+                        options={allLov.filter(l => l.field_name === "Account Type" && l.addl_value1 === "Loan").map(l => ({ label: l.value, value: l.lov_id }))}
+                        onChange={v => { setPayAccTypeId(v as number | null); if (!v) setPayCvLoan(null); }}
+                        placeholder="Select loan type..."
+                      />
+                      {allLov.find(l => l.lov_id === payAccTypeId)?.value === "CV Loan" && (
+                        <FSelect label="CV Loan Type" value={payCvLoan} options={getLov("CV Loan")} onChange={v => setPayCvLoan(v as number | null)} required />
+                      )}
+                    </div>
                   )}
                 </div>
               );
@@ -2142,6 +2478,120 @@ export default function RequirementsPage() {
         </div>
       </Modal>
 
+      {/* -- Bank Account Modal -- */}
+      <Modal open={bankAccModal} onClose={closeBankAccModal} title={bankAccEditId ? `Edit ${ACCOUNT_PANEL_NAMES[panelMode] ?? "Account"}` : `Add ${ACCOUNT_PANEL_NAMES[panelMode] ?? "Account"}`} size="lg">
+        {(() => {
+          const typeLabel = getBankAccTypeLabel(bankAccTypeId);
+          const showCvLoan = typeLabel === "CV Loan";
+          const showVehicleNo = ["CV Loan", "Fastag", "Fuel"].some(t => typeLabel.toLowerCase().includes(t.toLowerCase()));
+          const showOdCc = ["OD", "CC"].some(t => typeLabel.includes(t));
+          const showStmtSub = ["Savings", "Current", "CC", "OD"].some(t => typeLabel.includes(t));
+          const bankInsOptions = finInsts.filter(i => i.lov_t?.value === "Bank").map(i => ({ label: i.ins_name, value: i.ins_id }));
+          const accAddl1Filter = ACCOUNT_TYPE_ADDL1_MAP[panelMode];
+          const accTypeOptions = allLov.filter(l => l.field_name === "Account Type" && (accAddl1Filter ? l.addl_value1 === accAddl1Filter : true)).map(l => ({ label: l.value, value: l.lov_id }));
+          return (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-4">
+                <FSelect
+                  label="Financial Institution" value={bankAccInsId} options={bankInsOptions}
+                  onChange={v => { setBankAccInsId(v as number | null); setBankAccBranchId(null); if (v) loadBankAccBranches(Number(v)); }}
+                  placeholder="Select Bank..." required
+                />
+                <div className="flex flex-col gap-1">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                    Branch <span className="text-red-500 ml-1">*</span>
+                  </label>
+                  <div className="flex gap-1.5">
+                    <select
+                      value={bankAccBranchId ?? ""}
+                      onChange={e => setBankAccBranchId(e.target.value ? Number(e.target.value) : null)}
+                      disabled={!bankAccInsId}
+                      className="flex-1 px-2.5 py-1.5 text-xs text-slate-800 border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition disabled:bg-slate-50 disabled:text-slate-400"
+                    >
+                      <option value="">Select branch...</option>
+                      {bankAccBranches.map(b => <option key={b.ins_branch_id} value={b.ins_branch_id}>{b.branch_name}</option>)}
+                    </select>
+                    <button
+                      onClick={() => { if (!bankAccInsId) { toast("Select a bank first", "warning"); return; } closeBranchModal(); setShowBranchModal(true); }}
+                      className="px-2.5 py-1.5 text-xs font-bold bg-indigo-700 text-white rounded-lg hover:bg-indigo-800"
+                      title="Add Branch via IFSC"
+                    >+</button>
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <FSelect label="Account Type" value={bankAccTypeId} options={accTypeOptions} onChange={v => setBankAccTypeId(v as number | null)} required />
+                <FInput label="Account Number" value={bankAccNum} onChange={setBankAccNum} placeholder="e.g. 123456789012" required />
+              </div>
+              {showCvLoan && (
+                <FSelect label="CV Loan Type" value={bankAccCvLoan} options={getLov("CV Loan")} onChange={v => setBankAccCvLoan(v as number | null)} required />
+              )}
+              {showVehicleNo && (
+                <FInput label="Vehicle No" value={bankAccVehicleNo} onChange={setBankAccVehicleNo} placeholder="e.g. MH12AB1234" />
+              )}
+              {showOdCc && (
+                <FInput label="OD / CC Limit" value={bankAccOdLimit} onChange={setBankAccOdLimit} type="number" placeholder="0.00" required />
+              )}
+              <div className="grid grid-cols-2 gap-4">
+                <FInput label="Statement Email" value={bankAccEmail} onChange={setBankAccEmail} type="email" placeholder="email@example.com" />
+                <FInput label="Statement Password" value={bankAccPwd} onChange={setBankAccPwd} type="password" placeholder="••••••••" />
+              </div>
+              {showStmtSub && (
+                <FInput label="Statement Email Subject" value={bankAccStmtSub} onChange={setBankAccStmtSub} placeholder="Email subject for bank statements" />
+              )}
+              {panelMode === "All" && (
+                <div>
+                  <p className="text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1">Repayment Schedule</p>
+                  <label className="cursor-pointer inline-flex items-center gap-2 text-xs font-semibold px-3 py-2 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white transition-colors">
+                    {bankAccRepayFile ? `✓ ${bankAccRepayFile.name.slice(0, 25)}…` : "Select File (PDF / Image)"}
+                    <input type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png" onChange={e => setBankAccRepayFile(e.target.files?.[0] ?? null)} />
+                  </label>
+                  {bankAccRepayFile && (
+                    <button onClick={() => setBankAccRepayFile(null)} className="ml-2 text-xs text-red-500 hover:underline">Remove</button>
+                  )}
+                </div>
+              )}
+              <div className="flex gap-3 pt-2">
+                <button onClick={closeBankAccModal} className="flex-1 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50 transition-colors">Cancel</button>
+                <button onClick={saveBankAccount} disabled={savingBankAcc} className="flex-1 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50">
+                  {savingBankAcc ? "Saving..." : bankAccEditId ? "Update Account" : "Save Account"}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
+
+      {/* -- Branch Add Modal (IFSC lookup) -- */}
+      <Modal open={showBranchModal} onClose={closeBranchModal} title="Add Branch" size="sm">
+        <div className="space-y-4">
+          <div className="flex gap-2 items-end">
+            <div className="flex-1">
+              <FInput label="IFSC Code" value={branchIfsc} onChange={v => setBranchIfsc(v.toUpperCase())} placeholder="e.g. SBIN0001234" />
+            </div>
+            <button onClick={checkBranchIfsc} className="px-4 py-1.5 bg-indigo-600 text-white text-xs font-semibold rounded-lg hover:bg-indigo-700 self-end">
+              Look Up
+            </button>
+          </div>
+          {branchIfscResult && (
+            <>
+              <FInput label="Branch Name" value={branchNameInput} onChange={setBranchNameInput} required />
+              <FInput label="Address" value={branchAddrInput} onChange={setBranchAddrInput} placeholder="Branch address" />
+            </>
+          )}
+          <div className="flex gap-3 pt-1">
+            <button onClick={closeBranchModal} className="flex-1 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50">Cancel</button>
+            {!branchIfscResult ? (
+              <button onClick={checkBranchIfsc} className="flex-1 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700">Check IFSC</button>
+            ) : (
+              <button onClick={addBankBranch} disabled={addingBranch} className="flex-1 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 disabled:opacity-50">
+                {addingBranch ? "Adding..." : "Add Branch"}
+              </button>
+            )}
+          </div>
+        </div>
+      </Modal>
+
       {/* -- Add Requirement Modal -- */}      <Modal open={showAddReqModal} onClose={() => setShowAddReqModal(false)} title="Add Document Requirement" size="sm">
         <div className="space-y-4">
           <FSelect
@@ -2154,9 +2604,10 @@ export default function RequirementsPage() {
           <FSelect
             label="Document Type"
             value={addReqDocId}
-            options={allDocTypes.map(d => ({ label: d.lov_t.value, value: d.doc_id }))}
+            options={allDocTypes.filter(d => !addReqExistingDocIds.includes(d.doc_id)).map(d => ({ label: d.lov_t.value, value: d.doc_id }))}
             onChange={v => setAddReqDocId(v as number | null)}
-            placeholder="Select a document type..."
+            placeholder={!addReqBizId ? "Select a business type first..." : addReqLoadingDocs ? "Loading..." : "Select a document type..."}
+            disabled={!addReqBizId || addReqLoadingDocs}
           />
           {allDocTypes.length === 0 && (
             <p className="text-xs text-gray-400">No document types configured yet. Add LOV entries under the relevant field first.</p>

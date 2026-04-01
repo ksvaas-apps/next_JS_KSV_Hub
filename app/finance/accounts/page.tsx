@@ -1,30 +1,13 @@
-
+﻿
 "use client";
 
-function SmallSpinner() {
-  return (
-    <span className="inline-block align-middle">
-      <span className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-indigo-600 block" />
-    </span>
-  );
-}
 
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useSession } from "next-auth/react";
+import { gql } from "@/app/lib/gql";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../../components/PageHeader";
-
-// ─── GraphQL Helper ───────────────────────────────────────────────────────────
-async function gql(query: string, variables?: Record<string, unknown>) {
-  const res = await fetch("/api/graphql", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, variables }),
-  });
-  const json = await res.json();
-  if (json.errors) throw new Error(json.errors[0]?.message || "GraphQL error");
-  return json.data;
-}
+import SmallSpinner from "@/app/components/SmallSpinner";
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 export default function FinAccountsPage() {
@@ -801,7 +784,7 @@ export default function FinAccountsPage() {
               <button onClick={handleFetchAccount} disabled={loading}
                 className="px-5 py-1.5 rounded-lg text-xs font-bold bg-white text-indigo-700 border border-indigo-200 hover:bg-indigo-50 disabled:opacity-50 min-w-[90px] flex items-center justify-center gap-1"
               >
-                {loading ? <><SmallSpinner /><span>Search</span></> : <span>Search</span>}
+                {loading ? <><SmallSpinner color="indigo" /><span>Search</span></> : <span>Search</span>}
               </button>
               <button onClick={handleGetInClick} disabled={loading}
                 className="px-5 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50"

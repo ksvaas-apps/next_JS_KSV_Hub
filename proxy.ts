@@ -10,6 +10,11 @@ export default auth((req) => {
     return NextResponse.next();
   }
 
+  // ── Allow public API routes (no auth required) ────────────────────────────
+  if (pathname.startsWith("/api/public/")) {
+    return NextResponse.next();
+  }
+
   // ── Protect all other API routes — return 401 if not logged in ────────────
   if (pathname.startsWith("/api/") && !isLoggedIn) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -21,7 +26,8 @@ export default auth((req) => {
   }
 
   // ── Unauthenticated users hitting any protected page → redirect to login ──
-  if (!isLoggedIn && pathname !== "/") {
+  const publicRoutes = ['/', '/signup'];
+  if (!isLoggedIn && !publicRoutes.includes(pathname)) {
     return NextResponse.redirect(new URL("/", req.url));
   }
 
@@ -29,6 +35,6 @@ export default auth((req) => {
 });
 
 export const config = {
-  // Match all routes except Next.js internals and static assets
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  // Match all routes except Next.js internals, static assets, and public files
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:png|jpg|jpeg|gif|svg|ico|webp|css|js)).*)"],
 };

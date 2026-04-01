@@ -1,18 +1,13 @@
-
+﻿
 "use client";
 
-function SmallSpinner() {
-  return (
-    <span className="inline-block align-middle">
-      <span className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white block" />
-    </span>
-  );
-}
 
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useSession } from "next-auth/react";
+import { gql } from "@/app/lib/gql";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../components/PageHeader";
+import SmallSpinner from "@/app/components/SmallSpinner";
 
 // ─── Flat-style FloatingInput ────────────────────────────────────────────────
 function FloatingInput({
@@ -185,24 +180,12 @@ export default function TaskPage() {
   const [correctionTimeSpent, setCorrectionTimeSpent] = useState("");
   const [reviewLoading, setReviewLoading] = useState(false);
 
-  // ── GraphQL helper ──────────────────────────────────────────────────────────
-  const gql = useCallback(async (query: string, variables: any = {}) => {
-    const res = await fetch("/api/graphql", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query, variables }),
-    });
-    const json = await res.json();
-    if (json.errors) throw new Error(json.errors[0]?.message || "GraphQL error");
-    return json.data;
-  }, []);
-
   // ── Fetch employees ─────────────────────────────────────────────────────────
   useEffect(() => {
     gql(`query { hr_employee_t(where: {active_flag: {_eq: true}}) { employee_id first_name last_name } }`)
       .then((d) => setEmployees(d?.hr_employee_t || []))
       .catch(console.error);
-  }, [gql]);
+  }, []);
 
   // ── Fetch reviewers (employees who are managers) ────────────────────────────
   useEffect(() => {
@@ -212,7 +195,7 @@ export default function TaskPage() {
         setReviewers(revs);
       })
       .catch(console.error);
-  }, [gql]);
+  }, []);
 
   // ── Fetch tasks ─────────────────────────────────────────────────────────────
   const fetchTasks = useCallback(async () => {
@@ -249,7 +232,7 @@ export default function TaskPage() {
     } finally {
       setTasksLoading(false);
     }
-  }, [filterGroup, filterClient, filterStatus, filterAssignedTo, searchText, viewMode, session, gql]);
+  }, [filterGroup, filterClient, filterStatus, filterAssignedTo, searchText, viewMode, session]);
 
   useEffect(() => { fetchTasks(); }, [fetchTasks]);
 
@@ -263,7 +246,7 @@ export default function TaskPage() {
       );
       setter(d?.party_client_t || []);
     } catch (e) { setter([]); }
-  }, [gql]);
+  }, []);
 
   // Filter group → reload clients
   useEffect(() => {
@@ -292,7 +275,7 @@ export default function TaskPage() {
       );
       setter(d?.task_task_t || []);
     } catch (e) { setter([]); }
-  }, [gql]);
+  }, []);
 
   // ── Reload updates with their attachments ────────────────────────────────────
   const reloadUpdates = useCallback(async (taskId: number) => {
@@ -312,7 +295,7 @@ export default function TaskPage() {
     } else {
       setTaskUpdates([]);
     }
-  }, [gql]);
+  }, []);
 
   // ── Open task detail ─────────────────────────────────────────────────────────
   const openTaskDetail = useCallback(async (task: any) => {
@@ -353,7 +336,7 @@ export default function TaskPage() {
     } finally {
       setTaskDetailLoading(false);
     }
-  }, [gql, fetchParentTasks, reloadUpdates]);
+  }, [fetchParentTasks, reloadUpdates]);
 
   // ── Save task edits ──────────────────────────────────────────────────────────
   const saveTaskEdits = useCallback(async () => {
@@ -400,7 +383,7 @@ export default function TaskPage() {
     } finally {
       setTaskSaving(false);
     }
-  }, [taskDetail, editClient, editService, editStatus, editAssignedTo, editReviewer, editTargetDate, editFinYear, editPeriod, editSubject, editDescription, editIsSubTask, editParentTask, lovData, gql, fetchTasks]);
+  }, [taskDetail, editClient, editService, editStatus, editAssignedTo, editReviewer, editTargetDate, editFinYear, editPeriod, editSubject, editDescription, editIsSubTask, editParentTask, lovData, fetchTasks]);
 
   // ── Upload attachments helper ───────────────────────────────────────────────
   const uploadAttachments = useCallback(async (attachments: AttachRow[], refId: number, refTable: string) => {
@@ -426,7 +409,7 @@ export default function TaskPage() {
         }
       );
     }
-  }, [gql]);
+  }, []);
 
   // ── Create new task ──────────────────────────────────────────────────────────
   const createTask = useCallback(async () => {
@@ -478,7 +461,7 @@ export default function TaskPage() {
     } finally {
       setCreateLoading(false);
     }
-  }, [newClient, newService, newAssignedTo, newStatus, newTargetDate, newSubject, newDescription, newIsSubTask, newParentTask, newReviewer, newFinYear, newPeriod, newAttachments, lovData, gql, fetchTasks, uploadAttachments, session]);
+  }, [newClient, newService, newAssignedTo, newStatus, newTargetDate, newSubject, newDescription, newIsSubTask, newParentTask, newReviewer, newFinYear, newPeriod, newAttachments, lovData, fetchTasks, uploadAttachments, session]);
 
   const resetNewTaskForm = () => {
     setNewGroup(""); setNewClient(""); setNewService(""); setNewStatus("");
@@ -508,7 +491,7 @@ export default function TaskPage() {
     } finally {
       setAddUpdateLoading(false);
     }
-  }, [taskDetail, updateSubject, updateDescription, updateTimeSpent, updateAttachments, uploadAttachments, reloadUpdates, gql, session]);
+  }, [taskDetail, updateSubject, updateDescription, updateTimeSpent, updateAttachments, uploadAttachments, reloadUpdates, session]);
 
   // ── Review actions ────────────────────────────────────────────────────────────
   const submitReview = useCallback(async (type: "S" | "C" | "R") => {
@@ -570,7 +553,7 @@ export default function TaskPage() {
     } finally {
       setReviewLoading(false);
     }
-  }, [taskDetail, reviewNote, reviewReviewerId, reviewRemarks, reviewTimeSpent, correctionNotes, correctionTimeSpent, lovData, gql, fetchTasks, reloadUpdates, session]);
+  }, [taskDetail, reviewNote, reviewReviewerId, reviewRemarks, reviewTimeSpent, correctionNotes, correctionTimeSpent, lovData, fetchTasks, reloadUpdates, session]);
 
   // ── Close dropdowns on outside click ─────────────────────────────────────────
   useEffect(() => {

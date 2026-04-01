@@ -1,27 +1,9 @@
-"use client";
+﻿"use client";
 
 import { useState, useEffect } from "react";
 import { useSession } from "next-auth/react";
-// ─── Date Formatting Helper ───────────────────────────────────────────────────
-function formatDate(dateString: string | null | undefined): string {
-  if (!dateString) return "—";
-  const date = new Date(dateString);
-  const day = String(date.getDate()).padStart(2, "0");
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const year = date.getFullYear();
-  return `${day}-${month}-${year}`;
-}
-// ─── GraphQL Helper ───────────────────────────────────────────────────────────
-async function gql(query: string, variables?: Record<string, unknown>) {
-  const res = await fetch("/api/graphql", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, variables }),
-  });
-  const json = await res.json();
-  if (json.errors) throw new Error(json.errors[0]?.message || "GraphQL error");
-  return json.data;
-}
+import { gql } from "@/app/lib/gql";
+import { formatDate } from "@/app/lib/utils";
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 export default function LOVManagementPage() {

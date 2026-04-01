@@ -10,7 +10,7 @@ interface AppLayoutProps {
 }
 
 // Pages that should not show the navigation sidebar
-const NO_NAV_ROUTES = ['/signup'];
+const NO_NAV_ROUTES = ['/', '/signup'];
 
 export default function AppLayout({ children }: AppLayoutProps) {
   const pathname = usePathname();

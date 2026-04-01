@@ -1,9 +1,11 @@
-
+﻿
 "use client";
 
 
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useSession } from "next-auth/react";
+import { gql } from "@/app/lib/gql";
+import { formatDate } from "@/app/lib/utils";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../../components/PageHeader";
 
@@ -55,18 +57,6 @@ interface Account {
   fin_ins_t: { ins_short_name: string };
 }
 
-// ─── GraphQL Helper ───────────────────────────────────────────────────────────
-
-async function gql(query: string, variables?: Record<string, unknown>) {
-  const res = await fetch("/api/graphql", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, variables }),
-  });
-  const json = await res.json();
-  if (json.errors) throw new Error(json.errors[0]?.message || "GraphQL error");
-  return json.data;
-}
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -78,20 +68,6 @@ function generateFinYears() {
   });
 }
 
-function formatDate(str: string | undefined | null): string {
-  if (!str) return "—";
-  try {
-    const parts = str.split(/[-/]/);
-    if (parts.length === 3 && parts[0].length === 4) {
-      // ISO format YYYY-MM-DD
-      const [y, m, d] = parts;
-      return `${d}-${m}-${y}`;
-    }
-    return str;
-  } catch {
-    return str;
-  }
-}
 
 function formatINR(val: number | null | undefined): string {
   if (val === null || val === undefined || isNaN(Number(val))) return "—";
@@ -1319,7 +1295,7 @@ export default function StmtImportPage() {
           />
           <div className="space-y-3">
             <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3">
-              <p className="text-xs font-bold text-red-700">⚠ Please Verify Account Number Carefully!</p>
+              <p className="text-xs font-bold text-red-700">âš  Please Verify Account Number Carefully!</p>
               <p className="mt-1 text-xs text-red-600">We will charge a PENALTY if your information is incorrect.</p>
             </div>
             <div className="rounded-lg bg-slate-50 border border-slate-100 px-4 py-3 text-xs text-slate-700 space-y-1">

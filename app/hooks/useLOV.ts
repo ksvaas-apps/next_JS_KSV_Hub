@@ -57,7 +57,12 @@ query GetLOV {
         });
 
         if (!res.ok) {
-          throw new Error(`GraphQL request failed: ${res.statusText}`);
+          let errorDetail = res.statusText;
+          try {
+            const errBody = await res.json();
+            errorDetail = errBody.errors?.[0]?.message || errBody.error || errBody.detail || res.statusText;
+          } catch {}
+          throw new Error(`GraphQL request failed: ${errorDetail}`);
         }
 
         const responseData = await res.json();
@@ -66,7 +71,7 @@ query GetLOV {
           throw new Error(responseData.errors[0]?.message || "GraphQL error occurred");
         }
 
-        if (responseData.data?.common_lov_t) {
+        if (responseData.data && Array.isArray(responseData.data.common_lov_t)) {
           // Group and format the response by field_name
           const groupedData: Record<string, LOVItem[]> = {};
 
@@ -85,7 +90,7 @@ query GetLOV {
 
           setData(groupedData);
         } else {
-          throw new Error(responseData.errors?.[0]?.message || "Failed to fetch LOV data");
+          throw new Error("Unexpected GraphQL response shape: missing data.common_lov_t");
         }
       } catch (err) {
         const errorMessage = err instanceof Error ? err.message : "Unknown error";

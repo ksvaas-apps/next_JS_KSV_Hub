@@ -1,22 +1,13 @@
-"use client";
+﻿"use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
+import { gql } from "@/app/lib/gql";
+import { formatDate } from "@/app/lib/utils";
 import { useRouter } from "next/navigation";
 import PageHeader from "../../components/PageHeader";
+import SmallSpinner from "@/app/components/SmallSpinner";
 
-// ─── GraphQL Helper ───────────────────────────────────────────────────────────
-
-async function gql(query: string, variables?: Record<string, unknown>) {
-  const res = await fetch("/api/graphql", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, variables }),
-  });
-  const json = await res.json();
-  if (json.errors) throw new Error(json.errors[0]?.message || "GraphQL error");
-  return json.data;
-}
 
 // ─── Queries & Mutations ──────────────────────────────────────────────────────
 
@@ -133,12 +124,6 @@ type RowEdits = Partial<{
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function formatDate(str: string | null | undefined): string {
-  if (!str) return "";
-  const parts = str.split(/[-/]/);
-  if (parts.length === 3 && parts[0].length === 4) return `${parts[2]}-${parts[1]}-${parts[0]}`;
-  return str;
-}
 
 function toISODate(val: string): string | null {
   if (!val) return null;
@@ -183,13 +168,6 @@ function Spinner({ text = "Loading..." }: { text?: string }) {
   );
 }
 
-function SmallSpinner() {
-  return (
-    <span className="inline-block align-middle">
-      <span className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white block" />
-    </span>
-  );
-}
 
 function ValidationBadge({ value }: { value: string | number | null | undefined }) {
   const abs = validationAbs(value);
@@ -207,7 +185,7 @@ function ValidationBadge({ value }: { value: string | number | null | undefined 
   if (abs <= 1) {
     return (
       <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-50 text-amber-600 text-[10px] font-bold">
-        ±{abs.toFixed(2)}
+        Â±{abs.toFixed(2)}
       </span>
     );
   }

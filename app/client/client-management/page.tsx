@@ -1,7 +1,8 @@
-"use client";
+﻿"use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
+import { gql } from "@/app/lib/gql";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../../components/PageHeader";
 
@@ -164,19 +165,6 @@ type Registration = {
 };
 
 type Tab = "basic" | "keypersons" | "contacts" | "services" | "addresses" | "registrations" | "notices";
-
-// ─── GQL helper ───────────────────────────────────────────────────────────────
-
-async function gql(query: string, variables?: Record<string, unknown>) {
-  const res = await fetch("/api/graphql", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, variables }),
-  });
-  const json = await res.json();
-  if (json.errors) throw new Error(json.errors[0]?.message || "GraphQL error");
-  return json.data;
-}
 
 // ─── Blank states ─────────────────────────────────────────────────────────────
 
@@ -1500,7 +1488,7 @@ export default function ClientManagementPage() {
       <main className="flex-1 overflow-hidden p-4">
         <div className="h-full flex gap-4 items-stretch">
 
-          {/* ══ LEFT: Client List ══════════════════════════════════════════════ */}
+          {/* â•â• LEFT: Client List â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */}
           <div className="w-[380px] shrink-0 flex flex-col gap-3 h-full">
 
             {/* Search bar + New button */}
@@ -1592,7 +1580,7 @@ export default function ClientManagementPage() {
             </div>
           </div>
 
-          {/* ══ RIGHT: Detail Form ═════════════════════════════════════════════ */}
+          {/* â•â• RIGHT: Detail Form â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */}
           <div className="flex-1 min-w-0 overflow-y-auto space-y-4">
 
             {/* Form card */}
@@ -2368,7 +2356,7 @@ export default function ClientManagementPage() {
         </div>
       </main>
 
-      {/* ══ Contact Dialog ═════════════════════════════════════════════════════ */}
+      {/* â•â• Contact Dialog â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */}
       {contactDialog && (
         <Dialog onClose={() => setContactDialog(false)}>
           <DialogHeader title={editingContactId ? "Edit Contact" : "Add Contact"} />
@@ -2411,7 +2399,7 @@ export default function ClientManagementPage() {
         </Dialog>
       )}
 
-      {/* ══ Service Dialog ══════════════════════════════════════════════════════ */}
+      {/* â•â• Service Dialog â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */}
       {serviceDialog && (
         <Dialog onClose={() => setServiceDialog(false)}>
           <DialogHeader title={editingServiceId ? "Edit Service" : "Add Service"} />
@@ -2443,7 +2431,7 @@ export default function ClientManagementPage() {
         </Dialog>
       )}
 
-      {/* ══ Address Dialog ══════════════════════════════════════════════════════ */}
+      {/* â•â• Address Dialog â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */}
       {addressDialog && (
         <Dialog onClose={() => setAddressDialog(false)} className="max-w-2xl max-h-[92vh] flex flex-col">
           <DialogHeader title={editingAddressId ? "Edit Address" : "Add Address"} />
@@ -2639,8 +2627,8 @@ export default function ClientManagementPage() {
         </Dialog>
       )}
 
-      {/* ══ Notice Dialog ═══════════════════════════════════════════════════════ */}
-      {/* ══ Registration Dialog ════════════════════════════════════════════ */}
+      {/* â•â• Notice Dialog â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */}
+      {/* â•â• Registration Dialog â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */}
       {regDialog && (
         <Dialog onClose={() => setRegDialog(false)}>
           <DialogHeader title={editingRegId ? "Edit Registration" : "Add Registration"} />
@@ -2769,7 +2757,7 @@ export default function ClientManagementPage() {
         </Dialog>
       )}
 
-      {/* ══ Key Person Dialog ════════════════════════════════════════════════════ */}
+      {/* â•â• Key Person Dialog â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */}
       {kpDialog && (() => {
         const tabs = [
           { key: "personal", label: "Personal Info" },
@@ -2823,7 +2811,7 @@ export default function ClientManagementPage() {
               {/* Body */}
               <div className="overflow-y-auto flex-1 px-6 py-5">
 
-                {/* ══ PERSONAL INFO ══ */}
+                {/* â•â• PERSONAL INFO â•â• */}
                 {kpDialogTab === "personal" && (
                   <div className="flex gap-5">
                     {/* Left: fields */}
@@ -2913,7 +2901,7 @@ export default function ClientManagementPage() {
                   </div>
                 )}
 
-                {/* ══ PAN ══ */}
+                {/* â•â• PAN â•â• */}
                 {kpDialogTab === "pan" && (
                   <div className="space-y-4">
                     {/* PAN number + upload */}
@@ -3033,7 +3021,7 @@ export default function ClientManagementPage() {
                   </div>
                 )}
 
-                {/* ══ FINANCE (hidden for Individual) ══ */}
+                {/* â•â• FINANCE (hidden for Individual) â•â• */}
                 {kpDialogTab === "finance" && !isIndividual && (
                   <div className="grid grid-cols-2 gap-3">
                     <FField label="Sharing Ratio (%)">
@@ -3058,7 +3046,7 @@ export default function ClientManagementPage() {
                   </div>
                 )}
 
-                {/* ══ ADDRESS ══ */}
+                {/* â•â• ADDRESS â•â• */}
                 {kpDialogTab === "address" && (
                   <div className="space-y-4">
                     {/* Pincode — top */}
@@ -3179,7 +3167,7 @@ export default function ClientManagementPage() {
                   </div>
                 )}
 
-                {/* ══ CONTACTS ══ */}
+                {/* â•â• CONTACTS â•â• */}
                 {kpDialogTab === "contacts" && (
                   <div className="space-y-5">
 

@@ -1,7 +1,9 @@
-"use client";
+﻿"use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
+import { gql } from "@/app/lib/gql";
+import { formatDate } from "@/app/lib/utils";
 import { useSearchParams } from "next/navigation";
 import PageHeader from "../../components/PageHeader";
 
@@ -9,18 +11,6 @@ import PageHeader from "../../components/PageHeader";
 
 const PDF_API = "https://api.ksvca.com/api/extract-pdf-page-aspdf/";
 
-// ─── GraphQL Helper ───────────────────────────────────────────────────────────
-
-async function gql(query: string, variables?: Record<string, unknown>) {
-  const res = await fetch("/api/graphql", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, variables }),
-  });
-  const json = await res.json();
-  if (json.errors) throw new Error(json.errors[0]?.message || "GraphQL error");
-  return json.data;
-}
 
 // ─── Queries & Mutations ──────────────────────────────────────────────────────
 
@@ -139,16 +129,6 @@ interface ErrorRow {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function formatDate(str: string | null | undefined): string {
-  if (!str) return "—";
-  try {
-    const parts = str.split(/[-/T]/);
-    if (parts.length >= 3 && parts[0].length === 4) {
-      return `${parts[2].substring(0, 2)}-${parts[1]}-${parts[0]}`;
-    }
-    return str;
-  } catch { return str; }
-}
 
 function normalizeDate(value: string | null | undefined): string | null {
   if (!value) return null;

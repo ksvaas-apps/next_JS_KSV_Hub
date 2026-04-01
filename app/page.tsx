@@ -33,13 +33,13 @@ function LoginContent() {
 
         {/* ── Brand ── */}
         <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-16 h-16 bg-white rounded-2xl shadow-lg mb-4">
-            <svg className="w-10 h-10 text-indigo-900" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z" />
-            </svg>
+          {/* KSV Logo */}
+          <div className="inline-flex items-center justify-center mb-5">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/KSV.jpg" alt="KSV" className="h-24 w-auto drop-shadow-lg" />
           </div>
           <h1 className="text-3xl font-bold text-white tracking-tight">KSV Hub</h1>
-          <p className="text-indigo-300 mt-1 text-sm">Centralized Practice Management</p>
+          <p className="text-indigo-300 mt-1 text-sm tracking-wide">Centralized Practice Management</p>
         </div>
 
         {/* ── Card ── */}
@@ -66,6 +66,12 @@ function LoginContent() {
           <div className="mt-6 pt-6 border-t border-gray-100">
             <p className="text-gray-400 text-xs text-center">
               Access restricted to KSV organization accounts only
+            </p>
+            <p className="text-center text-sm text-gray-500 mt-4">
+              New to KSV Hub?{" "}
+              <a href="/signup" className="text-indigo-700 font-semibold hover:text-indigo-900 hover:underline transition-colors">
+                Request Access
+              </a>
             </p>
           </div>
         </div>

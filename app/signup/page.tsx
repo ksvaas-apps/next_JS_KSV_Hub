@@ -1,11 +1,11 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useLOV } from "@/app/hooks/useLOV";
-import { useAttachmentUpload } from "@/app/hooks/useAttachmentUpload";
+import { useRouter } from "next/navigation";
 import PageHeader from "../components/PageHeader";
 
 export default function SignupPage() {
+  const router = useRouter();
   const [form, setForm] = useState<any>({});
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [resumeFile, setResumeFile] = useState<File | null>(null);
@@ -24,21 +24,34 @@ export default function SignupPage() {
   const [confirmationData, setConfirmationData] = useState<any>(null);
   const [missingFields, setMissingFields] = useState<string[]>([]);
 
-  // Get useAttachmentUpload hook
-  const { upload: attachmentUpload } = useAttachmentUpload();
-
   const [genderOptions] = useState<any[]>([
     { label: "Male", value: "M" },
     { label: "Female", value: "F" }
   ]);
 
-  // Fetch LOV data using custom hook
-  const { data: lovData, loading: lovLoading, error: lovError } = useLOV(
-    ["Blood Group", "Marital Status"]
-  );
+  const [lovLoading, setLovLoading] = useState(true);
+  const [lovError, setLovError] = useState<string | null>(null);
+  const [bloodGroups, setBloodGroups] = useState<any[]>([]);
+  const [maritalStatuses, setMaritalStatuses] = useState<any[]>([]);
 
-  const bloodGroups = lovData["Blood Group"] || [];
-  const maritalStatuses = lovData["Marital Status"] || [];
+  // Fetch LOV data from public endpoint (no auth required)
+  useEffect(() => {
+    fetch("/api/public/lov?fields=Blood%20Group,Marital%20Status")
+      .then((res) => res.json())
+      .then((items: any[]) => {
+        setBloodGroups(
+          items.filter((i) => i.field_name === "Blood Group").map((i) => ({ label: i.value, value: i.lov_id }))
+        );
+        setMaritalStatuses(
+          items.filter((i) => i.field_name === "Marital Status").map((i) => ({ label: i.value, value: i.lov_id }))
+        );
+        setLovLoading(false);
+      })
+      .catch(() => {
+        setLovError("Failed to load options");
+        setLovLoading(false);
+      });
+  }, []);
 
   /* ================= VALIDATION FUNCTIONS ================= */
 
@@ -152,118 +165,48 @@ export default function SignupPage() {
     setUploadProgress(0);
 
     try {
-      // Step 2: Build object for GraphQL mutation
       setCurrentStep(1);
-      setStepMessage("Building employee application object...");
-      await new Promise(resolve => setTimeout(resolve, 500));
+      setStepMessage("Preparing submission...");
+      setUploadProgress(10);
 
-      const insertObject = {
-        first_name: form.first_name,
-        middle_name: form.middle_name || null,
-        last_name: form.last_name,
-        date_of_birth: form.dob,
-        marital_status: form.marital_status,
-        sex: form.gender,
-        blood_type: form.blood_group,
-        pan: form.pan,
-        ct_number: form.contact_no,
-        ct_email: form.email,
-      };
+      // Build multipart form — single call to /api/public/signup handles
+      // the GraphQL mutation and MinIO uploads entirely server-side
+      const fd = new FormData();
+      fd.append('first_name',     form.first_name);
+      fd.append('middle_name',    form.middle_name || '');
+      fd.append('last_name',      form.last_name);
+      fd.append('dob',            form.dob);
+      fd.append('marital_status', form.marital_status);
+      fd.append('gender',         form.gender);
+      fd.append('blood_group',    form.blood_group);
+      fd.append('pan',            form.pan);
+      fd.append('contact_no',     form.contact_no);
+      fd.append('email',          form.email);
+      fd.append('photo',          photoFile!);
+      fd.append('resume',         resumeFile!);
 
-      // Step 3: Run GraphQL mutation to insert record
       setCurrentStep(2);
-      setStepMessage("Saving application data to database...");
-      
-      const gqlResponse = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `
-            mutation insert_employee_application($objects: [hr_emp_appl_t_insert_input!]!) {
-              insert_hr_emp_appl_t(objects: $objects) {
-                returning {
-                  int_id
-                }
-              }
-            }
-          `,
-          variables: {
-            objects: [insertObject],
-          },
-        }),
-      });
+      setStepMessage("Saving application and uploading files...");
+      setUploadProgress(40);
 
-      if (!gqlResponse.ok) {
-        throw new Error(`GraphQL request failed: ${gqlResponse.statusText}`);
+      const res = await fetch('/api/public/signup', { method: 'POST', body: fd });
+      const result = await res.json();
+
+      if (!res.ok || !result.success) {
+        throw new Error(result.error || 'Signup failed');
       }
 
-      const gqlData = await gqlResponse.json();
-
-      if (gqlData.errors) {
-        throw new Error(gqlData.errors[0]?.message || "GraphQL mutation failed");
-      }
-
-      const intId = gqlData.data?.insert_hr_emp_appl_t?.returning?.[0]?.int_id;
-      if (!intId) {
-        throw new Error("No int_id returned from database");
-      }
-
-      // Step 4: Upload photo
-      setCurrentStep(3);
-      setStepMessage("Uploading photo...");
-      setUploadProgress(33);
-
-      const photoExtIndex = photoFile!.name.lastIndexOf('.');
-      const photoExt = photoExtIndex > -1 ? photoFile!.name.substring(photoExtIndex + 1) : '';
-      const photoResult = await attachmentUpload({
-        file: photoFile!,
-        ref_id: String(intId),
-        ref_table: "emp_int_t",
-        attachment_type: "Photo",
-        user_id: form.user_id || "1",
-        bucket: "master-docs",
-        file_name: 'Photo',
-        filePath: `emp_int_t/${intId}`,
-      });
-
-      if (!photoResult.success) {
-        throw new Error(photoResult.error || "Photo upload failed");
-      }
-
-      // Step 5: Upload resume
-      setCurrentStep(4);
-      setStepMessage("Uploading resume...");
-      setUploadProgress(66);
-
-      const resumeExtIndex = resumeFile!.name.lastIndexOf('.');
-      const resumeExt = resumeExtIndex > -1 ? resumeFile!.name.substring(resumeExtIndex + 1) : '';
-      const resumeResult = await attachmentUpload({
-        file: resumeFile!,
-        ref_id: String(intId),
-        ref_table: "emp_int_t",
-        attachment_type: "Resume",
-        user_id: form.user_id || "1",
-        bucket: "master-docs",
-        file_name: 'Resume',
-        filePath: `emp_int_t/${intId}`,
-      });
-
-      if (!resumeResult.success) {
-        throw new Error(resumeResult.error || "Resume upload failed");
-      }
-
-      // Step 6: Show confirmation
       setCurrentStep(5);
       setStepMessage("Registration complete!");
       setUploadProgress(100);
 
       setConfirmationData({
-        intId,
-        firstName: form.first_name,
-        lastName: form.last_name,
-        email: form.email,
-        photoUrl: photoResult.url,
-        resumeUrl: resumeResult.url,
+        intId:     result.intId,
+        firstName: result.firstName,
+        lastName:  result.lastName,
+        email:     result.email,
+        photoUrl:  result.photoUrl,
+        resumeUrl: result.resumeUrl,
       });
 
       // Reset form fields but keep confirmation visible
@@ -273,6 +216,9 @@ export default function SignupPage() {
       setPhotoPreview(null);
       setUploadProgress(0);
       setErrors({});
+
+      // Redirect to login page after 3 seconds
+      setTimeout(() => router.push("/"), 3000);
       setSubmissionError(null);
       setMissingFields([]);
       setCurrentStep(0);

@@ -57,7 +57,13 @@ export const useFlowsApi = <T = any>(): UseFlowsApiResult<T> => {
         };
 
         const response = await fetch("/api/jwt-webhook", requestInit);
-        const result = await response.json();
+        const text = await response.text();
+        let result: any = {};
+        try {
+          result = text ? JSON.parse(text) : {};
+        } catch {
+          if (!response.ok) throw new Error(`API Error: ${response.status}`);
+        }
 
         if (!response.ok) {
           const errorMsg = result.error || result.details || `API Error: ${response.status}`;

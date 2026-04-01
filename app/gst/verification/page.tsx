@@ -1,10 +1,12 @@
-"use client";
+﻿"use client";
 
 import { useState, useEffect, useMemo, useCallback, Suspense } from "react";
 import LoadingCard from "@/app/components/LoadingCard";
 import { useSession } from "next-auth/react";
+import { gql } from "@/app/lib/gql";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../../components/PageHeader";
+import SmallSpinner from "@/app/components/SmallSpinner";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -40,18 +42,6 @@ type LineKey = typeof LINE_ITEM_KEYS[number];
 const NUMERIC_KEYS = new Set(["quantity","rate","tax_rate","taxable_value","igst","cgst","sgst"]);
 const CALC_KEYS    = new Set(["quantity","rate","tax_rate"]);
 
-// ─── GraphQL Helper ───────────────────────────────────────────────────────────
-
-async function gql(query: string, variables?: Record<string, unknown>) {
-  const res = await fetch("/api/graphql", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, variables }),
-  });
-  const json = await res.json();
-  if (json.errors) throw new Error(json.errors[0]?.message || "GraphQL error");
-  return json.data;
-}
 
 // ─── Queries & Mutations ──────────────────────────────────────────────────────
 
@@ -199,13 +189,6 @@ function Spinner() {
   return <div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white" />;
 }
 
-function SmallSpinner() {
-  return (
-    <span className="inline-block align-middle">
-      <span className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white block" />
-    </span>
-  );
-}
 
 function FSelect({
   value, options, onChange, placeholder, disabled, loading, className = "",
@@ -605,7 +588,7 @@ function GstVerificationPage() {
       {/* ── Body ── */}
       <div className="flex-1 overflow-hidden p-4 flex gap-4">
 
-        {/* ══ LEFT: Search + Results ══ */}
+        {/* â•â• LEFT: Search + Results â•â• */}
         <div className="w-80 shrink-0 flex flex-col gap-3 overflow-hidden">
 
           {/* Filters card */}
@@ -737,7 +720,7 @@ function GstVerificationPage() {
           )}
         </div>
 
-        {/* ══ RIGHT: Detail Panel ══ */}
+        {/* â•â• RIGHT: Detail Panel â•â• */}
         <div className="flex-1 min-w-0 flex flex-col">
           {!selectedInvoice ? (
             <div className="flex-1 flex flex-col items-center justify-center bg-white rounded-2xl border border-slate-200 shadow-sm text-slate-400 gap-3">
