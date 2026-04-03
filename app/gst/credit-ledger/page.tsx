@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback } from "react";
-import { useSession } from "next-auth/react";
+import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
+import { encrypt, decrypt } from "@/app/lib/crypto";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../../components/PageHeader";
 
@@ -555,14 +556,14 @@ export default function CreditLedgerPage() {
     try {
       const res = await fetch("/api/process-ledger", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        headers: { "Content-Type": "text/plain" },
+        body: await encrypt(JSON.stringify({
           old_gst_rec_id: ledger?.gst_rec_id ?? null,
           new_gst_rec_id: gstRecId,
           late_fee: parseFloat(genLateFee) || 0,
-        }),
+        })),
       });
-      const result = await res.json();
+      const result = JSON.parse(await decrypt(await res.text()));
       if (!res.ok || result.status !== "success") {
         throw new Error(result.message || result.error || "Generate failed");
       }

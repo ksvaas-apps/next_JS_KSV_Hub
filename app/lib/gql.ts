@@ -1,18 +1,55 @@
 /**
  * Shared GraphQL client helper — calls the internal /api/graphql proxy.
+ * The request body is AES-GCM encrypted so query text and variables are
+ * not visible as plain JSON in the browser network tab.
  * Use this in all client-side pages and hooks.
  * Server-side route handlers that need direct Hasura access should use GQL_URL directly.
  */
+
+const _KEY_SRC =
+  (typeof process !== "undefined" && (process.env as any).NEXT_PUBLIC_GQL_PROXY_KEY) ||
+  "ksv-gql-px-aes-gcm-default-key!!";
+
+async function _importKey(usage: KeyUsage[]): Promise<CryptoKey> {
+  const raw = new TextEncoder().encode(_KEY_SRC.padEnd(32, "!").slice(0, 32));
+  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, usage);
+}
+
+async function _encrypt(data: object): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await _importKey(["encrypt"]);
+  const cipher = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    key,
+    new TextEncoder().encode(JSON.stringify(data))
+  );
+  const buf = new Uint8Array(12 + cipher.byteLength);
+  buf.set(iv);
+  buf.set(new Uint8Array(cipher), 12);
+  return btoa(String.fromCharCode(...buf));
+}
+
+async function _decrypt(encrypted: string): Promise<object> {
+  const buf = Uint8Array.from(atob(encrypted), (c) => c.charCodeAt(0));
+  const iv = buf.slice(0, 12);
+  const cipher = buf.slice(12);
+  const key = await _importKey(["decrypt"]);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, cipher);
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
 export async function gql(
   query: string,
   variables?: Record<string, unknown>
 ): Promise<any> {
+  const body = await _encrypt({ query, variables });
   const res = await fetch("/api/graphql", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, variables }),
+    headers: { "Content-Type": "text/plain" },
+    body,
   });
-  const json = await res.json();
+  const text = await res.text();
+  const json = await _decrypt(text) as any;
   if (json.errors) throw new Error(json.errors[0]?.message || "GraphQL error");
   return json.data;
 }

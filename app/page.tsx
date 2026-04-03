@@ -56,7 +56,7 @@ function LoginContent() {
 
           {/* Microsoft sign-in button */}
           <button
-            onClick={() => signIn("microsoft-entra-id", { callbackUrl: "/home" })}
+            onClick={() => signIn("microsoft-entra-id", { callbackUrl: "/dashboard" })}
             className="w-full flex items-center justify-center gap-3 px-6 py-3 bg-indigo-900 text-white rounded-xl font-semibold hover:bg-indigo-800 active:scale-[0.98] transition-all shadow-md focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-2"
           >
             <MicrosoftLogo />

@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useLOV } from "@/app/hooks/useLOV";
+import { gql } from "@/app/lib/gql";
 import PageHeader from "../../components/PageHeader";
 
 export default function SignupApprovalsPage() {
@@ -53,17 +54,10 @@ export default function SignupApprovalsPage() {
         }
       `;
 
-      const response = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query }),
-      });
+      const result = await gql(query);
 
-      const result = await response.json();
-
-      if (result.data?.hr_emp_appl_t) {
-        // Format the data to match component requirements
-        const formattedApprovals = result.data.hr_emp_appl_t.map((item: any) => ({
+      if (result?.hr_emp_appl_t) {
+        const formattedApprovals = result.hr_emp_appl_t.map((item: any) => ({
           int_id: item.int_id,
           first_name: item.first_name,
           middle_name: item.middle_name,
@@ -75,12 +69,10 @@ export default function SignupApprovalsPage() {
         setApprovals(formattedApprovals);
         if (formattedApprovals.length > 0) {
           setSelectedApproval(formattedApprovals[0]);
-          // Fetch full details for selected approval
           fetchApprovalDetails(formattedApprovals[0].int_id);
         }
-      } else if (result.errors) {
-        console.error("GraphQL errors:", result.errors);
-        console.error("Full response:", result);
+      } else {
+        console.error("GraphQL errors or no data returned");
       }
     } catch (err) {
       console.error("Failed to fetch approvals:", err);
@@ -118,19 +110,10 @@ export default function SignupApprovalsPage() {
         }
       `;
 
-      const response = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ 
-          query,
-          variables: { intid: intId }
-        }),
-      });
+      const result = await gql(query, { intid: intId });
 
-      const result = await response.json();
-
-      if (result.data?.hr_emp_appl_t?.[0]) {
-        const item = result.data.hr_emp_appl_t[0];
+      if (result?.hr_emp_appl_t?.[0]) {
+        const item = result.hr_emp_appl_t[0];
         
         // Extract photo and resume from attachments based on document type
         let photoUrl = "";
@@ -172,13 +155,9 @@ export default function SignupApprovalsPage() {
         };
         setSelectedApproval(detailedApproval);
         setEditForm(detailedApproval);
-      } else if (result.errors) {
-        console.error("Full GraphQL Response:", JSON.stringify(result, null, 2));
-        console.error("GraphQL Error Details:", result.errors.map((e: any) => ({
-          message: e.message,
-          extensions: e.extensions
-        })));
-        alert(`Failed to load application details: ${result.errors[0]?.message || 'Unknown error'}`);
+      } else {
+        console.error("Full GraphQL Response: no data");
+        alert(`Failed to load application details`);
       }
     } catch (err) {
       console.error("Failed to fetch approval details:", err);
@@ -266,36 +245,26 @@ export default function SignupApprovalsPage() {
         }
       `;
 
-      const employeeResponse = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: createEmployeeMutation,
-          variables: {
-            firstName: selectedApproval.first_name,
-            middleName: selectedApproval.middle_name,
-            lastName: selectedApproval.last_name,
-            dob: selectedApproval.dob,
-            maritalStatus: selectedApproval.marital_status,
-            sex: selectedApproval.sex,
-            bloodType: selectedApproval.blood_group,
-            pan: selectedApproval.pan,
-            ctNumber: parseInt(selectedApproval.contact_no) || 0,
-            ctEmail: approvalForm.official_email,
-          },
-        }),
+      const employeeResult = await gql(createEmployeeMutation, {
+        firstName: selectedApproval.first_name,
+        middleName: selectedApproval.middle_name,
+        lastName: selectedApproval.last_name,
+        dob: selectedApproval.dob,
+        maritalStatus: selectedApproval.marital_status,
+        sex: selectedApproval.sex,
+        bloodType: selectedApproval.blood_group,
+        pan: selectedApproval.pan,
+        ctNumber: parseInt(selectedApproval.contact_no) || 0,
+        ctEmail: approvalForm.official_email,
       });
 
-      const employeeResult = await employeeResponse.json();
-
-      if (!employeeResult.data?.insert_hr_employee_t) {
-        console.error("Failed to create employee - Full Response:", JSON.stringify(employeeResult, null, 2));
-        const errorMsg = employeeResult.errors?.[0]?.message || "Unknown error";
-        alert(`Failed to create employee: ${errorMsg}`);
+      if (!employeeResult?.insert_hr_employee_t) {
+        console.error("Failed to create employee");
+        alert(`Failed to create employee`);
         return;
       }
 
-      const employeeId = employeeResult.data.insert_hr_employee_t.returning[0].employee_id;
+      const employeeId = employeeResult.insert_hr_employee_t.returning[0].employee_id;
 
       // Step 2: Create user record in user_t
       const createUserMutation = `
@@ -315,25 +284,15 @@ export default function SignupApprovalsPage() {
       // Format date to sv-SE format (YYYY-MM-DD)
       const formattedStartDate = new Date(approvalForm.start_date).toLocaleDateString("sv-SE");
 
-      const userResponse = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: createUserMutation,
-          variables: {
-            userName: approvalForm.official_email,
-            startDate: formattedStartDate,
-            employeeId: employeeId,
-          },
-        }),
+      const userResult = await gql(createUserMutation, {
+        userName: approvalForm.official_email,
+        startDate: formattedStartDate,
+        employeeId: employeeId,
       });
 
-      const userResult = await userResponse.json();
-
-      if (!userResult.data?.insert_sysadmin_user_t) {
-        console.error("Failed to create user - Full Response:", JSON.stringify(userResult, null, 2));
-        const errorMsg = userResult.errors?.[0]?.message || "Unknown error";
-        alert(`Failed to create user: ${errorMsg}`);
+      if (!userResult?.insert_sysadmin_user_t) {
+        console.error("Failed to create user");
+        alert(`Failed to create user`);
         return;
       }
 
@@ -352,26 +311,14 @@ export default function SignupApprovalsPage() {
         }
       `;
 
-      const roleResponse = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: createRoleMutation,
-          variables: {
-            empId: employeeId,
-            roleId: parseInt(approvalForm.employee_role) || 0,
-            startDate: formattedStartDate,
-          },
-        }),
+      const roleResult = await gql(createRoleMutation, {
+        empId: employeeId,
+        roleId: parseInt(approvalForm.employee_role) || 0,
+        startDate: formattedStartDate,
       });
 
-      const roleResult = await roleResponse.json();
-
-      if (!roleResult.data?.insert_hr_emp_role_map_t) {
-        console.error("Failed to create employee role mapping - Full Response:", JSON.stringify(roleResult, null, 2));
-        const roleErrorMsg = roleResult.errors?.[0]?.message || "Unknown error";
-        console.error(`Error: ${roleErrorMsg}`);
-        console.error("However, employee and user were created. Continuing with approval...");
+      if (!roleResult?.insert_hr_emp_role_map_t) {
+        console.error("Failed to create employee role mapping");
       }
 
       // Step 4: Update application status to Approved
@@ -387,21 +334,12 @@ export default function SignupApprovalsPage() {
         }
       `;
 
-      const approveResponse = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: approveApplicationMutation,
-          variables: {
-            intid: selectedApproval.int_id,
-            empId: employeeId,
-          },
-        }),
+      const approveResult = await gql(approveApplicationMutation, {
+        intid: selectedApproval.int_id,
+        empId: employeeId,
       });
 
-      const approveResult = await approveResponse.json();
-
-      if (approveResult.data?.update_hr_emp_appl_t_by_pk) {
+      if (approveResult?.update_hr_emp_appl_t_by_pk) {
         alert("Application approved! Employee records created successfully.");
         setSelectedApproval(null);
         setShowApprovalModal(false);
@@ -413,8 +351,7 @@ export default function SignupApprovalsPage() {
           start_date: "",
         });
         fetchApprovals();
-      } else if (approveResult.errors) {
-        console.error("GraphQL errors:", approveResult.errors);
+      } else {
         alert("Application approved with some errors. Please verify employee records.");
       }
     } catch (err) {
@@ -441,26 +378,16 @@ export default function SignupApprovalsPage() {
         }
       `;
 
-      const response = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: mutation,
-          variables: {
-            intid: selectedApproval.int_id,
-            reason: rejectionReason,
-          },
-        }),
+      const result = await gql(mutation, {
+        intid: selectedApproval.int_id,
+        reason: rejectionReason,
       });
 
-      const result = await response.json();
-
-      if (result.data?.update_hr_emp_appl_t_by_pk) {
+      if (result?.update_hr_emp_appl_t_by_pk) {
         alert("Application rejected");
         setSelectedApproval(null);
         fetchApprovals();
-      } else if (result.errors) {
-        console.error("GraphQL errors:", result.errors);
+      } else {
         alert("Failed to reject application");
       }
     } catch (err) {

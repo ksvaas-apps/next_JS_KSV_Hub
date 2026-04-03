@@ -1,8 +1,10 @@
 "use client";
 
 import { useState, useEffect, useRef, useMemo } from "react";
-import { useSession } from "next-auth/react";
+import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { useLOV } from "@/app/hooks/useLOV";
+import { gql } from "@/app/lib/gql";
+import PageHeader from "../../components/PageHeader";
 
 type ViewMode = "unassigned" | "my-calls" | "team-calls" | "advanced-search";
 
@@ -96,10 +98,6 @@ export default function CallsDashboardPage() {
   const [updateTaskDescription, setUpdateTaskDescription] = useState("");
   const [updateFollowupFlag, setUpdateFollowupFlag] = useState(false);
   const [updateFollowupDate, setUpdateFollowupDate] = useState("");
-
-  // ===== Logos =====
-  const [ksvLogo, setKsvLogo] = useState<string | null>(null);
-  const [caLogo, setCaLogo] = useState<string | null>(null);
 
   // =================== COMPUTED ===================
 
@@ -200,17 +198,7 @@ export default function CallsDashboardPage() {
 
   // =================== API CALLS ===================
 
-  const gqlFetch = async (query: string, variables?: any) => {
-    const res = await fetch("/api/graphql", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query, variables }),
-    });
-    if (!res.ok) throw new Error(`GraphQL request failed: ${res.statusText}`);
-    const result = await res.json();
-    if (result.errors) throw new Error(result.errors[0]?.message || "GraphQL error");
-    return result.data;
-  };
+  const gqlFetch = (query: string, variables?: any) => gql(query, variables);
 
   // Fetch employees
   const fetchEmployees = async () => {
@@ -223,18 +211,6 @@ export default function CallsDashboardPage() {
   };
 
   // Fetch logos
-  const fetchLogos = async () => {
-    try {
-      const res = await fetch("/api/files/list?bucket=common");
-      const data = await res.json();
-      if (data.success) {
-        const ksv = data.files.find((f: any) => f.fileName.toLowerCase().includes("ksv"));
-        const ca = data.files.find((f: any) => f.fileName.toLowerCase().includes("ca"));
-        if (ksv) setKsvLogo(ksv.url);
-        if (ca) setCaLogo(ca.url);
-      }
-    } catch {}
-  };
 
   // Build where condition
   const buildWhereCondition = () => {
@@ -859,7 +835,6 @@ export default function CallsDashboardPage() {
   // =================== EFFECTS ===================
 
   useEffect(() => {
-    fetchLogos();
     fetchEmployees();
   }, []);
 
@@ -903,20 +878,7 @@ export default function CallsDashboardPage() {
     <div className="h-full w-full flex flex-col bg-slate-100 overflow-hidden">
 
       {/* ===== TOP BAR ===== */}
-      <div className="bg-white border-b border-slate-200 shadow-sm px-6 py-2 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-3">
-          {ksvLogo ? <img src={ksvLogo} alt="KSV" className="h-8 object-contain" /> : <span className="font-bold text-indigo-700 text-sm">KSV</span>}
-          <div className="h-5 w-px bg-slate-300" />
-          <div>
-            <p className="text-xs font-semibold text-slate-400 uppercase tracking-widest">Communication</p>
-            <p className="text-sm font-bold text-slate-800 leading-tight">Call Management</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="text-xs text-slate-500">Logged in as <span className="font-semibold text-slate-700">{session?.user?.name || "User"}</span></span>
-          {caLogo && <img src={caLogo} alt="CA" className="h-8 object-contain" />}
-        </div>
-      </div>
+      <PageHeader category="Communication" title="Call Management" />
 
       {/* ===== MAIN CONTENT ===== */}
       <main className="flex-1 overflow-y-auto p-4">

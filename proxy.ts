@@ -22,7 +22,7 @@ export default auth((req) => {
 
   // ── Authenticated users hitting the login page → redirect to home ─────────
   if (isLoggedIn && pathname === "/") {
-    return NextResponse.redirect(new URL("/home", req.url));
+    return NextResponse.redirect(new URL("/dashboard", req.url));
   }
 
   // ── Unauthenticated users hitting any protected page → redirect to login ──

@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import NavigationSidebar from './Navigation';
-import { SessionProvider } from 'next-auth/react';
 import { usePathname } from 'next/navigation';
 
 interface AppLayoutProps {

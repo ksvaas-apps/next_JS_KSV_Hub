@@ -1,18 +1,18 @@
 ﻿"use client";
 
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { useSession } from "next-auth/react";
+import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from "react";
+import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { formatDate } from "@/app/lib/utils";
 import { useSearchParams } from "next/navigation";
 import PageHeader from "../../components/PageHeader";
 
-// ─── Constants ────────────────────────────────────────────────────────────────
+// --- Constants ----------------------------------------------------------------
 
 const PDF_API = "https://api.ksvca.com/api/extract-pdf-page-aspdf/";
 
 
-// ─── Queries ──────────────────────────────────────────────────────────────────
+// --- Queries ------------------------------------------------------------------
 
 const QUERY_ERROR_LOV = `
   query error_lov {
@@ -93,7 +93,7 @@ const MUTATION_UPDATE_INT = `
   }
 `;
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+// --- Types --------------------------------------------------------------------
 
 interface ErrorRow {
   int_id: string;
@@ -124,13 +124,13 @@ interface StmtLovEntry {
   ins_short_name: string;
 }
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
+// --- Helpers ------------------------------------------------------------------
 
 
 function formatINR(val: string | number | null | undefined): string {
-  if (val === null || val === undefined || val === "" || val === "NA") return "—";
+  if (val === null || val === undefined || val === "" || val === "NA") return "�";
   const n = parseFloat(String(val).replace(/,/g, ""));
-  if (isNaN(n)) return "—";
+  if (isNaN(n)) return "�";
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(n);
 }
 
@@ -152,7 +152,7 @@ function nowISO(): string {
   return new Date().toISOString().replace("T", " ").substring(0, 19);
 }
 
-// ─── Micro-components ─────────────────────────────────────────────────────────
+// --- Micro-components ---------------------------------------------------------
 
 function Spinner({ text = "Loading..." }: { text?: string }) {
   return (
@@ -190,7 +190,7 @@ function FSelect({ value, options, onChange, placeholder, hasError, disabled, lo
         focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition
         disabled:bg-slate-50 disabled:text-slate-400
         ${hasError ? "border-red-400 bg-red-50" : "border-slate-200"}`}>
-      <option value="">{loading ? "Loading…" : (placeholder ?? "Select…")}</option>
+      <option value="">{loading ? "Loading�" : (placeholder ?? "Select�")}</option>
       {options.map((o) => <option key={o.value} value={String(o.value)}>{o.label}</option>)}
     </select>
   );
@@ -219,9 +219,9 @@ function FTextarea({ value, onChange, placeholder, rows = 3 }: {
   );
 }
 
-// ─── Main Page ────────────────────────────────────────────────────────────────
+// --- Main Page ----------------------------------------------------------------
 
-export default function StmtErrorMgtPage() {
+function StmtErrorMgtPage() {
   const { data: session } = useSession();
   const searchParams = useSearchParams();
 
@@ -275,7 +275,7 @@ export default function StmtErrorMgtPage() {
     setTimeout(() => setToast(null), 3500);
   }, []);
 
-  // ── Derived filter options ────────────────────────────────────────
+  // -- Derived filter options ----------------------------------------
   const groupOptions = useMemo(() => {
     const seen = new Set<string>();
     return stmtLovList
@@ -322,13 +322,13 @@ export default function StmtErrorMgtPage() {
       }));
   }, [stmtLovList, filterGroup, filterClient, filterAccount]);
 
-  // ── Selected statement metadata ───────────────────────────────────
+  // -- Selected statement metadata -----------------------------------
   const selectedStmt = useMemo(
     () => stmtLovList.find((s) => s.doc_id === filterDocId) ?? null,
     [stmtLovList, filterDocId]
   );
 
-  // ── Effects ───────────────────────────────────────────────────────
+  // -- Effects -------------------------------------------------------
   useEffect(() => {
     fetchErrorLov();
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -339,7 +339,7 @@ export default function StmtErrorMgtPage() {
     return () => { if (blobUrlRef.current) URL.revokeObjectURL(blobUrlRef.current); };
   }, []);
 
-  // ── Apply URL params once LOV is loaded ───────────────────────────
+  // -- Apply URL params once LOV is loaded ---------------------------
   useEffect(() => {
     const autoDocId = searchParams.get("doc_id");
     if (!autoDocId || stmtLovList.length === 0 || pendingAutoFetch.current !== null) return;
@@ -354,7 +354,7 @@ export default function StmtErrorMgtPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stmtLovList, searchParams]);
 
-  // ── Auto-fetch once filterDocId has been set from URL params ──────
+  // -- Auto-fetch once filterDocId has been set from URL params ------
   useEffect(() => {
     if (pendingAutoFetch.current && filterDocId === pendingAutoFetch.current) {
       pendingAutoFetch.current = null;
@@ -363,7 +363,7 @@ export default function StmtErrorMgtPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filterDocId]);
 
-  // ── Open edit panel after row click renders the loading indicator ──
+  // -- Open edit panel after row click renders the loading indicator --
   useEffect(() => {
     if (!openingRow) return;
     openEditPanel(openingRow.row, openingRow.idx);
@@ -371,7 +371,7 @@ export default function StmtErrorMgtPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openingRow]);
 
-  // ── Fetch helpers ─────────────────────────────────────────────────
+  // -- Fetch helpers -------------------------------------------------
   async function fetchErrorLov() {
     setStmtLovLoading(true);
     try {
@@ -379,13 +379,13 @@ export default function StmtErrorMgtPage() {
       const raw = (data?.file_file_upload_t ?? []) as any[];
       const entries: StmtLovEntry[] = raw.map((r) => ({
         doc_id: r.doc_id,
-        group_name: r.client_t?.lov_t?.value ?? "—",
+        group_name: r.client_t?.lov_t?.value ?? "�",
         client_id: r.client_t?.client_id ?? 0,
-        client_name: r.client_t?.legal_name ?? "—",
-        account_number: r.account_t?.account_number ?? "—",
+        client_name: r.client_t?.legal_name ?? "�",
+        account_number: r.account_t?.account_number ?? "�",
         stmt_frm: r.stmt_frm ?? "",
         stmt_to: r.stmt_to ?? "",
-        ins_short_name: r.fin_ins_t?.ins_short_name ?? "—",
+        ins_short_name: r.fin_ins_t?.ins_short_name ?? "�",
       }));
       setStmtLovList(entries);
     } catch (e: any) {
@@ -418,7 +418,7 @@ export default function StmtErrorMgtPage() {
     }
   }
 
-  // ── PDF loading ───────────────────────────────────────────────────
+  // -- PDF loading ---------------------------------------------------
   async function loadPdfPage(row: ErrorRow) {
     if (blobUrlRef.current) { URL.revokeObjectURL(blobUrlRef.current); blobUrlRef.current = null; }
     setPdfUrl(null);
@@ -459,7 +459,7 @@ export default function StmtErrorMgtPage() {
     }
   }
 
-  // ── Edit panel open/close ─────────────────────────────────────────
+  // -- Edit panel open/close -----------------------------------------
   function openEditPanel(row: ErrorRow, rowIndex: number) {
     setEditRow(row);
     setCurrentRowIndex(rowIndex);
@@ -484,7 +484,7 @@ export default function StmtErrorMgtPage() {
     setPdfError(null);
   }
 
-  // ── Save ──────────────────────────────────────────────────────────
+  // -- Save ----------------------------------------------------------
   async function handleSave(mode: "close" | "next") {
     if (!editRow) return;
     setEditSaving(true);
@@ -594,7 +594,7 @@ export default function StmtErrorMgtPage() {
     closeEditPanel();
   }
 
-  // ─── Render ───────────────────────────────────────────────────────
+  // --- Render -------------------------------------------------------
   const activeRows = activeTab === "errors" ? errorRows : correctedRows;
 
   const [filterText, setFilterText] = useState("");
@@ -614,7 +614,7 @@ export default function StmtErrorMgtPage() {
   return (
     <div className="h-full flex flex-col overflow-hidden bg-slate-50">
 
-      {/* ── Toast ── */}
+      {/* -- Toast -- */}
       {toast && (
         <div className={`fixed top-4 right-4 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium
           ${toast.type === "success" ? "bg-emerald-500 text-white" : toast.type === "error" ? "bg-red-500 text-white" : "bg-indigo-500 text-white"}`}>
@@ -623,10 +623,10 @@ export default function StmtErrorMgtPage() {
         </div>
       )}
 
-      {/* ── Top header ── */}
+      {/* -- Top header -- */}
       <PageHeader category="Finance" title="Bank Statement Error Management" />
 
-      {/* ── SEARCH / TABLE VIEW ── */}
+      {/* -- SEARCH / TABLE VIEW -- */}
       {viewMode === "search" && (
         <div className="flex flex-col flex-1 overflow-hidden">
 
@@ -681,7 +681,7 @@ export default function StmtErrorMgtPage() {
                   <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5" />
                   </svg>
-                  {stmtLovLoading ? "…" : "Refresh"}
+                  {stmtLovLoading ? "�" : "Refresh"}
                 </button>
               </div>
 
@@ -732,7 +732,7 @@ export default function StmtErrorMgtPage() {
                       type="text"
                       value={filterText}
                       onChange={(e) => setFilterText(e.target.value)}
-                      placeholder="Filter records…"
+                      placeholder="Filter records�"
                       className="pl-6 pr-6 py-1 text-[11px] border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-indigo-400 focus:border-indigo-400 w-44 text-slate-700 placeholder-slate-400"
                     />
                     {filterText && (
@@ -805,12 +805,12 @@ export default function StmtErrorMgtPage() {
                             ${isOpening ? "bg-indigo-100 cursor-wait" : isBlocked ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}
                             ${!isOpening && !isBlocked ? (idx % 2 === 0 ? "bg-white hover:bg-indigo-50/40" : "bg-slate-50/50 hover:bg-indigo-50/40") : ""}`}>
                           <td className="px-3 py-2 text-slate-400 font-mono">{row.stmt_line_no ?? idx + 1}</td>
-                          <td className="px-3 py-2 text-slate-400 font-mono">{row.page_no ?? "—"}</td>
+                          <td className="px-3 py-2 text-slate-400 font-mono">{row.page_no ?? "�"}</td>
                           <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{formatDate(row.trx_date)}</td>
                           <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{formatDate(row.value_date)}</td>
-                          <td className="px-3 py-2 text-slate-600 max-w-[100px] truncate">{row.ref_no_org ?? "—"}</td>
+                          <td className="px-3 py-2 text-slate-600 max-w-[100px] truncate">{row.ref_no_org ?? "�"}</td>
                           <td className="px-3 py-2 text-slate-600 max-w-[240px] truncate" title={row.description ?? ""}>
-                            {row.description ?? "—"}
+                            {row.description ?? "�"}
                           </td>
                           <td className="px-3 py-2 text-right text-emerald-700 font-mono whitespace-nowrap">{formatINR(row.deposit)}</td>
                           <td className="px-3 py-2 text-right text-red-600 font-mono whitespace-nowrap">{formatINR(row.withdrawal)}</td>
@@ -842,11 +842,11 @@ export default function StmtErrorMgtPage() {
         </div>
       )}
 
-      {/* ── EDIT / PDF SPLIT VIEW ── */}
+      {/* -- EDIT / PDF SPLIT VIEW -- */}
       {viewMode === "edit" && editRow && (
         <div className="flex flex-1 overflow-hidden min-h-0">
 
-          {/* ── Left pane: Edit form ── */}
+          {/* -- Left pane: Edit form -- */}
           <div className="w-[420px] shrink-0 flex flex-col bg-white border-r border-slate-200 overflow-hidden">
 
             {/* Pane header */}
@@ -864,8 +864,8 @@ export default function StmtErrorMgtPage() {
                   <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                 </svg>
                 <p className="text-xs font-bold text-slate-700 truncate">
-                  Line {editRow.stmt_line_no ?? "—"}
-                  <span className="text-slate-400 font-normal ml-1">&middot; Page {editRow.page_no ?? "—"}</span>
+                  Line {editRow.stmt_line_no ?? "�"}
+                  <span className="text-slate-400 font-normal ml-1">&middot; Page {editRow.page_no ?? "�"}</span>
                 </p>
               </div>
               {activeRows.length > 0 && (
@@ -953,7 +953,7 @@ export default function StmtErrorMgtPage() {
               )}
             </div>
 
-            {/* Action buttons – fixed at bottom */}
+            {/* Action buttons � fixed at bottom */}
             <div className="shrink-0 px-4 py-3 border-t border-slate-100 bg-white flex gap-2">
               <button onClick={closeEditPanel}
                 className="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition">
@@ -961,16 +961,16 @@ export default function StmtErrorMgtPage() {
               </button>
               <button onClick={() => handleSave("close")} disabled={editSaving}
                 className="flex-1 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-500 hover:bg-indigo-600 disabled:opacity-50 rounded-lg transition">
-                {editSaving ? "Saving…" : "Update & Close"}
+                {editSaving ? "Saving�" : "Update & Close"}
               </button>
               <button onClick={() => handleSave("next")} disabled={editSaving}
                 className="flex-1 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 rounded-lg transition">
-                {editSaving ? "…" : "Update & Next"}
+                {editSaving ? "�" : "Update & Next"}
               </button>
             </div>
           </div>
 
-          {/* ── Right pane: PDF viewer ── */}
+          {/* -- Right pane: PDF viewer -- */}
           <div className="flex-1 flex flex-col overflow-hidden bg-slate-100">
 
             {/* PDF header bar */}
@@ -981,7 +981,7 @@ export default function StmtErrorMgtPage() {
                 </svg>
                 <span className="font-medium">Statement Page</span>
                 <span className="text-slate-400">&middot;</span>
-                <span className="font-bold text-white">Page {editRow.page_no ?? "—"}</span>
+                <span className="font-bold text-white">Page {editRow.page_no ?? "�"}</span>
                 {editRow.file_upload_t?.input_pdf_path && (
                   <>
                     <span className="text-slate-400">&middot;</span>
@@ -1040,5 +1040,13 @@ export default function StmtErrorMgtPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function StmtErrorsPage() {
+  return (
+    <Suspense>
+      <StmtErrorMgtPage />
+    </Suspense>
   );
 }

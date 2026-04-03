@@ -1,7 +1,8 @@
 ﻿"use client";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { useSession } from "next-auth/react";
+import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
+import { gql } from "@/app/lib/gql";
 import { formatDateLong as formatDate, formatDateTime } from "@/app/lib/utils";
 import PageHeader from "../../components/PageHeader";
 
@@ -119,12 +120,8 @@ const Q_TASK_UPDATES = `query Q_TASK_UPDATES($task_id: Int!) {
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 async function gqlFetch(query: string, variables?: Record<string, unknown>) {
-  const res = await fetch("/api/graphql", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, variables }),
-  });
-  return res.json();
+  const data = await gql(query, variables);
+  return { data, errors: undefined as unknown };
 }
 
 function formatMinutes(mins: number): string {

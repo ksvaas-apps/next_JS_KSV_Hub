@@ -1,6 +1,12 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest } from 'next/server';
+import { encrypt } from '@/app/lib/crypto';
 
 const PY_API_URL = process.env.PY_API_URL || 'https://dev-api.ksvca.com';
+
+async function encRes(data: object, status = 200): Promise<Response> {
+  const text = await encrypt(JSON.stringify(data));
+  return new Response(text, { status, headers: { 'Content-Type': 'text/plain' } });
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -15,9 +21,9 @@ export async function POST(request: NextRequest) {
       ? await response.json()
       : await response.text();
 
-    return NextResponse.json(data, { status: response.status });
+    return encRes(data as object, response.status);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return NextResponse.json({ error: message }, { status: 500 });
+    return encRes({ error: message }, 500);
   }
 }

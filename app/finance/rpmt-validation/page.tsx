@@ -1,7 +1,7 @@
 ﻿"use client";
 
 import { useState, useEffect, useMemo, useCallback, Suspense } from "react";
-import { useSession } from "next-auth/react";
+import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { formatDate } from "@/app/lib/utils";
 import { useRouter, useSearchParams } from "next/navigation";

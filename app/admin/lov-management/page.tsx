@@ -1,19 +1,12 @@
 ﻿"use client";
 
 import { useState, useEffect } from "react";
-import { useSession } from "next-auth/react";
 import { gql } from "@/app/lib/gql";
 import { formatDate } from "@/app/lib/utils";
+import PageHeader from "../../components/PageHeader";
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 export default function LOVManagementPage() {
-  // ===== NextAuth Session =====
-  const { data: session } = useSession();
-
-  // ===== UI State =====
-  const [ksvLogo, setKsvLogo] = useState<string | null>(null);
-  const [caLogo, setCaLogo] = useState<string | null>(null);
-
   // ===== Field Selection =====
   const [fieldNames, setFieldNames] = useState<any[]>([]);
   const [selectedField, setSelectedField] = useState("");
@@ -37,28 +30,8 @@ export default function LOVManagementPage() {
 
   // ===== Fetch Logos on Mount =====
   useEffect(() => {
-    fetchLogos();
     fetchFieldNames();
   }, []);
-
-  const fetchLogos = async () => {
-    try {
-      const res = await fetch(`/api/files/list?bucket=common`);
-      const data = await res.json();
-      if (data.success) {
-        const ksv = data.files.find((f: any) =>
-          f.fileName.toLowerCase().includes("ksv")
-        );
-        const ca = data.files.find((f: any) =>
-          f.fileName.toLowerCase().includes("ca")
-        );
-        if (ksv) setKsvLogo(ksv.url);
-        if (ca) setCaLogo(ca.url);
-      }
-    } catch (err) {
-      console.error("Logo fetch failed", err);
-    }
-  };
 
   const fetchFieldNames = async () => {
     setFieldLoading(true);
@@ -262,23 +235,7 @@ export default function LOVManagementPage() {
     <div className="min-h-screen bg-slate-100 flex flex-col">
 
       {/* ── Top Bar ─────────────────────────────────────────────────────── */}
-      <header className="bg-white border-b border-slate-200 shadow-sm px-6 py-2 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          {ksvLogo && <img src={ksvLogo} alt="KSV" className="h-8" />}
-          <div className="h-6 w-px bg-slate-300" />
-          <div>
-            <p className="text-xs font-semibold text-slate-400 uppercase tracking-widest">Admin</p>
-            <h1 className="text-sm font-bold text-slate-800 leading-tight">LOV Management</h1>
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="text-right">
-            <p className="text-xs text-slate-400">Logged in as</p>
-            <p className="text-xs font-semibold text-slate-700">{session?.user?.name || "User"}</p>
-          </div>
-          {caLogo && <img src={caLogo} alt="CA" className="h-8" />}
-        </div>
-      </header>
+      <PageHeader category="Admin" title="LOV Management" />
 
       {/* ── Main ────────────────────────────────────────────────────────── */}
       <main className="flex-1 p-6">

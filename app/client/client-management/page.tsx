@@ -1,10 +1,24 @@
 ﻿"use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useSession } from "next-auth/react";
+import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
+import { decrypt, encrypt } from "@/app/lib/crypto";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../../components/PageHeader";
+
+async function attachPost(fd: FormData): Promise<void> {
+  const metaKeys = ['ref_id', 'ref_table', 'attachment_type', 'bucket'];
+  const meta: Record<string, string> = {};
+  for (const key of metaKeys) { const v = fd.get(key); if (v !== null) meta[key] = v as string; }
+  const file = fd.get('file') as File;
+  const newFd = new FormData();
+  newFd.append('file', file);
+  newFd.append('meta', await encrypt(JSON.stringify(meta)));
+  const res = await fetch("/api/files/attach", { method: "POST", body: newFd });
+  const json = JSON.parse(await decrypt(await res.text())) as { success: boolean; error?: string };
+  if (!res.ok || !json.success) throw new Error(json.error || "Upload failed");
+}
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -815,11 +829,7 @@ export default function ClientManagementPage() {
         fd.append("ref_table", "key_person_t");
         fd.append("attachment_type", attachType);
         fd.append("bucket", "master-docs");
-        const res = await fetch("/api/files/attach", { method: "POST", body: fd });
-        if (!res.ok) {
-          const e = await res.json().catch(() => ({}));
-          throw new Error(e.error || `Upload failed: ${attachType}`);
-        }
+        await attachPost(fd);
       };
       if (kpPhotoFile)     { setKpUploadMsg("Uploading photo…");           await uploadKpFile(kpPhotoFile,     "Photo");       }
       if (kpPanDocFile)    { setKpUploadMsg("Uploading PAN document…");    await uploadKpFile(kpPanDocFile,    "PAN");          }
@@ -890,16 +900,16 @@ export default function ClientManagementPage() {
     try {
       const res = await fetch("/api/pan/generate-otp", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        headers: { "Content-Type": "text/plain" },
+        body: await encrypt(JSON.stringify({
           panNumber: kpForm.pan.trim(),
           mobNo: kpOtpMobile.trim(),
           areaCd: "91",
           serviceName: "paymentOtpService",
           formName: "PO-03-PYMNT",
-        }),
+        })),
       });
-      const data = await res.json();
+      const data = JSON.parse(await decrypt(await res.text()));
       console.log("[generate-otp response]", JSON.stringify(data));
       if (data.reqId) {
         setKpOtpReqId(data.reqId);
@@ -925,17 +935,17 @@ export default function ClientManagementPage() {
       try {
         const res = await fetch("/api/pan/validate-otp", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+          headers: { "Content-Type": "text/plain" },
+          body: await encrypt(JSON.stringify({
             panNumber: kpForm.pan.trim(),
             otp: digits,
             mobNo: kpOtpMobile.trim().padStart(6, "0"),
             serviceName: "paymentOtpService",
             formName: "PO-03-PYMNT",
             reqId: kpOtpReqId,
-          }),
+          })),
         });
-        const data = await res.json();
+        const data = JSON.parse(await decrypt(await res.text()));
         console.log("[validate-otp response]", JSON.stringify(data));
         // Walk all possible name fields the portal might return (firstNm is the confirmed field)
         const name =
@@ -1251,11 +1261,7 @@ export default function ClientManagementPage() {
           fd.append("ref_table", "location_t");
           fd.append("attachment_type", attachType);
           fd.append("bucket", "master-docs");
-          const res = await fetch("/api/files/attach", { method: "POST", body: fd });
-          if (!res.ok) {
-            const e = await res.json().catch(() => ({}));
-            throw new Error(e.error || `Upload failed: ${attachType}`);
-          }
+          await attachPost(fd);
         };
         if (addrEbBillFile)          await uploadAddrFile(addrEbBillFile,          "EB Bill");
         if (addrPropertyTaxFile)     await uploadAddrFile(addrPropertyTaxFile,     "Property Tax");
@@ -1319,11 +1325,7 @@ export default function ClientManagementPage() {
         fd.append("ref_table", "notice_t");
         fd.append("attachment_type", "Notice");
         fd.append("bucket", "master-docs");
-        const res = await fetch("/api/files/attach", { method: "POST", body: fd });
-        if (!res.ok) {
-          const e = await res.json().catch(() => ({}));
-          throw new Error(e.error || "Document upload failed");
-        }
+        await attachPost(fd);
       }
 
       await loadNotices(clientId);
@@ -1406,11 +1408,7 @@ export default function ClientManagementPage() {
         fd.append("ref_table", "reg_typ_t");
         fd.append("attachment_type", "RC");
         fd.append("bucket", "master-docs");
-        const res = await fetch("/api/files/attach", { method: "POST", body: fd });
-        if (!res.ok) {
-          const e = await res.json().catch(() => ({}));
-          throw new Error(e.error || "Proof upload failed");
-        }
+        await attachPost(fd);
       }
 
       await loadRegistrations(clientId);

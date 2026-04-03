@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
-import { useSession } from "next-auth/react";
+import { gql } from "@/app/lib/gql";
+import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 
 interface LOVItem {
   label: string;
@@ -37,7 +38,6 @@ export const useLOV = (
       setError(null);
 
       try {
-        // Build GraphQL query with dynamic field names
         const fieldNamesString = fieldNames.map(f => `"${f}"`).join(",");
         const query = `
 query GetLOV {
@@ -50,33 +50,12 @@ query GetLOV {
 }
         `;
 
-        const res = await fetch("/api/graphql", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ query }),
-        });
+        const responseData = await gql(query);
 
-        if (!res.ok) {
-          let errorDetail = res.statusText;
-          try {
-            const errBody = await res.json();
-            errorDetail = errBody.errors?.[0]?.message || errBody.error || errBody.detail || res.statusText;
-          } catch {}
-          throw new Error(`GraphQL request failed: ${errorDetail}`);
-        }
-
-        const responseData = await res.json();
-
-        if (responseData.errors) {
-          throw new Error(responseData.errors[0]?.message || "GraphQL error occurred");
-        }
-
-        if (responseData.data && Array.isArray(responseData.data.common_lov_t)) {
-          // Group and format the response by field_name
+        if (responseData && Array.isArray(responseData.common_lov_t)) {
           const groupedData: Record<string, LOVItem[]> = {};
-
           fieldNames.forEach((fieldName) => {
-            const filteredItems = responseData.data.common_lov_t.filter(
+            const filteredItems = responseData.common_lov_t.filter(
               (item: any) => item.field_name === fieldName
             );
             groupedData[fieldName] = filteredItems.map((item: any) => ({
@@ -87,7 +66,6 @@ query GetLOV {
               field_name: item.field_name,
             }));
           });
-
           setData(groupedData);
         } else {
           throw new Error("Unexpected GraphQL response shape: missing data.common_lov_t");

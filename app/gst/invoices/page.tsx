@@ -1,8 +1,9 @@
 ﻿"use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from "react";
-import { useSession } from "next-auth/react";
+import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
+import { decrypt } from "@/app/lib/crypto";
 import { useLOV } from "@/app/hooks/useLOV";
 import LoadingCard from "@/app/components/LoadingCard";
 import PageHeader from "../../components/PageHeader";
@@ -232,15 +233,19 @@ function GstInvoicePage() {
   // ── Upload form state ────────────────────────────────────────────
   const [upGroup, setUpGroup] = useState("");
   const [upClient, setUpClient] = useState("");
-  const [upGstn, setUpGstn] = useState("");
+  const [upGstnText, setUpGstnText] = useState("");   // free-text GST number
+  const [upGstnRegId, setUpGstnRegId] = useState<number | null>(null);  // resolved reg_typ_id
   const [upPeriod, setUpPeriod] = useState("");
   const [upBillType, setUpBillType] = useState("");
   const [upFullDoc, setUpFullDoc] = useState(false);
   const [upCancelBill, setUpCancelBill] = useState(false);
-  const [upSplitPages, setUpSplitPages] = useState("0");
-  const [upFiles, setUpFiles] = useState<File[]>([]);
-  const [dragging, setDragging] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  // staging: files being selected before queuing
+  const [stageSplit, setStageSplit] = useState("0");
+  const [stageFiles, setStageFiles] = useState<File[]>([]);
+  const [stageDragging, setStageDragging] = useState(false);
+  const stageFileInputRef = useRef<HTMLInputElement>(null);
+  // batches queued for final submit
+  const [stagedBatches, setStagedBatches] = useState<{ splitPages: string; files: File[] }[]>([]);
 
   // Upload progress tracking
   const [uploading, setUploading] = useState(false);
@@ -261,6 +266,9 @@ function GstInvoicePage() {
   const [filesModalRow, setFilesModalRow] = useState<UploadRow | null>(null);
   const [filesModalData, setFilesModalData] = useState<UploadFile[]>([]);
   const [filesModalLoading, setFilesModalLoading] = useState(false);
+
+  // Right panel tab
+  const [rightTab, setRightTab] = useState<"queue" | "browse">("queue");
 
   // Toast
   const [toast, setToast] = useState<{ type: "success" | "error" | "info" | "warning"; message: string } | null>(null);
@@ -312,8 +320,6 @@ function GstInvoicePage() {
     clients.find((c) => String(c.client_id) === upClient) ?? null,
     [clients, upClient]);
 
-  const splitPagesNum = Number(upSplitPages) || 0;
-
   // ── Effects ───────────────────────────────────────────────────────
   useEffect(() => {
     if (status !== "authenticated") return;
@@ -321,11 +327,35 @@ function GstInvoicePage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status]);
 
-  // Auto-select GSTN when only one option
+  // When client changes via dropdown: auto-fill GSTN text if only one option
   useEffect(() => {
-    if (upGstnOptions.length === 1) setUpGstn(upGstnOptions[0].value);
-    else setUpGstn("");
-  }, [upGstnOptions]);
+    if (!upClient) return;
+    const c = clients.find((x) => String(x.client_id) === upClient);
+    if (!c) return;
+    if (c.reg_nos.length === 1) {
+      setUpGstnText(c.reg_nos[0].reg_no);
+      setUpGstnRegId(c.reg_nos[0].reg_typ_id);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [upClient, clients]);
+
+  // When GSTN text reaches 15 chars and matches a known registration: auto-set group/client
+  useEffect(() => {
+    if (!upGstnText) { setUpGstnRegId(null); return; }
+    if (upGstnText.length < 15) { setUpGstnRegId(null); return; }
+    const upper = upGstnText.toUpperCase();
+    for (const c of clients) {
+      const r = c.reg_nos.find((x) => x.reg_no.toUpperCase() === upper);
+      if (r) {
+        setUpGroup(String(c.group_id));
+        setUpClient(String(c.client_id));
+        setUpGstnRegId(r.reg_typ_id);
+        return;
+      }
+    }
+    setUpGstnRegId(null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [upGstnText, clients]);
 
   async function fetchClients() {
     setClientsLoading(true);
@@ -347,22 +377,42 @@ function GstInvoicePage() {
   }
 
   // ── Upload handler ────────────────────────────────────────────────
+
+  function handleAddBatch() {
+    if (stageFiles.length === 0) {
+      showToast("error", "Please select at least one file.");
+      return;
+    }
+    const splitNum = Number(stageSplit) || 0;
+    if (splitNum > 0 && stageFiles.length > 1) {
+      showToast("error", "Only one file allowed per batch when Split Pages is enabled.");
+      return;
+    }
+    setStagedBatches((prev) => {
+      const existing = prev.findIndex((b) => b.splitPages === stageSplit);
+      if (existing >= 0) {
+        // Merge into existing group for this split type
+        const updated = [...prev];
+        updated[existing] = { ...updated[existing], files: [...updated[existing].files, ...stageFiles] };
+        return updated;
+      }
+      return [...prev, { splitPages: stageSplit, files: stageFiles }];
+    });
+    setStageFiles([]);
+    if (stageFileInputRef.current) stageFileInputRef.current.value = "";
+  }
+
   async function handleUpload() {
-    // Validation
-    if (!upClient || !upPeriod || !upBillType || !upGstn) {
+    if (!upClient || !upPeriod || !upBillType || !upGstnText) {
       showToast("error", "Please fill all required fields: Client, GSTN, Period, Bill Type.");
       return;
     }
-    if (upFiles.length === 0) {
-      showToast("error", "Please select at least one file to upload.");
+    if (!upGstnRegId) {
+      showToast("error", "GSTN number not found in the system. Please verify and retry.");
       return;
     }
-
-    // For PDFs: split pages is required
-    const hasPdf = upFiles.some((f) => f.name.toLowerCase().endsWith(".pdf"));
-    // If split > 0, allow only one file
-    if (splitPagesNum > 0 && upFiles.length > 1) {
-      showToast("error", "Only one file can be uploaded when Split Pages is enabled.");
+    if (stagedBatches.length === 0) {
+      showToast("error", "Please add at least one batch to the upload queue.");
       return;
     }
 
@@ -385,21 +435,30 @@ function GstInvoicePage() {
       }
     }
 
+    // Flatten all batches
+    const allItems = stagedBatches.flatMap((batch, bi) =>
+      batch.files.map((file) => ({
+        file,
+        splitPages: batch.splitPages,
+        progressKey: `${bi}-${sanitizeFilename(file.name)}`,
+      }))
+    );
+
     setUploading(true);
-    setUploadProgress(upFiles.map((f) => ({ file: f.name, status: "pending" })));
+    setUploadProgress(allItems.map((item) => ({ file: item.progressKey, status: "pending" as const })));
 
     const userId = (session?.user as any)?.userId ?? null;
     const recordsToInsert: any[] = [];
     const skipped: string[] = [];
 
     try {
-      for (let i = 0; i < upFiles.length; i++) {
-        const file = upFiles[i];
+      for (const item of allItems) {
+        const { file, splitPages, progressKey } = item;
         const cleanName = sanitizeFilename(file.name);
+        const splitPagesNum = Number(splitPages) || 0;
 
-        setUploadProgress((p) => p.map((x, idx) => idx === i ? { ...x, status: "uploading" } : x));
+        setUploadProgress((p) => p.map((x) => x.file === progressKey ? { ...x, status: "uploading" } : x));
 
-        // Build upload path: {group_id}/{client_id}/{period}/{billType}/{filename}
         const filePath = `${selectedUpClient?.group_id}/${upClient}/${upPeriod}/${upBillType}`;
 
         const formData = new FormData();
@@ -412,22 +471,21 @@ function GstInvoicePage() {
         try {
           uploadRes = await fetch("/api/files/upload", { method: "POST", body: formData });
         } catch {
-          setUploadProgress((p) => p.map((x, idx) => idx === i ? { ...x, status: "error" } : x));
+          setUploadProgress((p) => p.map((x) => x.file === progressKey ? { ...x, status: "error" } : x));
           skipped.push(cleanName);
           continue;
         }
 
-        const upData = await uploadRes.json();
+        const upData = JSON.parse(await decrypt(await uploadRes.text()));
         if (!uploadRes.ok || !upData.url) {
-          setUploadProgress((p) => p.map((x, idx) => idx === i ? { ...x, status: "error" } : x));
+          setUploadProgress((p) => p.map((x) => x.file === progressKey ? { ...x, status: "error" } : x));
           skipped.push(cleanName);
           continue;
         }
 
         const url: string = upData.url;
-        // Parse: https://host/bucket/path.../filename
         const withoutProtocol = url.split("://")[1] ?? "";
-        const pathParts = withoutProtocol.split("/").slice(1); // skip host
+        const pathParts = withoutProtocol.split("/").slice(1);
         const bucketName = pathParts[0] ?? UPLOAD_BUCKET;
         const fileName = pathParts[pathParts.length - 1] ?? cleanName;
         const docPath = pathParts.slice(1, -1).join("/") + "/" + fileName;
@@ -436,7 +494,7 @@ function GstInvoicePage() {
           client_id: Number(upClient),
           gst_bill: upBillType,
           period: upPeriod,
-          gstn_reg_id: Number(upGstn),
+          gstn_reg_id: upGstnRegId,
           full_doc_up: upFullDoc,
           cancelled_bill_flag: upCancelBill,
           doc_name: fileName,
@@ -447,12 +505,12 @@ function GstInvoicePage() {
           last_updated_by: userId,
         };
 
-        if (file.name.toLowerCase().endsWith(".pdf") && upSplitPages !== "") {
+        if (file.name.toLowerCase().endsWith(".pdf") && splitPagesNum > 0) {
           record.inv_split_count = splitPagesNum;
         }
 
         recordsToInsert.push(record);
-        setUploadProgress((p) => p.map((x, idx) => idx === i ? { ...x, status: "done" } : x));
+        setUploadProgress((p) => p.map((x) => x.file === progressKey ? { ...x, status: "done" } : x));
       }
 
       if (recordsToInsert.length === 0) {
@@ -491,9 +549,11 @@ function GstInvoicePage() {
   }
 
   function resetUploadForm() {
+    setUpGroup(""); setUpClient(""); setUpGstnText(""); setUpGstnRegId(null);
     setUpBillType(""); setUpPeriod(""); setUpFullDoc(false); setUpCancelBill(false);
-    setUpSplitPages("0"); setUpFiles([]); setUploadProgress([]);
-    if (fileInputRef.current) fileInputRef.current.value = "";
+    setStageSplit("0"); setStageFiles([]); setStagedBatches([]); setUploadProgress([]);
+    if (stageFileInputRef.current) stageFileInputRef.current.value = "";
+    if (searchResults.length > 0) { setSearchResults([]); setSearched(false); }
   }
 
   // ── Search handler ────────────────────────────────────────────────
@@ -568,9 +628,9 @@ function GstInvoicePage() {
 
   // ── Drag-drop ─────────────────────────────────────────────────────
   function handleDrop(e: React.DragEvent) {
-    e.preventDefault(); setDragging(false);
+    e.preventDefault(); setStageDragging(false);
     const newFiles = Array.from(e.dataTransfer.files);
-    setUpFiles((prev) => [...prev, ...newFiles]);
+    setStageFiles((prev) => [...prev, ...newFiles]);
   }
 
   // ─── Render ───────────────────────────────────────────────────────
@@ -665,60 +725,108 @@ function GstInvoicePage() {
               </svg>
             </div>
             <h2 className="text-xs font-bold text-indigo-800 uppercase tracking-wide">Upload Invoices</h2>
+            <button
+              onClick={resetUploadForm}
+              title="New — clear form"
+              className="ml-auto flex items-center gap-1 text-[10px] font-semibold text-indigo-400 hover:text-indigo-700 transition">
+              <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+              </svg>
+              New
+            </button>
           </div>
 
           {/* Form fields */}
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
 
-            {/* Group */}
+            {/* GSTN — free text, auto-resolves group/client */}
+            <div>
+              <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                GSTN <span className="text-red-400">*</span>
+              </label>
+              <input
+                type="text"
+                value={upGstnText}
+                onChange={(e) => {
+                  const v = e.target.value.toUpperCase();
+                  setUpGstnText(v);
+                  if (!v) { setUpGroup(""); setUpClient(""); setUpGstnRegId(null); }
+                }}
+                placeholder="Type GST number to search…"
+                maxLength={15}
+                spellCheck={false}
+                className={`w-full px-2.5 py-1.5 text-xs font-mono border rounded-lg bg-white
+                  focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition
+                  ${upGstnText && upGstnRegId ? "border-emerald-300 text-slate-800" :
+                    upGstnText && upGstnText.length >= 15 && !upGstnRegId ? "border-red-300 text-red-700" :
+                    "border-slate-200 text-slate-800"}`}
+              />
+              {upGstnText && upGstnRegId && (
+                <p className="text-[10px] text-emerald-600 mt-1 flex items-center gap-1">
+                  <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                  {clients.find((c) => c.reg_nos.some((r) => r.reg_typ_id === upGstnRegId))?.trade_name ?? "Matched"}
+                </p>
+              )}
+              {upGstnText && upGstnText.length >= 15 && !upGstnRegId && (
+                <p className="text-[10px] text-red-500 mt-1">GSTN not found in system</p>
+              )}
+            </div>
+
+            {/* Group + Client — for manual selection or shown auto-filled */}
             <div>
               <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                 Group <span className="text-red-400">*</span>
               </label>
               <FSelect value={upGroup} options={groupOptions} loading={lovLoading}
-                onChange={(v) => { setUpGroup(v); setUpClient(""); setUpGstn(""); }}
+                onChange={(v) => { setUpGroup(v); setUpClient(""); setUpGstnText(""); setUpGstnRegId(null); }}
                 placeholder="Select group" />
             </div>
 
-            {/* Client */}
             <div>
               <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                 Client <span className="text-red-400">*</span>
               </label>
               <FSelect value={upClient} options={upClientOptions}
-                onChange={(v) => { setUpClient(v); setUpGstn(""); }}
+                onChange={(v) => { setUpClient(v); setUpGstnText(""); setUpGstnRegId(null); }}
                 disabled={!upGroup} placeholder="Select client" />
+              {/* GSTN chips when client has multiple registrations */}
+              {upClient && upGstnOptions.length > 1 && (
+                <div className="flex flex-wrap gap-1 mt-1.5">
+                  {upGstnOptions.map((o) => (
+                    <button key={o.value} type="button"
+                      onClick={() => { setUpGstnText(o.label); setUpGstnRegId(Number(o.value)); }}
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded border transition
+                        ${upGstnText === o.label
+                          ? "bg-indigo-500 text-white border-indigo-500"
+                          : "bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100"}` }>
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* GSTN */}
-            <div>
-              <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                GSTN <span className="text-red-400">*</span>
-              </label>
-              <FSelect value={upGstn} options={upGstnOptions}
-                onChange={setUpGstn}
-                disabled={!upClient} placeholder="Select GSTN" />
-            </div>
-
-            {/* Period */}
-            <div>
-              <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                Period <span className="text-red-400">*</span>
-              </label>
-              <FSelect value={upPeriod} options={MONTH_OPTIONS}
-                onChange={setUpPeriod}
-                disabled={!upClient} placeholder="Select period" />
-            </div>
-
-            {/* Bill Type */}
-            <div>
-              <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                Bill Type <span className="text-red-400">*</span>
-              </label>
-              <FSelect value={upBillType}
-                options={BILL_TYPES}
-                onChange={setUpBillType}
-                disabled={!upClient} placeholder="Select type" />
+            {/* Period + Bill Type — single row */}
+            <div className="flex gap-2">
+              <div className="flex-1">
+                <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                  Period <span className="text-red-400">*</span>
+                </label>
+                <FSelect value={upPeriod} options={MONTH_OPTIONS}
+                  onChange={setUpPeriod}
+                  disabled={!upClient} placeholder="Select period" />
+              </div>
+              <div className="flex-1">
+                <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                  Bill Type <span className="text-red-400">*</span>
+                </label>
+                <FSelect value={upBillType}
+                  options={BILL_TYPES}
+                  onChange={setUpBillType}
+                  disabled={!upClient} placeholder="Select type" />
+              </div>
             </div>
 
             {/* Toggles row */}
@@ -733,119 +841,214 @@ function GstInvoicePage() {
               </label>
             </div>
 
-            {/* Split Pages */}
-            <div>
-              <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                Split Pages <span className="text-slate-300">(PDF only)</span>
-              </label>
-              <FSelect
-                value={upSplitPages}
-                options={SPLIT_PAGES_OPTIONS.map((o) => ({ label: o.name, value: String(o.code) }))}
-                onChange={setUpSplitPages}
-                placeholder="Select…" />
-            </div>
+            {/* ── Add batch ── */}
+            <div className="space-y-2 rounded-xl border border-slate-200 p-3 bg-slate-50/60">
+              <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Add Files</p>
 
-            {/* File drop zone */}
-            <div>
-              <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                Files <span className="text-red-400">*</span>
-              </label>
+              <div>
+                <label className="block text-[10px] text-slate-400 mb-1">Split Pages <span className="text-slate-300">(PDF only)</span></label>
+                <FSelect
+                  value={stageSplit}
+                  options={SPLIT_PAGES_OPTIONS.map((o) => ({ label: o.name, value: String(o.code) }))}
+                  onChange={setStageSplit}
+                  placeholder="Select…" />
+              </div>
+
               <div
-                onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-                onDragLeave={() => setDragging(false)}
+                onDragOver={(e) => { e.preventDefault(); setStageDragging(true); }}
+                onDragLeave={() => setStageDragging(false)}
                 onDrop={handleDrop}
-                onClick={() => fileInputRef.current?.click()}
-                className={`border-2 border-dashed rounded-xl p-4 text-center cursor-pointer transition
-                  ${dragging ? "border-indigo-400 bg-indigo-50" : "border-slate-200 hover:border-indigo-300 hover:bg-slate-50/80"}`}>
-                <svg className="w-6 h-6 text-slate-300 mx-auto mb-1.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
-                </svg>
+                onClick={() => stageFileInputRef.current?.click()}
+                className={`border-2 border-dashed rounded-xl p-3 text-center cursor-pointer transition
+                  ${stageDragging ? "border-indigo-400 bg-indigo-50" : "border-slate-200 hover:border-indigo-300 hover:bg-white"}`}>
                 <p className="text-[11px] text-slate-400">
-                  {upFiles.length > 0
-                    ? <span className="text-indigo-600 font-semibold">{upFiles.length} file(s) selected</span>
-                    : <><span className="text-indigo-600 font-semibold">Click to select</span> or drag files here</>
+                  {stageFiles.length > 0
+                    ? <span className="text-indigo-600 font-semibold">{stageFiles.length} file(s) selected</span>
+                    : <><span className="text-indigo-600 font-semibold">Click to select</span> or drag files</>
                   }
                 </p>
-                <p className="text-[10px] text-slate-300 mt-0.5">PDF, Excel supported</p>
-                <input ref={fileInputRef} type="file" multiple
-                  className="hidden"
-                  onChange={(e) => {
-                    setUpFiles(Array.from(e.target.files ?? []));
-                  }} />
+                <input ref={stageFileInputRef} type="file" multiple className="hidden"
+                  onChange={(e) => setStageFiles(Array.from(e.target.files ?? []))} />
               </div>
+
+              {stageFiles.length > 0 && (
+                <div className="space-y-1">
+                  {stageFiles.map((f, i) => (
+                    <div key={i} className="flex items-center gap-2 px-2 py-1 bg-white rounded-lg border border-slate-100">
+                      <span className="w-1.5 h-1.5 rounded-full bg-slate-300 shrink-0" />
+                      <span className="text-[11px] text-slate-600 truncate flex-1">{f.name}</span>
+                      <span className="text-[10px] text-slate-400 shrink-0">{(f.size / 1024).toFixed(0)} KB</span>
+                      <button type="button" onClick={() => setStageFiles((p) => p.filter((_, j) => j !== i))}
+                        className="text-slate-300 hover:text-red-400 transition">
+                        <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                        </svg>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
             </div>
 
-            {/* Selected files list */}
-            {upFiles.length > 0 && (
-              <div className="space-y-1">
-                {upFiles.map((f, idx) => {
-                  const prog = uploadProgress.find((p) => p.file === f.name || p.file === sanitizeFilename(f.name));
-                  return (
-                    <div key={idx} className="flex items-center gap-2 px-2.5 py-1.5 bg-slate-50 rounded-lg">
-                      <div className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        prog?.status === "done" ? "bg-indigo-500"
-                        : prog?.status === "error" ? "bg-red-400"
-                        : prog?.status === "uploading" ? "bg-amber-400 animate-pulse"
-                        : "bg-slate-300"}`} />
-                      <span className="text-[11px] text-slate-600 truncate flex-1">{f.name}</span>
-                      <span className="text-[10px] text-slate-400 shrink-0">
-                        {(f.size / 1024).toFixed(0)} KB
-                      </span>
-                      {!uploading && (
-                        <button onClick={(e) => { e.stopPropagation(); setUpFiles((p) => p.filter((_, i) => i !== idx)); }}
-                          className="text-slate-300 hover:text-red-400 transition">
-                          <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                          </svg>
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Upload button */}
-          <div className="shrink-0 px-4 py-3 border-t border-slate-100 bg-white">
-            <button
-              onClick={handleUpload}
-              disabled={uploading || !upClient || !upPeriod || !upBillType || !upGstn || upFiles.length === 0}
-              className="w-full flex items-center justify-center gap-2 py-2 px-4 text-xs font-bold text-white bg-indigo-500 hover:bg-indigo-600 disabled:bg-indigo-300 rounded-xl transition shadow-sm shadow-indigo-200">
-              {uploading
-                ? <><LoadingCard text="Uploading…" className="py-2" />
-                </>
-                : <><svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
-                  </svg>Upload Files</>
-              }
+            {/* Add to Queue — full-width solid button outside the Add Files box */}
+            <button type="button" onClick={() => { handleAddBatch(); setRightTab("queue"); }} disabled={stageFiles.length === 0}
+              className="w-full flex items-center justify-center gap-2 py-2 px-4 text-xs font-bold text-white
+                         bg-indigo-500 hover:bg-indigo-600 disabled:bg-indigo-300 disabled:cursor-not-allowed
+                         rounded-xl transition shadow-sm shadow-indigo-200">
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+              </svg>
+              Add to Upload Queue
             </button>
-            {upFiles.length > 0 && !uploading && (
-              <button onClick={resetUploadForm}
-                className="w-full mt-1.5 py-1.5 text-[11px] text-slate-400 hover:text-slate-600 text-center transition">
-                Clear form
-              </button>
-            )}
           </div>
         </div>
 
         {/* â•â• RIGHT: Search & Browse Card â•â• */}
         <div className="flex-1 flex flex-col bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden min-w-0">
 
-          {/* Card header */}
-          <div className="px-4 py-3 bg-slate-50 border-b border-slate-100 flex items-center gap-2">
-            <div className="w-6 h-6 rounded-lg bg-slate-700 flex items-center justify-center">
-              <svg className="w-3.5 h-3.5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+          {/* Tab header + Submit All */}
+          <div className="px-4 py-2 border-b border-slate-100 flex items-center gap-1 bg-slate-50">
+            <button
+              onClick={() => setRightTab("queue")}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition
+                ${rightTab === "queue" ? "bg-indigo-500 text-white shadow-sm" : "text-slate-500 hover:bg-slate-100"}`}>
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+              </svg>
+              Upload Queue
+              {stagedBatches.length > 0 && (
+                <span className={`ml-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black
+                  ${rightTab === "queue" ? "bg-white/25 text-white" : "bg-indigo-100 text-indigo-600"}`}>
+                  {stagedBatches.reduce((n, b) => n + b.files.length, 0)}
+                </span>
+              )}
+            </button>
+            <button
+              onClick={() => setRightTab("browse")}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition
+                ${rightTab === "browse" ? "bg-slate-700 text-white shadow-sm" : "text-slate-500 hover:bg-slate-100"}`}>
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
                 <circle cx="11" cy="11" r="8" /><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35" />
               </svg>
+              Browse Uploads
+              {searched && (
+                <span className={`ml-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black
+                  ${rightTab === "browse" ? "bg-white/25 text-white" : "bg-slate-200 text-slate-600"}`}>
+                  {searchResults.length}
+                </span>
+              )}
+            </button>
+
+            {/* Submit All — far right */}
+            <div className="ml-auto flex items-center gap-2">
+              {stagedBatches.length > 0 && !uploading && (
+                <button onClick={() => setStagedBatches([])}
+                  className="text-[11px] text-slate-400 hover:text-red-500 transition">
+                  Clear all
+                </button>
+              )}
+              <button
+                onClick={handleUpload}
+                disabled={uploading || !upClient || !upPeriod || !upBillType || !upGstnText || !upGstnRegId || stagedBatches.length === 0}
+                className="flex items-center gap-2 px-4 py-1.5 text-xs font-bold text-white bg-indigo-500 hover:bg-indigo-600
+                           disabled:bg-indigo-300 disabled:cursor-not-allowed rounded-lg transition shadow-sm shadow-indigo-200">
+                {uploading ? (
+                  <><SmallSpinner /><span>Uploading…</span></>
+                ) : (
+                  <>
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+                    </svg>
+                    Submit All
+                    {stagedBatches.length > 0 && (
+                      <span className="px-1.5 py-0.5 bg-white/25 rounded-md text-[10px] font-black">
+                        {stagedBatches.reduce((n, b) => n + b.files.length, 0)} file(s)
+                      </span>
+                    )}
+                  </>
+                )}
+              </button>
             </div>
-            <h2 className="text-xs font-bold text-slate-700 uppercase tracking-wide">Browse Uploads</h2>
-            {searched && (
-              <span className="ml-auto px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-bold">
-                {searchResults.length} result{searchResults.length !== 1 ? "s" : ""}
-              </span>
-            )}
           </div>
+          {rightTab === "queue" && (
+            <div className="flex-1 overflow-y-auto p-4">
+              {stagedBatches.length === 0 ? (
+                <div className="flex flex-col items-center justify-center h-full text-slate-400 gap-3 py-20">
+                  <svg className="w-12 h-12 opacity-20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+                  </svg>
+                  <p className="text-sm font-medium">No files queued yet</p>
+                  <p className="text-xs opacity-60">Select files on the left and click &ldquo;Add to Upload Queue&rdquo;</p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {stagedBatches.map((batch, bi) => {
+                    const splitNum = Number(batch.splitPages) || 0;
+                    const splitLabel = SPLIT_PAGES_OPTIONS.find((o) => String(o.code) === batch.splitPages)?.name ?? batch.splitPages;
+                    const invoiceCount = splitNum === 0 ? batch.files.length : batch.files.length; // 1 file per split batch
+                    const invoiceLabel = splitNum === 0
+                      ? `${invoiceCount} invoice${invoiceCount !== 1 ? "s" : ""}`
+                      : `${batch.files.length} file${batch.files.length !== 1 ? "s" : ""} → split ${splitNum}p/inv`;
+                    return (
+                      <div key={bi} className="rounded-xl border border-indigo-100 overflow-hidden">
+                        <div className="flex items-center gap-2 px-4 py-2.5 bg-indigo-50">
+                          <span className="w-2 h-2 rounded-full bg-indigo-400 shrink-0" />
+                          <span className="text-xs font-bold text-indigo-700 flex-1">{splitLabel}</span>
+                          <span className="text-[10px] font-semibold text-indigo-500">{invoiceLabel}</span>
+                          {!uploading && (
+                            <button type="button" onClick={() => setStagedBatches((p) => p.filter((_, i) => i !== bi))}
+                              className="text-indigo-300 hover:text-red-400 transition ml-1">
+                              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                              </svg>
+                            </button>
+                          )}
+                        </div>
+                        <div className="divide-y divide-slate-50">
+                          {batch.files.map((f, fi) => {
+                            const key = `${bi}-${sanitizeFilename(f.name)}`;
+                            const prog = uploadProgress.find((p) => p.file === key);
+                            return (
+                              <div key={fi} className="flex items-center gap-3 px-4 py-2">
+                                <div className={`w-2 h-2 rounded-full shrink-0 ${
+                                  prog?.status === "done" ? "bg-emerald-500"
+                                  : prog?.status === "error" ? "bg-red-400"
+                                  : prog?.status === "uploading" ? "bg-amber-400 animate-pulse"
+                                  : "bg-slate-300"}`} />
+                                <div className="flex-1 min-w-0">
+                                  <p className="text-[11px] font-medium text-slate-700 truncate">{f.name}</p>
+                                  <p className="text-[10px] text-slate-400">{(f.size / 1024).toFixed(0)} KB</p>
+                                </div>
+                                {prog?.status === "done" && <span className="text-[10px] font-bold text-emerald-600">Done</span>}
+                                {prog?.status === "error" && <span className="text-[10px] font-bold text-red-500">Error</span>}
+                                {prog?.status === "uploading" && <span className="text-[10px] text-amber-500">Uploading…</span>}
+                                {!uploading && (
+                                  <button type="button"
+                                    onClick={() => setStagedBatches((p) =>
+                                      p.map((b, i) => i !== bi ? b : { ...b, files: b.files.filter((_, j) => j !== fi) })
+                                       .filter((b) => b.files.length > 0)
+                                    )}
+                                    className="text-slate-300 hover:text-red-400 transition">
+                                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                                      <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                                    </svg>
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── Browse Uploads panel ── */}
+          {rightTab === "browse" && (<>
 
           {/* Search filters */}
           <div className="shrink-0 px-4 py-3 border-b border-slate-100 bg-white">
@@ -986,6 +1189,7 @@ function GstInvoicePage() {
               </table>
             )}
           </div>
+          </>)}
         </div>
 
       </div>

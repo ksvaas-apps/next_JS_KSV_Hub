@@ -1,10 +1,22 @@
 ﻿"use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useSession } from "next-auth/react";
+import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
+import { decrypt, encrypt } from "@/app/lib/crypto";
 
-
+async function attachPost(fd: FormData) {
+  const metaKeys = ['ref_id', 'ref_table', 'attachment_type', 'bucket'];
+  const meta: Record<string, string> = {};
+  for (const key of metaKeys) { const v = fd.get(key); if (v !== null) meta[key] = v as string; }
+  const file = fd.get('file') as File;
+  const newFd = new FormData();
+  newFd.append('file', file);
+  newFd.append('meta', await encrypt(JSON.stringify(meta)));
+  const res = await fetch("/api/files/attach", { method: "POST", body: newFd });
+  const json = JSON.parse(await decrypt(await res.text())) as { success: boolean; error?: string };
+  return { ok: res.ok, ...json };
+}
 // --- Queries ------------------------------------------------------------------
 
 const Q_CLIENTS = `
@@ -1001,9 +1013,8 @@ export default function RequirementsPage() {
       fd.append("ref_table", attachModal.refTable);
       fd.append("attachment_type", attachTypeName);
       fd.append("bucket", "attachments");
-      const res = await fetch("/api/files/attach", { method: "POST", body: fd });
-      const j = await res.json();
-      if (!res.ok || !j.success) throw new Error(j.error || "Upload failed");
+      const j = await attachPost(fd);
+      if (!j.success) throw new Error(j.error || "Upload failed");
       const d = await gql(Q_ATTACHMENTS, { ref_table: attachModal.refTable, ref_id: attachModal.refId });
       setAttachments(d.common_attachment_t ?? []);
       setAttachFile(null);
@@ -1131,7 +1142,7 @@ export default function RequirementsPage() {
             fd.append("ref_id", String(loanAccountId));
             fd.append("attachment_type", "Repayment Schedule");
             fd.append("client_id", String(selectedClient));
-            const r = await fetch("/api/files/attach", { method: "POST", body: fd });
+            const r = await attachPost(fd);
             if (!r.ok) toast("Account saved but repayment schedule upload failed", "warning");
           } catch { toast("Repayment schedule upload failed", "warning"); }
         }
@@ -1495,7 +1506,7 @@ export default function RequirementsPage() {
       fd.append("fileName", filePath);
       fd.append("bucket", bucket);
       const uploadRes = await fetch("/api/files/upload", { method: "POST", body: fd });
-      const uploadJ = await uploadRes.json();
+      const uploadJ = JSON.parse(await decrypt(await uploadRes.text()));
       if (!uploadRes.ok || !uploadJ.success) throw new Error(uploadJ.error || "File upload failed");
 
       // 2. Insert record into party_other_document_t
@@ -1637,7 +1648,7 @@ export default function RequirementsPage() {
         fd.append("ref_table", "fins_account_t");
         fd.append("attachment_type", "Repayment Schedule");
         fd.append("bucket", "attachments");
-        const upRes = await fetch("/api/files/attach", { method: "POST", body: fd });
+        const upRes = await attachPost(fd);
         if (!upRes.ok) toast("Account saved but repayment schedule upload failed", "warning");
       }
       closeBankAccModal();

@@ -1,8 +1,8 @@
 'use client';
 
 import { useState, useCallback, useEffect, useMemo } from 'react';
-import { useSession } from 'next-auth/react';
-
+import { useSecureSession as useSession } from '@/app/hooks/useSecureSession';
+import { gql } from '@/app/lib/gql';import PageHeader from '../components/PageHeader';
 // Modernized Metric Card with gradient and hover effects
 const MetricCard = ({ label, value, subtext, trend, icon }: any) => {
   const trendColor = trend > 0 ? 'from-emerald-500 to-teal-500' : 'from-orange-500 to-red-500';
@@ -103,30 +103,20 @@ export default function Dashboard() {
       { id: 1, subject: 'Sample pending item', due_status: 'Pending', target_date: new Date().toISOString().split('T')[0], assigned_to: 1 },
     ],
     employees: [
-      { employee_id: 1, first_name: 'Employee', department: 'Finance' },
+      { employee_id: 1, first_name: 'Employee' },
     ],
   });
   const [filters, setFilters] = useState({
     dateRange: 'week',
-    department: '',
     status: '',
   });
 
   // GraphQL query for dashboard data
   const GET_DASHBOARD_DATA = `
     query GetDashboardData {
-      pending_items: common_pending_items {
-        id
-        subject
-        due_status
-        target_date
-        assigned_to
-        description
-      }
       employees: hr_employee_t {
         employee_id
         first_name
-        department
       }
     }
   `;
@@ -135,36 +125,17 @@ export default function Dashboard() {
   useEffect(() => {
     const fetchData = async () => {
       if (!session?.user) return;
-      
       setLoading(true);
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000); // 8 second timeout
-      
       try {
-        const response = await fetch('/api/graphql', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query: GET_DASHBOARD_DATA }),
-          signal: controller.signal,
-        });
-        
-        clearTimeout(timeoutId);
-        
-        const result = await response.json();
-        if (result.data) {
-          setDashboardData(result.data);
+        const data = await gql(GET_DASHBOARD_DATA);
+        if (data) {
+          setDashboardData((prev: any) => ({ ...prev, ...data }));
         } else {
-          console.warn('No data returned from GraphQL query');
-          setDashboardData({ pending_items: [], employees: [] });
+          setDashboardData((prev: any) => ({ ...prev, employees: [] }));
         }
       } catch (error: any) {
-        clearTimeout(timeoutId);
-        if (error.name === 'AbortError') {
-          console.error('Dashboard query timeout');
-        } else {
-          console.error('Failed to fetch dashboard data:', error);
-        }
-        setDashboardData({ pending_items: [], employees: [] });
+        console.error('Failed to fetch dashboard data:', error);
+        setDashboardData((prev: any) => ({ ...prev, employees: [] }));
       } finally {
         setLoading(false);
       }
@@ -336,33 +307,11 @@ export default function Dashboard() {
   }, [metrics, dashboardData, StatusLegend]);
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-50 via-white to-gray-50">
-      {/* Modern Header */}
-      <header className="sticky top-0 z-50 bg-white/80 backdrop-blur-md border-b border-gray-100 shadow-sm">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-indigo-600 flex items-center justify-center text-white font-bold">
-              K
-            </div>
-            <div>
-              <h1 className="text-xl font-bold text-gray-900">KSV Dashboard</h1>
-              <p className="text-xs text-gray-500">Analytics & Insights</p>
-            </div>
-          </div>
-          
-          <div className="flex items-center gap-4">
-            <span className="text-sm text-gray-600">
-              <span className="font-semibold text-gray-900">{session?.user?.name || 'User'}</span>
-            </span>
-            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center text-white font-bold text-sm">
-              {(session?.user?.name || 'U')[0]}
-            </div>
-          </div>
-        </div>
-      </header>
+    <div className="min-h-screen">
+      <PageHeader category="Dashboard" title="Analytics & Insights" />
 
       {/* Main Content Area - Overview Dashboard */}
-      <div className="p-6 md:p-8 w-full">
+      <div className="p-6 space-y-6">
         {/* Page Title & Breadcrumb */}
         <div className="mb-8">
           <div className="flex items-center gap-2 text-sm text-gray-600 mb-2">
@@ -389,22 +338,6 @@ export default function Dashboard() {
                   { label: 'This Month', value: 'month' },
                   { label: 'This Year', value: 'year' },
                 ]}
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">Department</label>
-              <FilterInput
-                label="Department"
-                value={filters.department}
-                onChange={(e: any) => setFilters({ ...filters, department: e.target.value })}
-                options={
-                  dashboardData?.employees?.reduce((acc: any, emp: any) => {
-                    if (!acc.find((d: any) => d.value === emp.department)) {
-                      acc.push({ label: emp.department, value: emp.department });
-                    }
-                    return acc;
-                  }, []) || []
-                }
               />
             </div>
             <div>

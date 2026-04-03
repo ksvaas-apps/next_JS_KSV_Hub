@@ -1,4 +1,5 @@
 import { useState, useCallback } from "react";
+import { encrypt, decrypt } from "@/app/lib/crypto";
 
 interface UseFlowsApiOptions {
   method?: "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
@@ -47,20 +48,20 @@ export const useFlowsApi = <T = any>(): UseFlowsApiResult<T> => {
         const requestInit: RequestInit = {
           method: "POST",
           headers: {
-            "Content-Type": "application/json",
+            "Content-Type": "text/plain",
           },
-          body: JSON.stringify({
+          body: await encrypt(JSON.stringify({
             endpoint,
             method: options?.method || "GET",
             payload: options?.body || {},
-          }),
+          })),
         };
 
         const response = await fetch("/api/jwt-webhook", requestInit);
         const text = await response.text();
         let result: any = {};
         try {
-          result = text ? JSON.parse(text) : {};
+          result = text ? JSON.parse(await decrypt(text)) : {};
         } catch {
           if (!response.ok) throw new Error(`API Error: ${response.status}`);
         }

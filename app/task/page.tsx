@@ -3,8 +3,9 @@
 
 
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
-import { useSession } from "next-auth/react";
+import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
+import { decrypt } from "@/app/lib/crypto";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../components/PageHeader";
 import SmallSpinner from "@/app/components/SmallSpinner";
@@ -232,7 +233,7 @@ export default function TaskPage() {
     } finally {
       setTasksLoading(false);
     }
-  }, [filterGroup, filterClient, filterStatus, filterAssignedTo, searchText, viewMode, session]);
+  }, [filterGroup, filterClient, filterStatus, filterAssignedTo, searchText, viewMode]);
 
   useEffect(() => { fetchTasks(); }, [fetchTasks]);
 
@@ -393,7 +394,7 @@ export default function TaskPage() {
       fd.append("bucket", "task-docs");
       fd.append("filePath", String(refId));
       const upRes = await fetch("/api/files/upload", { method: "POST", body: fd });
-      const upJson = await upRes.json();
+      const upJson = JSON.parse(await decrypt(await upRes.text()));
       if (!upJson.success) throw new Error(upJson.error || "File upload failed");
       await gql(
         `mutation InsertAtt($obj: common_attachment_t_insert_input!) { insert_common_attachment_t(objects: [$obj]) { returning { attachment_id } } }`,

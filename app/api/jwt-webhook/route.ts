@@ -1,4 +1,10 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest } from 'next/server';
+import { encrypt, decrypt } from '@/app/lib/crypto';
+
+async function encRes(data: object, status = 200): Promise<Response> {
+  const text = await encrypt(JSON.stringify(data));
+  return new Response(text, { status, headers: { 'Content-Type': 'text/plain' } });
+}
 
 interface JWTPayload {
   iat: number;
@@ -59,7 +65,8 @@ async function generateJWT(passphrase: string): Promise<string> {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const encBody = await request.text();
+    const body = JSON.parse(await decrypt(encBody));
     const { 
       url, 
       endpoint, 
@@ -70,20 +77,14 @@ export async function POST(request: NextRequest) {
     const inputUrl = url || endpoint;
 
     if (!inputUrl) {
-      return NextResponse.json(
-        { error: 'URL or endpoint is required' },
-        { status: 400 }
-      );
+      return encRes({ error: 'URL or endpoint is required' }, 400);
     }
 
     // Get passphrase from environment
     const passphrase = process.env.FLOWS_JWT_SECRET;
 
     if (!passphrase) {
-      return NextResponse.json(
-        { error: 'FLOWS_JWT_SECRET is not configured' },
-        { status: 500 }
-      );
+      return encRes({ error: 'FLOWS_JWT_SECRET is not configured' }, 500);
     }
 
     // Construct full URL if endpoint is provided instead of full URL
@@ -135,7 +136,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    return NextResponse.json(
+    return encRes(
       {
         success: response.ok,
         status: response.status,
@@ -143,7 +144,7 @@ export async function POST(request: NextRequest) {
         method,
         data
       },
-      { status: response.status }
+      response.status
     );
   } catch (error) {
     console.error('JWT Webhook POST Error:', error);
@@ -154,15 +155,14 @@ export async function POST(request: NextRequest) {
       detailedError = `Network Error: ${error.message}. Check if the URL is valid and reachable.`;
     }
     
-    return NextResponse.json(
+    return encRes(
       { 
         success: false,
         error: errorMessage,
         details: detailedError,
         hint: 'Ensure the URL is valid, starts with http:// or https://, and the API is accessible',
-        url: fullUrl
       },
-      { status: 500 }
+      500
     );
   }
 }
@@ -174,10 +174,7 @@ export async function GET(request: NextRequest) {
     const passphrase = searchParams.get('passphrase') || process.env.FLOWS_JWT_SECRET || '123456789';
 
     if (!url) {
-      return NextResponse.json(
-        { error: 'URL is required' },
-        { status: 400 }
-      );
+      return encRes({ error: 'URL is required' }, 400);
     }
 
     // Generate JWT token
@@ -202,7 +199,7 @@ export async function GET(request: NextRequest) {
       data = await response.text();
     }
 
-    return NextResponse.json(
+    return encRes(
       {
         success: response.ok,
         status: response.status,
@@ -210,7 +207,7 @@ export async function GET(request: NextRequest) {
         method: 'GET',
         data
       },
-      { status: response.status }
+      response.status
     );
   } catch (error) {
     console.error('JWT Webhook GET Error:', error);
@@ -221,14 +218,14 @@ export async function GET(request: NextRequest) {
       detailedError = `Network Error: ${error.message}. Check if the URL is valid and reachable.`;
     }
     
-    return NextResponse.json(
+    return encRes(
       { 
         success: false,
         error: errorMessage,
         details: detailedError,
         hint: 'Ensure the URL is valid, starts with http:// or https://, and the API is accessible'
       },
-      { status: 500 }
+      500
     );
   }
 }

@@ -16,22 +16,32 @@ export async function POST(
 ) {
   const { path } = await params;
   const endpoint = `${process.env.API_URL}/${path.join("/")}`;
+  const contentType = req.headers.get("content-type") ?? "";
 
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  // Pass multipart/form-data through as-is (e.g. file uploads)
+  // For JSON, parse and re-serialize
+  let upstreamBody: BodyInit;
+  const upstreamHeaders: Record<string, string> = { Authorization: buildAuthHeader() };
+
+  if (contentType.includes("multipart/form-data")) {
+    upstreamBody = await req.formData();
+    // Do NOT set Content-Type — fetch sets it automatically with the boundary
+  } else {
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+    }
+    upstreamBody = JSON.stringify(body);
+    upstreamHeaders["Content-Type"] = "application/json";
   }
 
   try {
     const res = await fetch(endpoint, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: buildAuthHeader(),
-      },
-      body: JSON.stringify(body),
+      headers: upstreamHeaders,
+      body: upstreamBody,
     });
 
     const data = await res.json().catch(() => null);

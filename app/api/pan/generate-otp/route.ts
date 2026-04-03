@@ -1,8 +1,17 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
+import { encrypt, decrypt } from "@/app/lib/crypto";
+
+async function encRes(data: object, status = 200): Promise<Response> {
+  const text = await encrypt(JSON.stringify(data));
+  return new Response(text, { status, headers: { "Content-Type": "text/plain" } });
+}
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const ct = req.headers.get("content-type") ?? "";
+    const body = ct.includes("text/plain")
+      ? JSON.parse(await decrypt(await req.text()))
+      : await req.json();
     const res = await fetch(
       "https://eportal.incometax.gov.in/iec/paymentapi/commapi/generateOtp",
       {
@@ -18,8 +27,8 @@ export async function POST(req: NextRequest) {
     );
     const data = await res.json();
     console.log("[PAN generate-otp] status:", res.status, "response:", JSON.stringify(data));
-    return NextResponse.json(data, { status: res.status });
+    return encRes(data, res.status);
   } catch (err: any) {
-    return NextResponse.json({ error: err.message ?? "Failed to reach IT portal" }, { status: 502 });
+    return encRes({ error: err.message ?? "Failed to reach IT portal" }, 502);
   }
 }

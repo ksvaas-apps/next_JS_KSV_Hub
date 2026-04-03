@@ -1,6 +1,11 @@
-import { NextResponse } from 'next/server';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getS3Client, s3PublicUrl } from '@/app/lib/s3';
+import { encrypt } from '@/app/lib/crypto';
+
+async function encRes(data: object, status = 200): Promise<Response> {
+  const text = await encrypt(JSON.stringify(data));
+  return new Response(text, { status, headers: { 'Content-Type': 'text/plain' } });
+}
 
 export async function POST(request: Request) {
   try {
@@ -11,10 +16,10 @@ export async function POST(request: Request) {
     const filePath = formData.get('filePath') as string | null;
 
     if (!file) {
-      return NextResponse.json({ error: 'No file provided' }, { status: 400 });
+      return encRes({ error: 'No file provided' }, 400);
     }
     if (!bucketName) {
-      return NextResponse.json({ error: 'bucket required in formData' }, { status: 400 });
+      return encRes({ error: 'bucket required in formData' }, 400);
     }
     
     // Use custom fileName if provided, otherwise use original file.name
@@ -43,14 +48,14 @@ export async function POST(request: Request) {
     } catch (sendErr) {
       const sendMsg = sendErr instanceof Error ? sendErr.message : String(sendErr);
       console.error('S3 upload failed:', sendMsg, sendErr);
-      return NextResponse.json({ error: 'Upload failed', details: sendMsg }, { status: 500 });
+      return encRes({ error: 'Upload failed', details: sendMsg }, 500);
     }
 
     const url = s3PublicUrl(bucketName, fullKey.split('/').map(part => encodeURIComponent(part)).join('/'));
-    return NextResponse.json({ success: true, fileName: baseFileName, filePath: filePath || '', url });
+    return encRes({ success: true, fileName: baseFileName, filePath: filePath || '', url });
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : String(err);
     console.error('Upload error:', errorMessage, err);
-    return NextResponse.json({ error: 'Internal server error', details: errorMessage }, { status: 500 });
+    return encRes({ error: 'Internal server error', details: errorMessage }, 500);
   }
 }

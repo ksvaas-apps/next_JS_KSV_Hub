@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { useSession } from "next-auth/react";
+import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
+import { encrypt, decrypt } from "@/app/lib/crypto";
 import PageHeader from "../../components/PageHeader";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -524,11 +525,10 @@ export default function GstReconciliationPage() {
     fd.append("filePath", `${clientId}/${key.toUpperCase()}`);
 
     const res = await fetch("/api/files/upload", { method: "POST", body: fd });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: "Upload failed" }));
-      throw new Error(err.error || "Upload failed");
+    const result = JSON.parse(await decrypt(await res.text()));
+    if (!res.ok || !result.success) {
+      throw new Error(result.error || "Upload failed");
     }
-    const result = await res.json();
     // Return path relative to bucket (after "gst-reconciliation/")
     const fullUrl: string = result.url || "";
     const rel = fullUrl.includes("gst-reconciliation/")
@@ -545,7 +545,7 @@ export default function GstReconciliationPage() {
       fd.append("file_types", key);
       const res = await fetch("/api/gst-recon/check-upload", { method: "POST", body: fd });
       if (!res.ok) return true; // allow if check fails
-      const result = await res.json();
+      const result = JSON.parse(await decrypt(await res.text()));
       if (!result.status) {
         showToast("warning",
           `File already exists for GSTN ${result.files?.[0]?.gst_no ?? ""} · Month ${result.files?.[0]?.month ?? ""} · FY ${result.files?.[0]?.financial_year ?? ""}. Contact IT team.`
@@ -563,8 +563,8 @@ export default function GstReconciliationPage() {
     try {
       await fetch("/api/gst-recon/process", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ file_type: fileType, gst_rec_id: gstRecId }),
+        headers: { "Content-Type": "text/plain" },
+        body: await encrypt(JSON.stringify({ file_type: fileType, gst_rec_id: gstRecId })),
       });
     } catch {
       // Non-fatal — processing runs async
@@ -576,10 +576,10 @@ export default function GstReconciliationPage() {
     try {
       const res = await fetch("/api/gst-recon/download-url", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ bucket_name: "gst-reconciliation", file_path: path }),
+        headers: { "Content-Type": "text/plain" },
+        body: await encrypt(JSON.stringify({ bucket_name: "gst-reconciliation", file_path: path })),
       });
-      const result = await res.json();
+      const result = JSON.parse(await decrypt(await res.text()));
       if (result.download_url) {
         window.open(result.download_url, "_blank");
       } else {

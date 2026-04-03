@@ -1,14 +1,6 @@
 ﻿
 "use client";
 
-  const [loading, setLoading] = useState(false);
-    return (
-      <span className="inline-block align-middle">
-        <span className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white block" />
-      </span>
-    );
-  }
-
 import { useState } from "react";
 import Image from "next/image";
 import SmallSpinner from "@/app/components/SmallSpinner";
@@ -23,6 +15,7 @@ export default function ClientPage() {
     computaxCode: "",
     contactNo: "",
   });
+  const [loading, setLoading] = useState(false);
 
   const handleChange = (e: any) => {
     setForm({ ...form, [e.target.name]: e.target.value });

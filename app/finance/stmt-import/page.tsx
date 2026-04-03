@@ -3,8 +3,9 @@
 
 
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { useSession } from "next-auth/react";
+import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
+import { decrypt } from "@/app/lib/crypto";
 import { formatDate } from "@/app/lib/utils";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../../components/PageHeader";
@@ -572,7 +573,7 @@ export default function StmtImportPage() {
         fd.append("bucket", "bank-statements");
         fd.append("filePath", `stmts/${client}/${account}`);
         const r = await fetch("/api/files/upload", { method: "POST", body: fd });
-        const d = await r.json();
+        const d = JSON.parse(await decrypt(await r.text()));
         if (!d.success) throw new Error("PDF upload failed: " + (d.error ?? ""));
         pdfPath = d.filePath ? `${d.filePath}/${d.fileName}` : d.fileName;
       }
@@ -585,7 +586,7 @@ export default function StmtImportPage() {
         fd.append("bucket", "bank-statements");
         fd.append("filePath", `stmts/${client}/${account}`);
         const r = await fetch("/api/files/upload", { method: "POST", body: fd });
-        const d = await r.json();
+        const d = JSON.parse(await decrypt(await r.text()));
         if (!d.success) throw new Error("Excel upload failed: " + (d.error ?? ""));
         xlPath = d.filePath ? `${d.filePath}/${d.fileName}` : d.fileName;
       }
@@ -787,7 +788,7 @@ export default function StmtImportPage() {
       fd.append("bucket", "bank-statements");
       fd.append("filePath", `stmts/${row.client_id}/${row.doc_id}`);
       const r = await fetch("/api/files/upload", { method: "POST", body: fd });
-      const d = await r.json();
+      const d = JSON.parse(await decrypt(await r.text()));
       if (!d.success) throw new Error("Excel upload failed: " + (d.error ?? ""));
       const xlPath = d.filePath ? `${d.filePath}/${d.fileName}` : d.fileName;
 

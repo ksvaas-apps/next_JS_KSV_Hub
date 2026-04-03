@@ -1,7 +1,7 @@
 ﻿"use client";
 
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { useSession } from "next-auth/react";
+import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from "react";
+import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { formatDate } from "@/app/lib/utils";
 import { useSearchParams } from "next/navigation";
@@ -213,7 +213,7 @@ function FInput({ value, onChange, placeholder, type = "text", readOnly }: {
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
-export default function RpmtErrorMgtPage() {
+function RpmtErrorMgtPage() {
   const { data: session } = useSession();
   const searchParams = useSearchParams();
   const pendingAutoFetch = useRef<number | null>(null);
@@ -1047,5 +1047,13 @@ export default function RpmtErrorMgtPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function RpmtErrorsPage() {
+  return (
+    <Suspense>
+      <RpmtErrorMgtPage />
+    </Suspense>
   );
 }

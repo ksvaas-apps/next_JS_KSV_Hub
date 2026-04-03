@@ -1,16 +1,21 @@
 "use client";
 
 import { useState, useEffect, useRef, useMemo } from "react";
-import { useSession } from "next-auth/react";
+import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { useLOV } from "@/app/hooks/useLOV";
 import { useFlowsApi } from "@/app/hooks/useFlowsApi";
+import { gql } from "@/app/lib/gql";
+import PageHeader from "../../components/PageHeader";
+
+async function gqlFetch(query: string, variables?: any) {
+  const data = await gql(query, variables);
+  return { data, errors: undefined as unknown };
+}
 
 export default function MailsPage() {
   // ===== NextAuth Session =====
   const { data: session } = useSession();
 
-  const [ksvLogo, setKsvLogo] = useState<string | null>(null);
-  const [caLogo, setCaLogo] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"my-mails" | "team-mails" | "unread-mails" | "advanced-search">("my-mails");
 
   // Fetch LOV data
@@ -247,7 +252,6 @@ export default function MailsPage() {
   /* ================= FETCH LOGOS ================= */
 
   useEffect(() => {
-    fetchLogos();
     fetchAssignedTo();
   }, []);
 
@@ -302,11 +306,7 @@ export default function MailsPage() {
     try {
       setAssignedToLoading(true);
       setAssignedToError(null);
-      const res = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `
+      const result = await gqlFetch(`
             query MyQuery {
               hr_employee_t(where: {active_flag: {_eq: true}}) {
                 employee_id
@@ -314,19 +314,7 @@ export default function MailsPage() {
                 last_name
               }
             }
-          `,
-        }),
-      });
-
-      if (!res.ok) {
-        throw new Error(`GraphQL request failed: ${res.statusText}`);
-      }
-
-      const result = await res.json();
-
-      if (result.errors) {
-        throw new Error(result.errors[0]?.message || "GraphQL error");
-      }
+          `);
 
       setAssignedToData(result.data?.hr_employee_t || []);
     } catch (err) {
@@ -435,11 +423,7 @@ export default function MailsPage() {
 
       const whereCondition = buildWhereCondition();
 
-      const res = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `
+      const result = await gqlFetch(`
             query Mails($where: comms_emails_t_bool_exp = {}) {
               comms_emails_t(order_by: {received_at: desc}, where: $where) {
                 id
@@ -455,22 +439,9 @@ export default function MailsPage() {
                 junk
               }
             }
-          `,
-          variables: {
+          `, {
             where: whereCondition,
-          },
-        }),
-      });
-
-      if (!res.ok) {
-        throw new Error(`GraphQL request failed: ${res.statusText}`);
-      }
-
-      const result = await res.json();
-
-      if (result.errors) {
-        throw new Error(result.errors[0]?.message || "GraphQL error");
-      }
+          });
 
       setMailsData(result.data?.comms_emails_t || []);
     } catch (err) {
@@ -488,11 +459,7 @@ export default function MailsPage() {
       setMailDetailLoading(true);
       setMailDetailError(null);
 
-      const res = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `
+      const result = await gqlFetch(`
             query MyQuery($id: Int!) {
               comms_emails_t_by_pk(id: $id) {
                 id
@@ -509,22 +476,9 @@ export default function MailsPage() {
                 junk
               }
             }
-          `,
-          variables: {
+          `, {
             id: mailId,
-          },
-        }),
-      });
-
-      if (!res.ok) {
-        throw new Error(`GraphQL request failed: ${res.statusText}`);
-      }
-
-      const result = await res.json();
-
-      if (result.errors) {
-        throw new Error(result.errors[0]?.message || "GraphQL error");
-      }
+          });
 
       const mailDetail = result.data?.comms_emails_t_by_pk;
       setSelectedMailDetail(mailDetail);
@@ -560,11 +514,7 @@ export default function MailsPage() {
       setMailUpdatesLoading(true);
       setMailUpdatesError(null);
 
-      const res = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `
+      const result = await gqlFetch(`
             query mail_upt_lst($mail_id: Int) {
               comms_email_repy_upts_t(where: {mail_id: {_eq: $mail_id}}, order_by: {creation_date: desc}) {
                 mail_upt_id
@@ -572,22 +522,9 @@ export default function MailsPage() {
                 creation_date
               }
             }
-          `,
-          variables: {
+          `, {
             mail_id: mailId,
-          },
-        }),
-      });
-
-      if (!res.ok) {
-        throw new Error(`GraphQL request failed: ${res.statusText}`);
-      }
-
-      const result = await res.json();
-
-      if (result.errors) {
-        throw new Error(result.errors[0]?.message || "GraphQL error");
-      }
+          });
 
       setMailUpdates(result.data?.comms_email_repy_upts_t || []);
     } catch (err) {
@@ -736,11 +673,7 @@ export default function MailsPage() {
     try {
       setMailUpdateSaving(true);
 
-      const res = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `
+      const result = await gqlFetch(`
             mutation mail_t_upt($set: comms_emails_t_set_input, $in: [Int!]) {
               update_comms_emails_t_many(updates: {where: {id: {_in: $in}}, _set: $set}) {
                 returning {
@@ -748,8 +681,7 @@ export default function MailsPage() {
                 }
               }
             }
-          `,
-          variables: {
+          `, {
             in: [selectedMailDetail.id],
             set: {
               assigned_to: editableAssignedTo ? parseInt(editableAssignedTo) : null,
@@ -758,19 +690,7 @@ export default function MailsPage() {
               updated_by: 1, // TODO: Replace with actual user context
               updated_at: new Date().toISOString()
             }
-          }
-        })
-      });
-
-      if (!res.ok) {
-        throw new Error(`GraphQL request failed: ${res.statusText}`);
-      }
-
-      const result = await res.json();
-
-      if (result.errors) {
-        throw new Error(result.errors[0]?.message || "GraphQL error");
-      }
+          });
 
       if (result.data?.update_comms_emails_t_many?.returning?.[0]?.id) {
         alert("Mail updated successfully!");
@@ -813,11 +733,7 @@ export default function MailsPage() {
 
       console.log("Task Update Objects:", updateObject);
 
-      const res = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `
+      const result = await gqlFetch(`
             mutation MyMutation($objects: [comms_email_repy_upts_t_insert_input!] = {}) {
               insert_comms_email_repy_upts_t(objects: $objects) {
                 returning {
@@ -825,22 +741,9 @@ export default function MailsPage() {
                 }
               }
             }
-          `,
-          variables: {
+          `, {
             objects: [updateObject]
-          }
-        })
-      });
-
-      if (!res.ok) {
-        throw new Error(`GraphQL request failed: ${res.statusText}`);
-      }
-
-      const result = await res.json();
-
-      if (result.errors) {
-        throw new Error(result.errors[0]?.message || "GraphQL error");
-      }
+          });
 
       if (result.data?.insert_comms_email_repy_upts_t?.returning?.[0]?.mail_id) {
         // Reload mail updates
@@ -1034,29 +937,14 @@ export default function MailsPage() {
   // Fetch clients based on group
   const fetchClients = async (groupId: string) => {
     try {
-      const res = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `
+      const result = await gqlFetch(`
             query GetClientsByGroup($groupId: Int!) {
               party_client_t(where: {group_id: {_eq: $groupId}}) {
                 client_id
                 legal_name
               }
             }
-          `,
-          variables: { groupId: parseInt(groupId) }
-        })
-      });
-
-      const result = await res.json();
-
-      if (result.errors) {
-        console.error("Error fetching clients:", result.errors);
-        setContactsError("Failed to fetch clients");
-        return [];
-      }
+          `, { groupId: parseInt(groupId) });
 
       const clients = result.data?.party_client_t || [];
       setComposeClients(clients);
@@ -1077,30 +965,14 @@ export default function MailsPage() {
       // When fetching all clients' contacts, pass first client ID only
       const clientIdToUse = clientIds.length === 1 ? clientIds[0] : clientIds[0];
 
-      const res = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `
+      const result = await gqlFetch(`
             query GetContactsByClient($client_id: Int) {
               common_contact_t(where: {ref_table: {_eq: "client_t"}, active_flag: {_eq: true}, ref_id: {_eq: $client_id}, ct_email: {_is_null: false}}) {
                 ct_email
                 ct_person
               }
             }
-          `,
-          variables: { client_id: clientIdToUse }
-        })
-      });
-
-      const result = await res.json();
-
-      if (result.errors) {
-        console.error("Error fetching contacts:", result.errors);
-        setContactsError("Failed to fetch contacts");
-        setAllContacts([]);
-        return;
-      }
+          `, { client_id: clientIdToUse });
 
       // Filter out null emails and map to standardized format
       const contacts = (result.data?.common_contact_t || [])
@@ -1367,11 +1239,7 @@ export default function MailsPage() {
       const currentUserId = (session?.user as any)?.userId ?? null;
       const mailIds = bulkMails.map((m: any) => m.id);
 
-      const res = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `
+      const result = await gqlFetch(`
             mutation mail_t_upt($set: comms_emails_t_set_input, $in: [Int!]) {
               update_comms_emails_t_many(updates: {where: {id: {_in: $in}}, _set: $set}) {
                 returning {
@@ -1379,27 +1247,14 @@ export default function MailsPage() {
                 }
               }
             }
-          `,
-          variables: {
+          `, {
             in: mailIds,
             set: {
               junk: true,
               updated_by: currentUserId,
               updated_at: new Date().toISOString()
             }
-          }
-        })
-      });
-
-      if (!res.ok) {
-        throw new Error(`GraphQL request failed: ${res.statusText}`);
-      }
-
-      const result = await res.json();
-
-      if (result.errors) {
-        throw new Error(result.errors[0]?.message || "GraphQL error");
-      }
+          });
 
       alert(`${bulkMails.length} mail(s) marked as spam successfully!`);
       
@@ -1488,11 +1343,7 @@ export default function MailsPage() {
       const taskCreatedStatusId = taskCreatedStatus?.value || "";
 
       // Create task
-      const res = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `
+      const result = await gqlFetch(`
             mutation InsertTask($objects: [task_task_t_insert_input!]!) {
               insert_task_task_t(objects: $objects) {
                 returning {
@@ -1500,8 +1351,7 @@ export default function MailsPage() {
                 }
               }
             }
-          `,
-          variables: {
+          `, {
             objects: [{
               client_id: parseInt(taskClient),
               service_id: parseInt(taskService),
@@ -1516,16 +1366,7 @@ export default function MailsPage() {
               created_by: currentUserId,
               last_updated_by: currentUserId
             }]
-          }
-        })
-      });
-
-      const result = await res.json();
-
-      if (result.errors) {
-        alert("Failed to create task: " + result.errors[0]?.message);
-        return;
-      }
+          });
 
       const createdTaskId = result.data?.insert_task_task_t?.returning?.[0]?.task_id;
       if (!createdTaskId) {
@@ -1537,11 +1378,7 @@ export default function MailsPage() {
       if (taskCreatedStatusId) {
         const mailIds = bulkMailList.map((m: any) => m.id);
         
-        const updateMailRes = await fetch("/api/graphql", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            query: `
+        const updateMailResult = await gqlFetch(`
               mutation mail_t_upt($set: comms_emails_t_set_input, $in: [Int!]) {
                 update_comms_emails_t_many(updates: {where: {id: {_in: $in}}, _set: $set}) {
                   returning {
@@ -1549,19 +1386,14 @@ export default function MailsPage() {
                   }
                 }
               }
-            `,
-            variables: {
+            `, {
               in: mailIds,
               set: {
                 status_id: parseInt(taskCreatedStatusId),
                 updated_by: currentUserId,
                 updated_at: new Date().toISOString()
               }
-            }
-          })
-        });
-
-        const updateMailResult = await updateMailRes.json();
+            });
         
         if (!updateMailResult.errors) {
           // Add mail update entries for each mail
@@ -1575,11 +1407,7 @@ export default function MailsPage() {
             created_by: currentUserId,
           }));
 
-          await fetch("/api/graphql", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              query: `
+          await gqlFetch(`
                 mutation InsertMailUpdates($objects: [comms_email_repy_upts_t_insert_input!] = {}) {
                   insert_comms_email_repy_upts_t(objects: $objects) {
                     returning {
@@ -1587,12 +1415,9 @@ export default function MailsPage() {
                     }
                   }
                 }
-              `,
-              variables: {
+              `, {
                 objects: mailUpdates
-              }
-            })
-          });
+              });
         }
       }
 
@@ -1642,11 +1467,7 @@ export default function MailsPage() {
       const mailIds = bulkMailList.map((m: any) => m.id);
       
       if (taskUpdatedMailStatusId) {
-        const updateMailRes = await fetch("/api/graphql", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            query: `
+        const updateMailResult = await gqlFetch(`
               mutation mail_t_upt($set: comms_emails_t_set_input, $in: [Int!]) {
                 update_comms_emails_t_many(updates: {where: {id: {_in: $in}}, _set: $set}) {
                   returning {
@@ -1654,19 +1475,14 @@ export default function MailsPage() {
                   }
                 }
               }
-            `,
-            variables: {
+            `, {
               in: mailIds,
               set: {
                 status_id: parseInt(taskUpdatedMailStatusId),
                 updated_by: currentUserId,
                 updated_at: new Date().toISOString()
               }
-            }
-          })
-        });
-
-        const updateMailResult = await updateMailRes.json();
+            });
 
         if (!updateMailResult.errors) {
           // Add mail update entries for each mail
@@ -1680,11 +1496,7 @@ export default function MailsPage() {
             created_by: currentUserId,
           }));
 
-          await fetch("/api/graphql", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              query: `
+          await gqlFetch(`
                 mutation InsertMailUpdates($objects: [comms_email_repy_upts_t_insert_input!] = {}) {
                   insert_comms_email_repy_upts_t(objects: $objects) {
                     returning {
@@ -1692,12 +1504,9 @@ export default function MailsPage() {
                     }
                   }
                 }
-              `,
-              variables: {
+              `, {
                 objects: mailUpdates
-              }
-            })
-          });
+              });
         }
       }
 
@@ -1750,11 +1559,7 @@ export default function MailsPage() {
         created_by: currentUserId,
       }));
 
-      const res = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `
+      const result = await gqlFetch(`
             mutation MyMutation($objects: [comms_email_repy_upts_t_insert_input!] = {}) {
               insert_comms_email_repy_upts_t(objects: $objects) {
                 returning {
@@ -1762,19 +1567,9 @@ export default function MailsPage() {
                 }
               }
             }
-          `,
-          variables: {
+          `, {
             objects: updateObjects
-          }
-        })
-      });
-
-      const result = await res.json();
-
-      if (result.errors) {
-        alert("Failed to submit update: " + result.errors[0]?.message);
-        return;
-      }
+          });
 
       alert(`Internal update posted to ${bulkMailList.length} mails successfully!`);
       
@@ -1817,31 +1612,16 @@ export default function MailsPage() {
         return;
       }
 
-      const res = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `
+      const result = await gqlFetch(`
             query Client($group: Int) {
               party_client_t(where: {group_id: {_eq: $group}}) {
                 client_id
                 legal_name
               }
             }
-          `,
-          variables: {
+          `, {
             group: parseInt(groupId)
-          }
-        })
-      });
-
-      const result = await res.json();
-      if (result.errors) {
-        // console.error("Error fetching clients:", result.errors);
-        setTaskClients([]);
-      } else {
-        setTaskClients(result.data?.party_client_t || []);
-      }
+          });
     } catch (err) {
       // console.error("Error fetching clients:", err);
       setTaskClients([]);
@@ -1857,11 +1637,7 @@ export default function MailsPage() {
         return;
       }
 
-      const res = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `
+      const result = await gqlFetch(`
             query MyQuery($client_id: Int) {
               task_task_t(where: {client_id: {_eq: $client_id}, lovTByStatusId: {addl_value1: {_eq: "Open"}}}) {
                 task_id
@@ -1870,20 +1646,9 @@ export default function MailsPage() {
                 assigned_to_id
               }
             }
-          `,
-          variables: {
+          `, {
             client_id: parseInt(clientId)
-          }
-        })
-      });
-
-      const result = await res.json();
-      if (result.errors) {
-        // console.error("Error fetching parent tasks:", result.errors);
-        setTaskParentTasks([]);
-      } else {
-        setTaskParentTasks(result.data?.task_task_t || []);
-      }
+          });
     } catch (err) {
       // console.error("Error fetching parent tasks:", err);
       setTaskParentTasks([]);
@@ -1901,30 +1666,16 @@ export default function MailsPage() {
         return;
       }
 
-      const res = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `
+      const result = await gqlFetch(`
             query Client($group: Int) {
               party_client_t(where: {group_id: {_eq: $group}}) {
                 client_id
                 legal_name
               }
             }
-          `,
-          variables: {
+          `, {
             group: parseInt(groupId)
-          }
-        })
-      });
-
-      const result = await res.json();
-      if (result.errors) {
-        setUpdateTaskClients([]);
-      } else {
-        setUpdateTaskClients(result.data?.party_client_t || []);
-      }
+          });
     } catch (err) {
       setUpdateTaskClients([]);
     }
@@ -1940,11 +1691,7 @@ export default function MailsPage() {
         return;
       }
 
-      const res = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `
+      const result = await gqlFetch(`
             query task_det($client_id: Int) {
               task_task_t(where: {client_id: {_eq: $client_id}, lovTByStatusId: {addl_value1: {_eq: "Open"}}}) {
                 task_id
@@ -1953,19 +1700,9 @@ export default function MailsPage() {
                 assigned_to_id
               }
             }
-          `,
-          variables: {
+          `, {
             client_id: parseInt(clientId)
-          }
-        })
-      });
-
-      const result = await res.json();
-      if (result.errors) {
-        setOpenTasks([]);
-      } else {
-        setOpenTasks(result.data?.task_task_t || []);
-      }
+          });
     } catch (err) {
       setOpenTasks([]);
     } finally {
@@ -2031,11 +1768,7 @@ export default function MailsPage() {
       const taskUpdatedStatusId = taskUpdatedStatus?.value || taskUpdatedStatus?.lov_id || "";
 
       // Update task status to "Task Updated"
-      const updateTaskRes = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `
+      const updateTaskResult = await gqlFetch(`
             mutation UpdateTask($task_id: Int!, $status_id: Int, $subject: String, $description: String, $nxt_flw_up: date, $last_updated_by: Int, $last_updated_date: timestamptz) {
               update_task_task_t_by_pk(
                 pk_columns: {task_id: $task_id}
@@ -2044,8 +1777,7 @@ export default function MailsPage() {
                 task_id
               }
             }
-          `,
-          variables: {
+          `, {
             task_id: selectedTask.task_id,
             status_id: taskUpdatedStatusId ? parseInt(taskUpdatedStatusId) : undefined,
             subject: updateTaskSubject,
@@ -2053,16 +1785,7 @@ export default function MailsPage() {
             nxt_flw_up: updateFollowupFlag ? updateFollowupDate : null,
             last_updated_by: currentUserId,
             last_updated_date: new Date().toISOString()
-          }
-        })
-      });
-
-      const updateTaskResult = await updateTaskRes.json();
-
-      if (updateTaskResult.errors) {
-        alert("Failed to update task: " + updateTaskResult.errors[0].message);
-        return;
-      }
+          });
 
       // Find "Task Updated" status from Mail Status LOV
       const taskUpdatedMailStatus = lovData["Mail Status"]?.find((status: any) => status.label === "Task Updated");
@@ -2070,11 +1793,7 @@ export default function MailsPage() {
 
       // Update mail status to "Task Updated"
       if (selectedMailDetail && taskUpdatedMailStatusId) {
-        const updateMailRes = await fetch("/api/graphql", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            query: `
+        const updateMailResult = await gqlFetch(`
               mutation UpdateMail($id: Int!, $status_id: Int!, $updated_by: Int, $updated_at: timestamptz) {
                 update_comms_emails_t_by_pk(
                   pk_columns: {id: $id}
@@ -2083,21 +1802,12 @@ export default function MailsPage() {
                   id
                 }
               }
-            `,
-            variables: {
+            `, {
               id: selectedMailDetail.id,
               status_id: parseInt(taskUpdatedMailStatusId),
               updated_by: currentUserId,
               updated_at: new Date().toISOString()
-            }
-          })
-        });
-
-        const updateMailResult = await updateMailRes.json();
-
-        if (updateMailResult.errors) {
-          console.error("Failed to update mail status:", updateMailResult.errors);
-        }
+            });
       }
 
       // Always add mail update entry with task updated information (regardless of mail status update)
@@ -2112,11 +1822,7 @@ export default function MailsPage() {
           created_by: currentUserId,
         };
 
-        const mailUpdateRes = await fetch("/api/graphql", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            query: `
+        const mailUpdateResult = await gqlFetch(`
               mutation InsertMailUpdate($objects: [comms_email_repy_upts_t_insert_input!] = {}) {
                 insert_comms_email_repy_upts_t(objects: $objects) {
                   returning {
@@ -2124,28 +1830,13 @@ export default function MailsPage() {
                   }
                 }
               }
-            `,
-            variables: {
+            `, {
               objects: [mailUpdateObject]
-            }
-          })
-        });
-
-        const mailUpdateResult = await mailUpdateRes.json();
-
-        if (mailUpdateResult.errors) {
-          console.error("Failed to add mail update entry:", mailUpdateResult.errors);
-        } else {
-          console.log("Mail update entry inserted successfully");
-        }
+            });
       }
 
       // Insert task update record in task_task_update_t
-      const taskUpdateRecordRes = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `
+      const taskUpdateRecordResult = await gqlFetch(`
             mutation InsertTaskUpdate($objects: [task_task_update_t_insert_input!] = {}) {
               insert_task_task_update_t(objects: $objects) {
                 returning {
@@ -2153,8 +1844,7 @@ export default function MailsPage() {
                 }
               }
             }
-          `,
-          variables: {
+          `, {
             objects: [
               {
                 task_id: selectedTask.task_id,
@@ -2164,15 +1854,7 @@ export default function MailsPage() {
                 created_by: currentUserId
               }
             ]
-          }
-        })
-      });
-
-      const taskUpdateRecordResult = await taskUpdateRecordRes.json();
-
-      if (taskUpdateRecordResult.errors) {
-        console.error("Failed to insert task update record:", taskUpdateRecordResult.errors);
-      }
+          });
 
       // Reload mail updates and mail detail to show updated status
       if (selectedMailDetail?.id) {
@@ -2230,11 +1912,7 @@ export default function MailsPage() {
       const taskCreatedStatus = lovData["Mail Status"]?.find((status: any) => status.label === "Task Created");
       const taskCreatedStatusId = taskCreatedStatus?.value || "";
 
-      const res = await fetch("/api/graphql", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `
+      const result = await gqlFetch(`
             mutation InsertTask($objects: [task_task_t_insert_input!]!) {
               insert_task_task_t(objects: $objects) {
                 returning {
@@ -2242,8 +1920,7 @@ export default function MailsPage() {
                 }
               }
             }
-          `,
-          variables: {
+          `, {
             objects: [
               {
                 client_id: parseInt(taskClient),
@@ -2260,104 +1937,7 @@ export default function MailsPage() {
                 last_updated_by: currentUserId
               }
             ]
-          }
-        })
-      });
-
-      const result = await res.json();
-
-      if (result.errors) {
-        // console.error("Error creating task:", result.errors);
-        alert("Failed to create task: " + result.errors[0]?.message);
-      } else if (result.data?.insert_task_task_t?.returning?.[0]?.task_id) {
-        const createdTaskId = result.data.insert_task_task_t.returning[0].task_id;
-        
-        // Update mail status to "Task Created" and add mail update entry
-        if (taskCreatedStatusId && selectedMailDetail?.id) {
-          try {
-            // Update mail status
-            const updateMailRes = await fetch("/api/graphql", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                query: `
-                  mutation mail_t_upt($set: comms_emails_t_set_input, $in: [Int!]) {
-                    update_comms_emails_t_many(updates: {where: {id: {_in: $in}}, _set: $set}) {
-                      returning {
-                        id
-                      }
-                    }
-                  }
-                `,
-                variables: {
-                  in: [selectedMailDetail.id],
-                  set: {
-                    status_id: taskCreatedStatusId,
-                    updated_by: currentUserId,
-                    updated_at: new Date().toISOString()
-                  }
-                }
-              })
-            });
-
-            const updateMailResult = await updateMailRes.json();
-            
-            if (!updateMailResult.errors) {
-              // Add mail update entry with task created information
-              const updateObject = {
-                mail_upt_id: generateUUID(),
-                message_id: selectedMailDetail.message_id,
-                conversation_id: selectedMailDetail.conversation_id,
-                mail_id: selectedMailDetail.id,
-                body_preview: `Task Created - Task ID: ${createdTaskId}`,
-                body_html: `<p><strong>Task Created</strong></p><p>Task ID: ${createdTaskId}</p>`,
-                created_by: currentUserId,
-              };
-
-              await fetch("/api/graphql", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  query: `
-                    mutation InsertUpdate($objects: [comms_email_repy_upts_t_insert_input!]!) {
-                      insert_comms_email_repy_upts_t(objects: $objects) {
-                        returning {
-                          mail_upt_id
-                        }
-                      }
-                    }
-                  `,
-                  variables: {
-                    objects: [updateObject]
-                  }
-                })
-              });
-
-              // Update local state
-              setSelectedMailDetail((prev: any) => ({
-                ...prev,
-                status_id: taskCreatedStatusId
-              }));
-              setEditableStatus(taskCreatedStatusId);
-              setIsTaskCreated(true);
-              
-              // Refresh mail updates
-              if (selectedMailDetail?.id) {
-                fetchMailUpdates(selectedMailDetail.id);
-              }
-            }
-          } catch (err) {
-            // console.error("Error updating mail:", err);
-          }
-        }
-        alert("Task created successfully!");
-        setShowCreateTaskModal(false);
-        resetTaskForm();
-      } else {
-        alert("Task created successfully!");
-        setShowCreateTaskModal(false);
-        resetTaskForm();
-      }
+          });
     } catch (err) {
       // console.error("Error submitting task:", err);
       alert("Failed to create task");
@@ -2384,45 +1964,11 @@ export default function MailsPage() {
     setTaskDescription(selectedMailDetail?.body_preview || "");
   };
 
-  const fetchLogos = async () => {
-    try {
-      const res = await fetch(`/api/files/list?bucket=common`);
-      const data = await res.json();
-
-      if (data.success) {
-        const ksv = data.files.find((f: any) =>
-          f.fileName.toLowerCase().includes("ksv")
-        );
-        const ca = data.files.find((f: any) =>
-          f.fileName.toLowerCase().includes("ca")
-        );
-
-        if (ksv) setKsvLogo(ksv.url);
-        if (ca) setCaLogo(ca.url);
-      }
-    } catch (err) {
-      // console.error("Logo fetch failed", err);
-    }
-  };
-
   return (
     <div className="h-full w-full flex flex-col bg-slate-100 overflow-hidden">
 
       {/* Top Bar */}
-      <div className="bg-white border-b border-slate-200 shadow-sm px-6 py-2 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-3">
-          {ksvLogo ? <img src={ksvLogo} alt="KSV" className="h-8 object-contain" /> : <span className="font-bold text-indigo-700 text-sm">KSV</span>}
-          <div className="h-5 w-px bg-slate-300" />
-          <div>
-            <p className="text-xs font-semibold text-slate-400 uppercase tracking-widest">Communication</p>
-            <p className="text-sm font-bold text-slate-800 leading-tight">Mails Management</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="text-xs text-slate-500">Logged in as <span className="font-semibold text-slate-700">{session?.user?.name || "User"}</span></span>
-          {caLogo && <img src={caLogo} alt="CA" className="h-8 object-contain" />}
-        </div>
-      </div>
+      <PageHeader category="Communication" title="Mails Management" />
 
       {/* Main Content */}
       <main className="flex-1 overflow-y-auto p-4">

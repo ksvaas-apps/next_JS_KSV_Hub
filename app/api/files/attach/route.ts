@@ -1,6 +1,12 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest } from 'next/server';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getS3Client, s3PublicUrl } from '@/app/lib/s3';
+import { encrypt, decrypt } from '@/app/lib/crypto';
+
+async function encRes(data: object, status = 200): Promise<Response> {
+  const text = await encrypt(JSON.stringify(data));
+  return new Response(text, { status, headers: { 'Content-Type': 'text/plain' } });
+}
 
 /**
  * POST /api/files/attach
@@ -12,16 +18,23 @@ import { getS3Client, s3PublicUrl } from '@/app/lib/s3';
 export async function POST(request: NextRequest) {
   try {
     const formData = await request.formData();
-    const file            = formData.get('file') as File;
-    const ref_id          = formData.get('ref_id') as string;
-    const ref_table       = formData.get('ref_table') as string;
-    const attachment_type = formData.get('attachment_type') as string;
-    const bucket          = (formData.get('bucket') as string) || 'attachments';
+    const file = formData.get('file') as File;
+    const encMeta = formData.get('meta') as string;
 
-    if (!file || !ref_id || !ref_table || !attachment_type) {
-      return NextResponse.json(
-        { success: false, error: 'Missing required fields: file, ref_id, ref_table, attachment_type' },
-        { status: 400 }
+    if (!file || !encMeta) {
+      return encRes({ success: false, error: 'Missing required fields: file, meta' }, 400);
+    }
+
+    const meta = JSON.parse(await decrypt(encMeta)) as Record<string, string>;
+    const ref_id          = meta.ref_id;
+    const ref_table       = meta.ref_table;
+    const attachment_type = meta.attachment_type;
+    const bucket          = meta.bucket || 'attachments';
+
+    if (!ref_id || !ref_table || !attachment_type) {
+      return encRes(
+        { success: false, error: 'Missing required fields: ref_id, ref_table, attachment_type' },
+        400
       );
     }
 
@@ -99,7 +112,7 @@ export async function POST(request: NextRequest) {
     const rec = insData.data.action.returning[0];
     console.log(`[Attach] Record created: attachment_id=${rec.attachment_id}`);
 
-    return NextResponse.json({
+    return encRes({
       success: true,
       message: 'File uploaded and attachment record created successfully',
       attachment: { attachment_id: rec.attachment_id, ref_id, ref_table, url: attach_url },
@@ -108,6 +121,6 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const msg = error instanceof Error ? error.message : 'Unknown error occurred';
     console.error('[Attach Error]', msg);
-    return NextResponse.json({ success: false, error: msg }, { status: 500 });
+    return encRes({ success: false, error: msg }, 500);
   }
 }
