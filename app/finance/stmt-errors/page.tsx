@@ -3,13 +3,14 @@
 import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
+import { encrypt, decrypt } from "@/app/lib/crypto";
 import { formatDate } from "@/app/lib/utils";
 import { useSearchParams } from "next/navigation";
 import PageHeader from "../../components/PageHeader";
 
 // --- Constants ----------------------------------------------------------------
 
-const PDF_API = "https://api.ksvca.com/api/extract-pdf-page-aspdf/";
+const PDF_API = "/api/finance/extract-pdf-page-aspdf";
 
 
 // --- Queries ------------------------------------------------------------------
@@ -93,6 +94,32 @@ const MUTATION_UPDATE_INT = `
   }
 `;
 
+const QUERY_FETCH_FULL_PAGE_ERRORS = `
+  query fetchFullPageErrors($doc_id: uuid) {
+    fins_stmt_conversion_error_t(
+      where: {
+        doc_id: { _eq: $doc_id }
+        stmt_line_no: { _is_null: true }
+      }
+      order_by: { page_no: asc }
+    ) {
+      doc_id
+      page_no
+      file_upload_t { input_bucket input_pdf_path }
+    }
+  }
+`;
+
+const QUERY_GET_UPDATED_ROW = `
+  query getUpdatedRow($int_id: uuid = "") {
+    fins_stmt_conversion_error_t_by_pk(int_id: $int_id) {
+      int_id trx_date value_date ref_no_org doc_id
+      description deposit balance page_no stmt_line_no
+      withdrawal updated_by created_by
+    }
+  }
+`;
+
 // --- Types --------------------------------------------------------------------
 
 interface ErrorRow {
@@ -124,13 +151,19 @@ interface StmtLovEntry {
   ins_short_name: string;
 }
 
+interface FullPageRow {
+  doc_id: string;
+  page_no: number | null;
+  file_upload_t: { input_bucket: string | null; input_pdf_path: string | null } | null;
+}
+
 // --- Helpers ------------------------------------------------------------------
 
 
 function formatINR(val: string | number | null | undefined): string {
-  if (val === null || val === undefined || val === "" || val === "NA") return "�";
+  if (val === null || val === undefined || val === "" || val === "NA") return "—";
   const n = parseFloat(String(val).replace(/,/g, ""));
-  if (isNaN(n)) return "�";
+  if (isNaN(n)) return "—";
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(n);
 }
 
@@ -190,7 +223,7 @@ function FSelect({ value, options, onChange, placeholder, hasError, disabled, lo
         focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition
         disabled:bg-slate-50 disabled:text-slate-400
         ${hasError ? "border-red-400 bg-red-50" : "border-slate-200"}`}>
-      <option value="">{loading ? "Loading�" : (placeholder ?? "Select�")}</option>
+      <option value="">{loading ? "Loading..." : (placeholder ?? "Select...")}</option>
       {options.map((o) => <option key={o.value} value={String(o.value)}>{o.label}</option>)}
     </select>
   );
@@ -236,13 +269,16 @@ function StmtErrorMgtPage() {
   const [filterAccount, setFilterAccount] = useState("");
   const [filterDocId, setFilterDocId] = useState("");
 
-  // View mode: "search" = filter+table, "edit" = split pane (form + PDF)
-  const [viewMode, setViewMode] = useState<"search" | "edit">("search");
-  const [activeTab, setActiveTab] = useState<"errors" | "corrected">("errors");
+  // View mode: "search" = filter+table, "edit" = split pane (form + PDF), "full-page-view" = full-page error PDF viewer
+  const [viewMode, setViewMode] = useState<"search" | "edit" | "full-page-view">("search");
+  const [activeTab, setActiveTab] = useState<"errors" | "corrected" | "full-page">("errors");
   const [errorRows, setErrorRows] = useState<ErrorRow[]>([]);
   const [correctedRows, setCorrectedRows] = useState<ErrorRow[]>([]);
   const [tableLoading, setTableLoading] = useState(false);
   const [tableVisible, setTableVisible] = useState(false);
+  const [fullPageErrorCount, setFullPageErrorCount] = useState(0);
+  const [fullPageRows, setFullPageRows] = useState<FullPageRow[]>([]);
+  const [fullPageViewRow, setFullPageViewRow] = useState<FullPageRow | null>(null);
 
   // Current row index (for Update & Next navigation)
   const [currentRowIndex, setCurrentRowIndex] = useState<number>(-1);
@@ -379,13 +415,13 @@ function StmtErrorMgtPage() {
       const raw = (data?.file_file_upload_t ?? []) as any[];
       const entries: StmtLovEntry[] = raw.map((r) => ({
         doc_id: r.doc_id,
-        group_name: r.client_t?.lov_t?.value ?? "�",
+        group_name: r.client_t?.lov_t?.value ?? "—",
         client_id: r.client_t?.client_id ?? 0,
-        client_name: r.client_t?.legal_name ?? "�",
-        account_number: r.account_t?.account_number ?? "�",
+        client_name: r.client_t?.legal_name ?? "—",
+        account_number: r.account_t?.account_number ?? "—",
         stmt_frm: r.stmt_frm ?? "",
         stmt_to: r.stmt_to ?? "",
-        ins_short_name: r.fin_ins_t?.ins_short_name ?? "�",
+        ins_short_name: r.fin_ins_t?.ins_short_name ?? "—",
       }));
       setStmtLovList(entries);
     } catch (e: any) {
@@ -410,7 +446,19 @@ function StmtErrorMgtPage() {
       setErrorRows(errs);
       setCorrectedRows(upd);
       setTableVisible(true);
-      if (errs.length === 0) showToast("info", "No pending errors for this statement.");
+      if (errs.length === 0) {
+        const nullData = await gql(QUERY_FETCH_FULL_PAGE_ERRORS, { doc_id: filterDocId });
+        const fullPageErrs: FullPageRow[] = nullData?.fins_stmt_conversion_error_t ?? [];
+        setFullPageRows(fullPageErrs);
+        setFullPageErrorCount(fullPageErrs.length);
+        if (fullPageErrs.length > 0) {
+          showToast("info", `No line-level errors found. ${fullPageErrs.length} full-page error(s) require manual review.`);
+        } else {
+          showToast("info", "No pending errors for this statement.");
+        }
+      } else {
+        setFullPageErrorCount(0);
+      }
     } catch (e: any) {
       showToast("error", e.message || "Failed to fetch error data.");
     } finally {
@@ -432,25 +480,76 @@ function StmtErrorMgtPage() {
     try {
       const res = await fetch(PDF_API, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          bucket_name: row.file_upload_t.input_bucket,
+        headers: { "Content-Type": "text/plain" },
+        body: await encrypt(JSON.stringify({
+          bucket_name: row.file_upload_t.input_bucket ?? "bank-statements",
           file_path: row.file_upload_t.input_pdf_path,
           page_no: row.page_no,
-        }),
+        })),
       });
-      if (!res.ok) throw new Error(`API responded with ${res.status}`);
-      const contentType = res.headers.get("content-type") ?? "";
-      if (contentType.includes("application/json")) {
-        const data = await res.json();
-        const url = data.url || data.signedUrl || (Array.isArray(data) && data[0]?.signedUrl);
-        if (url) setPdfUrl(url);
-        else throw new Error("No URL in JSON response");
-      } else {
+      const ct = res.headers.get("content-type") ?? "";
+      if (!res.ok) {
+        const errText = ct.includes("text/plain")
+          ? await res.text().then(async (t) => { try { return JSON.stringify(JSON.parse(await decrypt(t))); } catch { return t; } })
+          : await res.text();
+        throw new Error(`API responded with ${res.status}${errText ? ` — ${errText.slice(0, 300)}` : ""}`);
+      }
+      if (ct.includes("application/pdf") || ct.includes("octet-stream")) {
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
         blobUrlRef.current = url;
         setPdfUrl(url);
+      } else {
+        const data = JSON.parse(await decrypt(await res.text()));
+        const url = data?.url || data?.signedUrl || (Array.isArray(data) && data[0]?.signedUrl);
+        if (url) setPdfUrl(url);
+        else throw new Error("No URL in JSON response");
+      }
+    } catch (e: any) {
+      setPdfError(e.message || "Failed to load PDF page");
+    } finally {
+      setPdfLoading(false);
+    }
+  }
+
+  async function openFullPageRow(row: FullPageRow) {
+    setFullPageViewRow(row);
+    setViewMode("full-page-view");
+    if (blobUrlRef.current) { URL.revokeObjectURL(blobUrlRef.current); blobUrlRef.current = null; }
+    setPdfUrl(null);
+    setPdfError(null);
+    if (!row.file_upload_t?.input_pdf_path || row.page_no === null || row.page_no === undefined) {
+      setPdfError("No PDF path or page number available for this record.");
+      return;
+    }
+    setPdfLoading(true);
+    try {
+      const res = await fetch(PDF_API, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: await encrypt(JSON.stringify({
+          bucket_name: row.file_upload_t.input_bucket ?? "bank-statements",
+          file_path: row.file_upload_t.input_pdf_path,
+          page_no: row.page_no,
+        })),
+      });
+      const ct = res.headers.get("content-type") ?? "";
+      if (!res.ok) {
+        const errText = ct.includes("text/plain")
+          ? await res.text().then(async (t) => { try { return JSON.stringify(JSON.parse(await decrypt(t))); } catch { return t; } })
+          : await res.text();
+        throw new Error(`API responded with ${res.status}${errText ? ` — ${errText.slice(0, 300)}` : ""}`);
+      }
+      if (ct.includes("application/pdf") || ct.includes("octet-stream")) {
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        blobUrlRef.current = url;
+        setPdfUrl(url);
+      } else {
+        const data = JSON.parse(await decrypt(await res.text()));
+        const url = data?.url || data?.signedUrl || (Array.isArray(data) && data[0]?.signedUrl);
+        if (url) setPdfUrl(url);
+        else throw new Error("No URL in JSON response");
       }
     } catch (e: any) {
       setPdfError(e.message || "Failed to load PDF page");
@@ -479,6 +578,7 @@ function StmtErrorMgtPage() {
     setViewMode("search");
     setEditRow(null);
     setCurrentRowIndex(-1);
+    setFullPageViewRow(null);
     if (blobUrlRef.current) { URL.revokeObjectURL(blobUrlRef.current); blobUrlRef.current = null; }
     setPdfUrl(null);
     setPdfError(null);
@@ -518,9 +618,28 @@ function StmtErrorMgtPage() {
       await gql(MUTATION_UPDATE_ERROR, { int_id: editRow.int_id, _set: errorSet });
 
       if (!editDeleteFlag) {
-        try {
-          await gql(MUTATION_INSERT_INT, {
-            object: {
+        // Re-fetch the DB-confirmed row so stmt_int gets the same values the DB stored
+        const fetchResult = await gql(QUERY_GET_UPDATED_ROW, { int_id: editRow.int_id });
+        const confirmed = fetchResult?.fins_stmt_conversion_error_t_by_pk ?? null;
+
+        const intObject = confirmed
+          ? {
+              int_id: confirmed.int_id,
+              withdrawal: String(parseToFloat(confirmed.withdrawal)),
+              value_date: normalizeDate(confirmed.value_date),
+              updated_by: userId, updated_at: now,
+              trx_date: normalizeDate(confirmed.trx_date),
+              stmt_line_no: confirmed.stmt_line_no,
+              ref_no_org: confirmed.ref_no_org || "",
+              page_no: confirmed.page_no,
+              doc_id: confirmed.doc_id || "",
+              description: confirmed.description || "",
+              deposit: String(parseToFloat(confirmed.deposit)),
+              created_by: confirmed.created_by ?? userId, created_at: now,
+              balance: String(parseToFloat(confirmed.balance)),
+            }
+          : {
+              // fallback to local form state if re-fetch fails
               int_id: editRow.int_id,
               withdrawal: String(parseToFloat(editWithdrawal)),
               value_date: normalizeDate(editValueDate),
@@ -534,20 +653,22 @@ function StmtErrorMgtPage() {
               deposit: String(parseToFloat(editDeposit)),
               created_by: userId, created_at: now,
               balance: String(parseToFloat(editBalance)),
-            },
-          });
+            };
+
+        try {
+          await gql(MUTATION_INSERT_INT, { object: intObject });
         } catch {
           await gql(MUTATION_UPDATE_INT, {
             int_id: editRow.int_id,
             _set: {
-              withdrawal: String(parseToFloat(editWithdrawal)),
-              value_date: normalizeDate(editValueDate),
+              withdrawal: intObject.withdrawal,
+              value_date: intObject.value_date,
               updated_by: userId, updated_at: now,
-              trx_date: normalizeDate(editTrxDate),
-              ref_no_org: editRefNo || "",
-              description: editDescription || "",
-              deposit: String(parseToFloat(editDeposit)),
-              balance: String(parseToFloat(editBalance)),
+              trx_date: intObject.trx_date,
+              ref_no_org: intObject.ref_no_org,
+              description: intObject.description,
+              deposit: intObject.deposit,
+              balance: intObject.balance,
             },
           });
         }
@@ -590,6 +711,8 @@ function StmtErrorMgtPage() {
   function handleReset() {
     setFilterGroup(""); setFilterClient(""); setFilterAccount(""); setFilterDocId("");
     setErrorRows([]); setCorrectedRows([]);
+    setFullPageErrorCount(0);
+    setFullPageRows([]);
     setTableVisible(false);
     closeEditPanel();
   }
@@ -681,7 +804,7 @@ function StmtErrorMgtPage() {
                   <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5" />
                   </svg>
-                  {stmtLovLoading ? "�" : "Refresh"}
+                  {stmtLovLoading ? "Refreshing..." : "Refresh"}
                 </button>
               </div>
 
@@ -694,6 +817,11 @@ function StmtErrorMgtPage() {
                   <span className="px-3 py-1 rounded-full bg-emerald-50 text-emerald-600 text-xs font-bold">
                     {correctedRows.length} Corrected
                   </span>
+                  {fullPageErrorCount > 0 && (
+                    <span className="px-3 py-1 rounded-full bg-amber-50 text-amber-600 text-xs font-bold" title="Full-page errors have no line number and cannot be corrected here">
+                      {fullPageErrorCount} Full-Page
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -722,6 +850,18 @@ function StmtErrorMgtPage() {
                   </button>
                 );
               })}
+              {tableVisible && fullPageErrorCount > 0 && (
+                <button onClick={() => { setActiveTab("full-page"); setFilterText(""); }}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-t-lg transition flex items-center gap-1.5
+                    ${activeTab === "full-page"
+                      ? "bg-amber-50 text-amber-600 border-b-2 border-amber-400"
+                      : "text-slate-500 hover:text-slate-700 hover:bg-slate-50"}`}>
+                  Full-Page Errors
+                  <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full text-white bg-amber-500">
+                    {fullPageErrorCount}
+                  </span>
+                </button>
+              )}
               {tableVisible && (
                 <div className="ml-auto flex items-center gap-2">
                   <div className="relative">
@@ -732,7 +872,7 @@ function StmtErrorMgtPage() {
                       type="text"
                       value={filterText}
                       onChange={(e) => setFilterText(e.target.value)}
-                      placeholder="Filter records�"
+                      placeholder="Filter records..."
                       className="pl-6 pr-6 py-1 text-[11px] border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-indigo-400 focus:border-indigo-400 w-44 text-slate-700 placeholder-slate-400"
                     />
                     {filterText && (
@@ -765,6 +905,30 @@ function StmtErrorMgtPage() {
                   </svg>
                   <p className="text-sm font-medium">Select a statement and click Search</p>
                   <p className="text-xs opacity-60">Showing errors pending correction</p>
+                </div>
+              ) : activeTab === "full-page" ? (
+                <div className="p-4">
+                  <p className="text-xs text-slate-400 mb-3">These pages could not be parsed to individual lines. Click a page number to view its PDF.</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {fullPageRows.map((row) => (
+                      <button key={`${row.doc_id}-${row.page_no}`}
+                        onClick={() => openFullPageRow(row)}
+                        className="flex items-center gap-3 px-4 py-3 bg-white border border-amber-200 hover:border-amber-400 hover:bg-amber-50 rounded-xl transition text-left">
+                        <div className="w-8 h-8 rounded-lg bg-amber-100 flex items-center justify-center text-amber-600 shrink-0">
+                          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                          </svg>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-700">Page {row.page_no ?? "—"}</p>
+                          <p className="text-[10px] text-slate-400 truncate max-w-[200px]">{row.file_upload_t?.input_pdf_path ?? "No path"}</p>
+                        </div>
+                        <svg className="w-3.5 h-3.5 text-amber-400 ml-auto shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                        </svg>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               ) : filteredRows.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-full text-slate-400 gap-3 py-20">
@@ -805,12 +969,12 @@ function StmtErrorMgtPage() {
                             ${isOpening ? "bg-indigo-100 cursor-wait" : isBlocked ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}
                             ${!isOpening && !isBlocked ? (idx % 2 === 0 ? "bg-white hover:bg-indigo-50/40" : "bg-slate-50/50 hover:bg-indigo-50/40") : ""}`}>
                           <td className="px-3 py-2 text-slate-400 font-mono">{row.stmt_line_no ?? idx + 1}</td>
-                          <td className="px-3 py-2 text-slate-400 font-mono">{row.page_no ?? "�"}</td>
+                          <td className="px-3 py-2 text-slate-400 font-mono">{row.page_no ?? "—"}</td>
                           <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{formatDate(row.trx_date)}</td>
                           <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{formatDate(row.value_date)}</td>
-                          <td className="px-3 py-2 text-slate-600 max-w-[100px] truncate">{row.ref_no_org ?? "�"}</td>
+                          <td className="px-3 py-2 text-slate-600 max-w-[100px] truncate">{row.ref_no_org ?? "—"}</td>
                           <td className="px-3 py-2 text-slate-600 max-w-[240px] truncate" title={row.description ?? ""}>
-                            {row.description ?? "�"}
+                            {row.description ?? "—"}
                           </td>
                           <td className="px-3 py-2 text-right text-emerald-700 font-mono whitespace-nowrap">{formatINR(row.deposit)}</td>
                           <td className="px-3 py-2 text-right text-red-600 font-mono whitespace-nowrap">{formatINR(row.withdrawal)}</td>
@@ -864,8 +1028,8 @@ function StmtErrorMgtPage() {
                   <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                 </svg>
                 <p className="text-xs font-bold text-slate-700 truncate">
-                  Line {editRow.stmt_line_no ?? "�"}
-                  <span className="text-slate-400 font-normal ml-1">&middot; Page {editRow.page_no ?? "�"}</span>
+                  Line {editRow.stmt_line_no ?? "—"}
+                  <span className="text-slate-400 font-normal ml-1">&middot; Page {editRow.page_no ?? "—"}</span>
                 </p>
               </div>
               {activeRows.length > 0 && (
@@ -953,7 +1117,7 @@ function StmtErrorMgtPage() {
               )}
             </div>
 
-            {/* Action buttons � fixed at bottom */}
+            {/* Action buttons — fixed at bottom */}
             <div className="shrink-0 px-4 py-3 border-t border-slate-100 bg-white flex gap-2">
               <button onClick={closeEditPanel}
                 className="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition">
@@ -961,11 +1125,11 @@ function StmtErrorMgtPage() {
               </button>
               <button onClick={() => handleSave("close")} disabled={editSaving}
                 className="flex-1 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-500 hover:bg-indigo-600 disabled:opacity-50 rounded-lg transition">
-                {editSaving ? "Saving�" : "Update & Close"}
+                {editSaving ? "Saving..." : "Update & Close"}
               </button>
               <button onClick={() => handleSave("next")} disabled={editSaving}
                 className="flex-1 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 rounded-lg transition">
-                {editSaving ? "�" : "Update & Next"}
+                {editSaving ? "—" : "Update & Next"}
               </button>
             </div>
           </div>
@@ -981,7 +1145,7 @@ function StmtErrorMgtPage() {
                 </svg>
                 <span className="font-medium">Statement Page</span>
                 <span className="text-slate-400">&middot;</span>
-                <span className="font-bold text-white">Page {editRow.page_no ?? "�"}</span>
+                <span className="font-bold text-white">Page {editRow.page_no ?? "—"}</span>
                 {editRow.file_upload_t?.input_pdf_path && (
                   <>
                     <span className="text-slate-400">&middot;</span>
@@ -1033,6 +1197,124 @@ function StmtErrorMgtPage() {
                   src={pdfUrl}
                   className="w-full h-full border-0"
                   title={`Statement page ${editRow.page_no}`}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* -- FULL-PAGE VIEW -- */}
+      {viewMode === "full-page-view" && fullPageViewRow && (
+        <div className="flex flex-1 overflow-hidden min-h-0">
+
+          {/* Left pane: page navigator */}
+          <div className="w-[280px] shrink-0 flex flex-col bg-white border-r border-slate-200 overflow-hidden">
+            <div className="shrink-0 flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-amber-50 to-white border-b border-slate-100">
+              <button onClick={closeEditPanel}
+                className="flex items-center gap-1 text-[11px] font-semibold text-slate-400 hover:text-indigo-600 transition shrink-0">
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+                </svg>
+                Back to list
+              </button>
+              <span className="text-slate-300 mx-1">|</span>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <svg className="w-3.5 h-3.5 text-amber-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                </svg>
+                <p className="text-xs font-bold text-slate-700 truncate">Full-Page Errors
+                  <span className="text-slate-400 font-normal ml-1">&middot; {fullPageRows.length} pages</span>
+                </p>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto p-3 space-y-1.5">
+              <p className="text-[10px] text-slate-400 px-1 mb-2">Click a page to view its PDF</p>
+              {fullPageRows.map((row) => {
+                const isSelected = row.page_no === fullPageViewRow.page_no && row.doc_id === fullPageViewRow.doc_id;
+                return (
+                  <button key={`${row.doc_id}-${row.page_no}`}
+                    onClick={() => openFullPageRow(row)}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl border transition text-left
+                      ${isSelected
+                        ? "border-amber-400 bg-amber-50 shadow-sm"
+                        : "border-slate-100 bg-white hover:border-amber-300 hover:bg-amber-50/50"}`}>
+                    <div className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold shrink-0
+                      ${isSelected ? "bg-amber-500 text-white" : "bg-amber-100 text-amber-600"}`}>
+                      {row.page_no ?? "?"}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-700">Page {row.page_no ?? "—"}</p>
+                      <p className="text-[10px] text-slate-400 truncate">{row.file_upload_t?.input_pdf_path ?? "No path"}</p>
+                    </div>
+                    {isSelected && (
+                      <div className="ml-auto w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right pane: PDF viewer */}
+          <div className="flex-1 flex flex-col overflow-hidden bg-slate-100">
+            <div className="shrink-0 flex items-center justify-between px-4 py-2 bg-slate-800 text-slate-200">
+              <div className="flex items-center gap-2 text-xs">
+                <svg className="w-4 h-4 text-red-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                </svg>
+                <span className="font-medium">Statement Page</span>
+                <span className="text-slate-400">&middot;</span>
+                <span className="font-bold text-white">Page {fullPageViewRow.page_no ?? "—"}</span>
+                {fullPageViewRow.file_upload_t?.input_pdf_path && (
+                  <>
+                    <span className="text-slate-400">&middot;</span>
+                    <span className="text-slate-400 truncate max-w-[300px] text-[10px]">{fullPageViewRow.file_upload_t.input_pdf_path}</span>
+                  </>
+                )}
+              </div>
+              {pdfUrl && (
+                <a href={pdfUrl} target="_blank" rel="noopener noreferrer"
+                  className="flex items-center gap-1 text-[11px] text-slate-300 hover:text-white transition px-2 py-1 rounded hover:bg-slate-700">
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                  </svg>
+                  Open in new tab
+                </a>
+              )}
+            </div>
+            <div className="flex-1 overflow-hidden relative">
+              {pdfLoading && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-100 z-10 gap-3">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600" />
+                  <p className="text-sm text-slate-500 font-medium">Loading page {fullPageViewRow.page_no}…</p>
+                </div>
+              )}
+              {!pdfLoading && pdfError && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-100 gap-3 p-8">
+                  <svg className="w-10 h-10 text-red-400 opacity-60" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+                  </svg>
+                  <p className="text-sm text-slate-600 font-medium text-center">{pdfError}</p>
+                  <button onClick={() => openFullPageRow(fullPageViewRow)}
+                    className="px-3 py-1.5 text-xs font-semibold text-white bg-indigo-500 hover:bg-indigo-600 rounded-lg transition">
+                    Retry
+                  </button>
+                </div>
+              )}
+              {!pdfLoading && !pdfError && !pdfUrl && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-100 gap-3">
+                  <svg className="w-10 h-10 text-slate-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
+                  </svg>
+                  <p className="text-sm text-slate-400">No PDF available</p>
+                </div>
+              )}
+              {pdfUrl && !pdfLoading && (
+                <iframe
+                  src={pdfUrl}
+                  className="w-full h-full border-0"
+                  title={`Statement page ${fullPageViewRow.page_no}`}
                 />
               )}
             </div>

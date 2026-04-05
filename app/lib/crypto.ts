@@ -9,11 +9,16 @@
  */
 
 function _keySrc(): string {
-  return (
+  const key =
     (typeof process !== "undefined" &&
       (process.env.GQL_PROXY_KEY || process.env.NEXT_PUBLIC_GQL_PROXY_KEY)) ||
-    "ksv-gql-px-aes-gcm-default-key!!"
-  );
+    undefined;
+  if (!key) {
+    throw new Error(
+      "Encryption key not configured. Set GQL_PROXY_KEY (server) or NEXT_PUBLIC_GQL_PROXY_KEY (client)."
+    );
+  }
+  return key;
 }
 
 async function _importKey(usage: KeyUsage[]): Promise<CryptoKey> {
@@ -33,7 +38,12 @@ export async function encrypt(plaintext: string): Promise<string> {
   const buf = new Uint8Array(12 + cipher.byteLength);
   buf.set(iv);
   buf.set(new Uint8Array(cipher), 12);
-  return btoa(String.fromCharCode(...buf));
+  let binary = "";
+  const CHUNK = 8192;
+  for (let i = 0; i < buf.length; i += CHUNK) {
+    binary += String.fromCharCode(...buf.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
 }
 
 /** Decrypt base64 ciphertext back to the original string. */

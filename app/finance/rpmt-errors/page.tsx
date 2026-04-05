@@ -3,13 +3,14 @@
 import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
+import { encrypt, decrypt } from "@/app/lib/crypto";
 import { formatDate } from "@/app/lib/utils";
 import { useSearchParams } from "next/navigation";
 import PageHeader from "../../components/PageHeader";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const PDF_API = "https://api.ksvca.com/api/extract-pdf-page-aspdf/";
+const PDF_API = "/api/finance/extract-pdf-page-aspdf";
 
 
 // ─── Queries & Mutations ──────────────────────────────────────────────────────
@@ -149,6 +150,16 @@ function parseNum(val: string | number | null | undefined): number | null {
   if (val === null || val === undefined || val === "") return null;
   const n = parseFloat(String(val).replace(/,/g, "").trim());
   return isNaN(n) ? null : n;
+}
+
+function toISODate(val: string | null | undefined): string {
+  if (!val) return "";
+  // Already YYYY-MM-DD or YYYY-MM-DDTHH:mm
+  if (/^\d{4}-\d{2}-\d{2}/.test(val)) return val.substring(0, 10);
+  // DD-MM-YYYY
+  const ddmm = val.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+  if (ddmm) return `${ddmm[3]}-${ddmm[2]}-${ddmm[1]}`;
+  return val.substring(0, 10);
 }
 
 function nowISO(): string {
@@ -417,25 +428,25 @@ function RpmtErrorMgtPage() {
     try {
       const res = await fetch(PDF_API, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        headers: { "Content-Type": "text/plain" },
+        body: await encrypt(JSON.stringify({
           bucket_name: row.attachment_t.attach_bkt,
           file_path: row.attachment_t.attach_path,
           page_no: row.page_no,
-        }),
+        })),
       });
       if (!res.ok) throw new Error(`API responded with ${res.status}`);
       const contentType = res.headers.get("content-type") ?? "";
-      if (contentType.includes("application/json")) {
-        const data = await res.json();
-        const url = data.url || data.signedUrl || (Array.isArray(data) && data[0]?.signedUrl);
-        if (url) setPdfUrl(url);
-        else throw new Error("No URL in response");
-      } else {
+      if (contentType.includes("application/pdf") || contentType.includes("octet-stream")) {
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
         blobUrlRef.current = url;
         setPdfUrl(url);
+      } else {
+        const data = JSON.parse(await decrypt(await res.text()));
+        const url = data.url || data.signedUrl || (Array.isArray(data) && data[0]?.signedUrl);
+        if (url) setPdfUrl(url);
+        else throw new Error("No URL in response");
       }
     } catch (e: any) {
       setPdfError(e.message || "Failed to load PDF page");
@@ -448,7 +459,7 @@ function RpmtErrorMgtPage() {
   function openEditPanel(row: ErrorRow, rowIndex: number) {
     setEditRow(row);
     setCurrentRowIndex(rowIndex);
-    setEditDueDate(row.due_date ? row.due_date.substring(0, 10) : "");
+    setEditDueDate(toISODate(row.due_date));
     setEditPrincipal(row.principal_amount !== null && row.principal_amount !== undefined ? String(row.principal_amount) : "");
     setEditInterest(row.interest_amount !== null && row.interest_amount !== undefined ? String(row.interest_amount) : "");
     setEditInstallment(row.installment_amount !== null && row.installment_amount !== undefined ? String(row.installment_amount) : "");
@@ -996,6 +1007,10 @@ function RpmtErrorMgtPage() {
                 {editRow.attachment_t?.attach_path && (
                   <>
                     <span className="text-slate-400">·</span>
+                    {editRow.attachment_t.attach_bkt && (
+                      <span className="text-sky-400 text-[10px] font-semibold">{editRow.attachment_t.attach_bkt}</span>
+                    )}
+                    {editRow.attachment_t.attach_bkt && <span className="text-slate-500 text-[10px]">/</span>}
                     <span className="text-slate-400 truncate max-w-[280px] text-[10px]">{editRow.attachment_t.attach_path}</span>
                   </>
                 )}

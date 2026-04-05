@@ -7,6 +7,7 @@ import { formatDate } from "@/app/lib/utils";
 import { useRouter } from "next/navigation";
 import PageHeader from "../../components/PageHeader";
 import SmallSpinner from "@/app/components/SmallSpinner";
+import { encrypt, decrypt } from "@/app/lib/crypto";
 
 
 // ─── Queries & Mutations ──────────────────────────────────────────────────────
@@ -174,8 +175,8 @@ function ValidationBadge({ value }: { value: string | number | null | undefined 
   const num = Number(value ?? 0);
   if (abs === 0) {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-600 text-[10px] font-bold">
-        <svg className="w-3 h-3" viewBox="0 0 20 20" fill="currentColor">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-600 text-xs font-bold">
+        <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
           <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
         </svg>
         OK
@@ -184,13 +185,13 @@ function ValidationBadge({ value }: { value: string | number | null | undefined 
   }
   if (abs <= 1) {
     return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-50 text-amber-600 text-[10px] font-bold">
-        Â±{abs.toFixed(2)}
+      <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-50 text-amber-600 text-xs font-bold">
+        ±{abs.toFixed(2)}
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-red-50 text-red-600 text-[10px] font-bold">
+    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-red-50 text-red-600 text-xs font-bold">
       {num > 0 ? "+" : ""}{Number(num).toFixed(2)}
     </span>
   );
@@ -224,7 +225,7 @@ function InlineInput({ value, onChange, type = "text", className = "" }: {
   return (
     <input type={type} value={value}
       onChange={(e) => onChange(e.target.value)}
-      className={`w-full px-1.5 py-1 text-xs text-slate-800 border border-slate-200 rounded bg-white
+      className={`w-full px-2 py-1.5 text-sm text-slate-800 border border-slate-200 rounded bg-white
         focus:outline-none focus:ring-1 focus:ring-indigo-400 focus:border-indigo-400 transition ${className}`} />
   );
 }
@@ -276,6 +277,19 @@ export default function StmtValidationPage() {
     setToast({ type, message });
     setTimeout(() => setToast(null), 4000);
   }, []);
+
+  // PDF viewer
+  const blobUrlRef = useRef<string | null>(null);
+  const [pdfModal, setPdfModal] = useState<IntRow | null>(null);
+  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+
+  // Context expansion for error-only mode
+  const [expandedCtx, setExpandedCtx] = useState<Set<string>>(new Set());
+
+  // Manual valid override (client-side per-session)
+  const [forcedValid, setForcedValid] = useState<Set<string>>(new Set());
 
   // ── Derived LOV options ───────────────────────────────────────────
   const groupOptions = useMemo(() => {
@@ -338,10 +352,35 @@ export default function StmtValidationPage() {
   const okRowCount = useMemo(() => rows.filter((r) => validationAbs(r.validation) <= 1).length, [rows]);
   const editedCount = edits.size;
 
-  // Can approve: no rows with abs(validation) > 1 (after deletes accounted for in view)
+  // Can approve: no rows with abs(validation) > 1 (after deletes / forced-valid accounted for)
   const canApprove = useMemo(() => {
-    return rows.every((r) => r.deleted_flag || validationAbs(r.validation) <= 1);
-  }, [rows]);
+    return rows.every((r) => r.deleted_flag || validationAbs(r.validation) <= 1 || forcedValid.has(r.int_id));
+  }, [rows, forcedValid]);
+
+  // Flattened row list for render — includes context rows when errorsOnly is active
+  type RenderItem = { row: IntRow; isCtx: boolean; ctxFor: string | null };
+  const renderItems = useMemo((): RenderItem[] => {
+    if (!errorsOnly) return displayRows.map((r) => ({ row: r, isCtx: false, ctxFor: null }));
+    const items: RenderItem[] = [];
+    const displayIds = new Set(displayRows.map((r) => r.int_id));
+    const addedCtxIds = new Set<string>();
+    for (const errRow of displayRows) {
+      const fi = rows.findIndex((r) => r.int_id === errRow.int_id);
+      const prev = fi > 0 ? rows[fi - 1] : null;
+      const next = fi < rows.length - 1 ? rows[fi + 1] : null;
+      const expanded = expandedCtx.has(errRow.int_id);
+      if (expanded && prev && !displayIds.has(prev.int_id) && !addedCtxIds.has(prev.int_id)) {
+        addedCtxIds.add(prev.int_id);
+        items.push({ row: prev, isCtx: true, ctxFor: errRow.int_id });
+      }
+      items.push({ row: errRow, isCtx: false, ctxFor: null });
+      if (expanded && next && !displayIds.has(next.int_id) && !addedCtxIds.has(next.int_id)) {
+        addedCtxIds.add(next.int_id);
+        items.push({ row: next, isCtx: true, ctxFor: errRow.int_id });
+      }
+    }
+    return items;
+  }, [displayRows, errorsOnly, expandedCtx, rows]);
 
   // ── Effects ───────────────────────────────────────────────────────
   useEffect(() => {
@@ -399,6 +438,8 @@ export default function StmtValidationPage() {
     setTableLoading(true);
     setEdits(new Map());
     setApproveFlag(false);
+    setExpandedCtx(new Set());
+    setForcedValid(new Set());
     try {
       const andClauses: any[] = [{ doc_id: { _eq: filterDocId } }];
       if (errorsOnlyFilter) andClauses.push({ validation: { _neq: 0 } });
@@ -417,7 +458,7 @@ export default function StmtValidationPage() {
   function handleReset() {
     setFilterGroup(""); setFilterClient(""); setFilterAccount(""); setFilterDocId("");
     setRows([]); setEdits(new Map()); setTableVisible(false);
-    setApproveFlag(false); setErrorsOnly(false);
+    setApproveFlag(false); setErrorsOnly(false); setExpandedCtx(new Set()); setForcedValid(new Set());
   }
 
   // ── Inline edit helpers ───────────────────────────────────────────
@@ -608,6 +649,81 @@ export default function StmtValidationPage() {
     setApproveFlag(on);
   }
 
+  // ── Context expansion ─────────────────────────────────────────────
+  function toggleContext(int_id: string) {
+    setExpandedCtx((prev) => {
+      const next = new Set(prev);
+      if (next.has(int_id)) next.delete(int_id);
+      else next.add(int_id);
+      return next;
+    });
+  }
+
+  // ── Forced valid toggle ───────────────────────────────────────────
+  function toggleForcedValid(int_id: string) {
+    setForcedValid((prev) => {
+      const next = new Set(prev);
+      if (next.has(int_id)) next.delete(int_id);
+      else next.add(int_id);
+      return next;
+    });
+    // If approveFlag was set but can no longer approve after this toggle, reset it
+    setApproveFlag(false);
+  }
+
+  // ── PDF viewer ────────────────────────────────────────────────────
+  async function openPdfPage(row: IntRow) {
+    if (blobUrlRef.current) { URL.revokeObjectURL(blobUrlRef.current); blobUrlRef.current = null; }
+    setPdfModal(row);
+    setPdfUrl(null);
+    setPdfError(null);
+    if (!row.input_pdf_path || row.page_no === null || row.page_no === undefined) {
+      setPdfError("No PDF path or page number available for this record.");
+      return;
+    }
+    setPdfLoading(true);
+    try {
+      const res = await fetch("/api/finance/extract-pdf-page-aspdf", {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: await encrypt(JSON.stringify({
+          bucket_name: row.input_bucket ?? "bank-statements",
+          file_path: row.input_pdf_path,
+          page_no: row.page_no,
+        })),
+      });
+      const ct = res.headers.get("content-type") ?? "";
+      if (!res.ok) {
+        const errText = ct.includes("text/plain")
+          ? await res.text().then(async (t) => { try { return JSON.stringify(JSON.parse(await decrypt(t))); } catch { return t; } })
+          : await res.text();
+        throw new Error(`API error ${res.status}${errText ? ` — ${errText.slice(0, 200)}` : ""}`);
+      }
+      if (ct.includes("application/pdf") || ct.includes("octet-stream")) {
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        blobUrlRef.current = url;
+        setPdfUrl(url);
+      } else {
+        const data = JSON.parse(await decrypt(await res.text()));
+        const url = data?.url || data?.signedUrl || (Array.isArray(data) && data[0]?.signedUrl);
+        if (url) setPdfUrl(url);
+        else throw new Error("No URL in PDF response");
+      }
+    } catch (e: any) {
+      setPdfError(e.message || "Failed to load PDF page");
+    } finally {
+      setPdfLoading(false);
+    }
+  }
+
+  function closePdfModal() {
+    if (blobUrlRef.current) { URL.revokeObjectURL(blobUrlRef.current); blobUrlRef.current = null; }
+    setPdfModal(null);
+    setPdfUrl(null);
+    setPdfError(null);
+  }
+
   // ─── Render ───────────────────────────────────────────────────────
 
   return (
@@ -686,18 +802,18 @@ export default function StmtValidationPage() {
                 { key: "ref_no_org", label: "Ref No" },
               ].map(({ key, label, type }) => (
                 <div key={key} className={key === "ref_no_org" ? "col-span-2" : ""}>
-                  <label className="block text-[10px] font-semibold text-slate-500 mb-1">{label}</label>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1">{label}</label>
                   <InlineInput value={newRow[key] ?? ""} onChange={(v) => setNewRow((p) => ({ ...p, [key]: v }))} type={type ?? "text"} />
                 </div>
               ))}
               <div className="col-span-2">
-                <label className="block text-[10px] font-semibold text-slate-500 mb-1">Description *</label>
+                <label className="block text-xs font-semibold text-slate-500 mb-1">Description *</label>
                 <textarea value={newRow.description ?? ""} onChange={(e) => setNewRow((p) => ({ ...p, description: e.target.value }))}
                   rows={2} className="w-full px-1.5 py-1 text-xs border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-400 resize-none" />
               </div>
               {["deposit", "withdrawal", "balance"].map((key) => (
                 <div key={key}>
-                  <label className="block text-[10px] font-semibold text-slate-500 mb-1 capitalize">{key} *</label>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1 capitalize">{key} *</label>
                   <InlineInput value={newRow[key] ?? ""} onChange={(v) => setNewRow((p) => ({ ...p, [key]: v }))} type="number" />
                 </div>
               ))}
@@ -716,6 +832,39 @@ export default function StmtValidationPage() {
         </div>
       )}
 
+      {/* ── PDF Page Modal ── */}
+      {pdfModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl flex flex-col" style={{ width: "90vw", height: "90vh" }}>
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 shrink-0">
+              <div>
+                <h3 className="text-sm font-bold text-slate-800">
+                  PDF Page {pdfModal.page_no} &mdash; Line {pdfModal.stmt_line_no}
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5 max-w-lg truncate">{pdfModal.description}</p>
+              </div>
+              <button onClick={closePdfModal}
+                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition">
+                <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <div className="flex-1 overflow-hidden p-3">
+              {pdfLoading ? (
+                <Spinner text="Loading PDF page…" />
+              ) : pdfError ? (
+                <div className="flex items-center justify-center h-full">
+                  <p className="text-sm text-red-500">{pdfError}</p>
+                </div>
+              ) : pdfUrl ? (
+                <iframe src={pdfUrl} className="w-full h-full rounded-xl border border-slate-100" />
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── Top Header ── */}
       <PageHeader category="Finance" title="Bank Statement Validation" />
 
@@ -723,25 +872,25 @@ export default function StmtValidationPage() {
       <div className="shrink-0 bg-white border-b border-slate-100 px-4 py-3 shadow-sm">
         <div className="flex flex-wrap items-end gap-3">
           <div className="w-36">
-            <label className="block text-[10px] font-semibold text-slate-500 mb-1">Group <span className="text-red-500">*</span></label>
+            <label className="block text-xs font-semibold text-slate-500 mb-1">Group <span className="text-red-500">*</span></label>
             <FSelect value={filterGroup} options={groupOptions} loading={lovLoading}
               onChange={(v) => { setFilterGroup(v); setFilterClient(""); setFilterAccount(""); setFilterDocId(""); }}
               placeholder="Select group" />
           </div>
           <div className="w-48">
-            <label className="block text-[10px] font-semibold text-slate-500 mb-1">Client</label>
+            <label className="block text-xs font-semibold text-slate-500 mb-1">Client</label>
             <FSelect value={filterClient} options={clientOptions}
               onChange={(v) => { setFilterClient(v); setFilterAccount(""); setFilterDocId(""); }}
               disabled={!filterGroup} placeholder="All clients" />
           </div>
           <div className="w-48">
-            <label className="block text-[10px] font-semibold text-slate-500 mb-1">Account</label>
+            <label className="block text-xs font-semibold text-slate-500 mb-1">Account</label>
             <FSelect value={filterAccount} options={accountOptions}
               onChange={(v) => { setFilterAccount(v); setFilterDocId(""); }}
               disabled={!filterClient} placeholder="All accounts" />
           </div>
           <div className="w-56">
-            <label className="block text-[10px] font-semibold text-slate-500 mb-1">Statement Period <span className="text-red-500">*</span></label>
+            <label className="block text-xs font-semibold text-slate-500 mb-1">Statement Period <span className="text-red-500">*</span></label>
             <FSelect value={filterDocId} options={statementOptions}
               onChange={setFilterDocId}
               disabled={!filterGroup} placeholder="Select period" />
@@ -784,20 +933,25 @@ export default function StmtValidationPage() {
           {tableVisible && (
             <div className="ml-auto flex items-center gap-2 flex-wrap">
               {selectedStmt && (
-                <span className="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-600 text-[10px] font-semibold">
+                <span className="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-600 text-xs font-semibold">
                   {selectedStmt.client_name} &middot; {selectedStmt.ins_short_name}-{selectedStmt.account_number}
                 </span>
               )}
-              <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold">
+              <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 text-xs font-bold">
                 {rows.length} rows
               </span>
               {errorRowCount > 0 && (
-                <span className="px-2.5 py-1 rounded-full bg-red-50 text-red-600 text-[10px] font-bold">
+                <span className="px-2.5 py-1 rounded-full bg-red-50 text-red-600 text-xs font-bold">
                   {errorRowCount} errors
                 </span>
               )}
+              {forcedValid.size > 0 && (
+                <span className="px-2.5 py-1 rounded-full bg-purple-50 text-purple-600 text-xs font-bold">
+                  {forcedValid.size} manually OK
+                </span>
+              )}
               {editedCount > 0 && (
-                <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-600 text-[10px] font-bold">
+                <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-600 text-xs font-bold">
                   {editedCount} unsaved
                 </span>
               )}
@@ -809,13 +963,13 @@ export default function StmtValidationPage() {
         {tableVisible && (
           <div className="flex items-center gap-4 mt-2.5">
             <label className="flex items-center gap-2 cursor-pointer select-none">
-              <div onClick={() => setErrorsOnly(!errorsOnly)}
+              <div onClick={() => { setErrorsOnly((v) => !v); setExpandedCtx(new Set()); }}
                 className={`relative w-8 h-4 rounded-full transition ${errorsOnly ? "bg-red-500" : "bg-slate-200"}`}>
                 <span className={`absolute top-0.5 w-3 h-3 bg-white rounded-full shadow transition-all ${errorsOnly ? "left-4.5" : "left-0.5"}`}
                   style={{ left: errorsOnly ? "17px" : "2px" }} />
               </div>
               <span className="text-[11px] font-semibold text-slate-500">Error Records Only</span>
-              {errorsOnly && <span className="text-[10px] text-red-500 font-bold">({displayRows.length} shown)</span>}
+              {errorsOnly && <span className="text-xs text-red-500 font-bold">({displayRows.length} shown)</span>}
             </label>
           </div>
         )}
@@ -847,109 +1001,170 @@ export default function StmtValidationPage() {
               <table className="w-full text-xs border-collapse">
                 <thead>
                   <tr className="sticky top-0 bg-slate-50 border-b border-slate-200 z-10">
-                    <th className="px-2 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider w-12">Line</th>
-                    <th className="px-2 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">Trx Date</th>
-                    <th className="px-2 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">Val Date</th>
-                    <th className="px-2 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider w-20">Ref No</th>
-                    <th className="px-2 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">Description</th>
-                    <th className="px-2 py-2 text-right text-[10px] font-bold text-slate-500 uppercase tracking-wider w-24">Credit</th>
-                    <th className="px-2 py-2 text-right text-[10px] font-bold text-slate-500 uppercase tracking-wider w-24">Debit</th>
-                    <th className="px-2 py-2 text-right text-[10px] font-bold text-slate-500 uppercase tracking-wider w-28">Balance</th>
-                    <th className="px-2 py-2 text-center text-[10px] font-bold text-slate-500 uppercase tracking-wider w-8">Pg</th>
-                    <th className="px-2 py-2 text-center text-[10px] font-bold text-slate-500 uppercase tracking-wider w-14">Valid.</th>
-                    <th className="px-2 py-2 text-center text-[10px] font-bold text-slate-500 uppercase tracking-wider w-10">Del</th>
-                    <th className="px-2 py-2 w-8"></th>
+                    <th className="px-3 py-2.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider w-20">Line</th>
+                    <th className="px-3 py-2.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">Trx Date</th>
+                    <th className="px-3 py-2.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">Val Date</th>
+                    <th className="px-3 py-2.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider w-24">Ref No</th>
+                    <th className="px-3 py-2.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">Description</th>
+                    <th className="px-3 py-2.5 text-right text-xs font-bold text-slate-500 uppercase tracking-wider w-28">Credit</th>
+                    <th className="px-3 py-2.5 text-right text-xs font-bold text-slate-500 uppercase tracking-wider w-28">Debit</th>
+                    <th className="px-3 py-2.5 text-right text-xs font-bold text-slate-500 uppercase tracking-wider w-32">Balance</th>
+                    <th className="px-3 py-2.5 text-center text-xs font-bold text-slate-500 uppercase tracking-wider w-20">Pg</th>
+                    <th className="px-3 py-2.5 text-center text-xs font-bold text-slate-500 uppercase tracking-wider w-16">Valid.</th>
+                    <th className="px-3 py-2.5 text-center text-xs font-bold text-slate-500 uppercase tracking-wider w-10">Del</th>
+                    <th className="px-2 py-2.5 text-center text-xs font-bold text-slate-500 uppercase w-20">PDF / Ctx</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {displayRows.map((row, idx) => {
-                    const isEdited = edits.has(row.int_id);
+                  {renderItems.map((item, idx) => {
+                    const row = item.row;
+                    const isEdited = !item.isCtx && edits.has(row.int_id);
                     const editedDel = edits.get(row.int_id)?.deleted_flag;
                     const isDeleted = editedDel !== undefined ? editedDel : row.deleted_flag;
                     const valAbs = validationAbs(row.validation);
+                    const isForcedValid = !item.isCtx && forcedValid.has(row.int_id);
+                    const rowKey = item.isCtx ? `ctx-${item.ctxFor}-${row.int_id}` : row.int_id;
 
                     return (
-                      <tr key={row.int_id}
+                      <tr key={rowKey}
                         className={`border-b border-slate-50 transition
-                          ${isDeleted ? "opacity-40 bg-rose-50/30" : isEdited ? "bg-amber-50/40" : idx % 2 === 0 ? "bg-white" : "bg-slate-50/40"}
-                          ${valAbs > 1 && !isDeleted ? "border-l-2 border-l-red-400" : valAbs > 0 && valAbs <= 1 ? "border-l-2 border-l-amber-400" : "border-l-2 border-l-transparent"}`}>
+                          ${item.isCtx ? "bg-sky-50/40"
+                            : isDeleted ? "opacity-40 bg-rose-50/30"
+                            : isForcedValid ? "bg-purple-50/40"
+                            : isEdited ? "bg-amber-50/40"
+                            : idx % 2 === 0 ? "bg-white" : "bg-slate-50/40"}
+                          ${!item.isCtx && isForcedValid ? "border-l-2 border-l-purple-400"
+                            : !item.isCtx && valAbs > 1 && !isDeleted ? "border-l-2 border-l-red-400"
+                            : !item.isCtx && valAbs > 0 && valAbs <= 1 ? "border-l-2 border-l-amber-400"
+                            : "border-l-2 border-l-transparent"}`}>
                         {/* Line No */}
-                        <td className="px-2 py-1">
+                        <td className="px-3 py-2">
                           <InlineInput value={getCell(row, "stmt_line_no")}
                             onChange={(v) => setCell(row.int_id, "stmt_line_no", v)}
-                            type="number" className="w-12" />
+                            type="number" className="w-20" />
                         </td>
                         {/* Trx Date */}
-                        <td className="px-2 py-1">
+                        <td className="px-3 py-2">
                           <InlineInput value={getCell(row, "trx_date")}
                             onChange={(v) => setCell(row.int_id, "trx_date", v)}
-                            className="w-24" />
+                            className="w-28" />
                         </td>
                         {/* Val Date */}
-                        <td className="px-2 py-1">
+                        <td className="px-3 py-2">
                           <InlineInput value={getCell(row, "value_date")}
                             onChange={(v) => setCell(row.int_id, "value_date", v)}
-                            className="w-24" />
+                            className="w-28" />
                         </td>
                         {/* Ref No */}
-                        <td className="px-2 py-1">
+                        <td className="px-3 py-2">
                           <InlineInput value={getCell(row, "ref_no_org")}
                             onChange={(v) => setCell(row.int_id, "ref_no_org", v)}
-                            className="w-20" />
+                            className="w-24" />
                         </td>
                         {/* Description */}
-                        <td className="px-2 py-1 min-w-[200px]">
+                        <td className="px-3 py-2 min-w-[220px]">
                           <InlineInput value={getCell(row, "description")}
                             onChange={(v) => setCell(row.int_id, "description", v)}
-                            className="w-full min-w-[200px]" />
+                            className="w-full min-w-[220px]" />
                         </td>
                         {/* Deposit / Credit */}
-                        <td className="px-2 py-1 text-right">
+                        <td className="px-3 py-2 text-right">
                           <InlineInput value={getCell(row, "deposit")}
                             onChange={(v) => setCell(row.int_id, "deposit", v)}
-                            type="number" className="w-24 text-right" />
-                        </td>
-                        {/* Withdrawal / Debit */}
-                        <td className="px-2 py-1 text-right">
-                          <InlineInput value={getCell(row, "withdrawal")}
-                            onChange={(v) => setCell(row.int_id, "withdrawal", v)}
-                            type="number" className="w-24 text-right" />
-                        </td>
-                        {/* Balance */}
-                        <td className="px-2 py-1 text-right">
-                          <InlineInput value={getCell(row, "balance")}
-                            onChange={(v) => setCell(row.int_id, "balance", v)}
                             type="number" className="w-28 text-right" />
                         </td>
+                        {/* Withdrawal / Debit */}
+                        <td className="px-3 py-2 text-right">
+                          <InlineInput value={getCell(row, "withdrawal")}
+                            onChange={(v) => setCell(row.int_id, "withdrawal", v)}
+                            type="number" className="w-28 text-right" />
+                        </td>
+                        {/* Balance */}
+                        <td className="px-3 py-2 text-right">
+                          <InlineInput value={getCell(row, "balance")}
+                            onChange={(v) => setCell(row.int_id, "balance", v)}
+                            type="number" className="w-32 text-right" />
+                        </td>
                         {/* Page No */}
-                        <td className="px-2 py-1 text-center">
+                        <td className="px-3 py-2 text-center">
                           <InlineInput value={getCell(row, "page_no")}
                             onChange={(v) => setCell(row.int_id, "page_no", v)}
-                            type="number" className="w-10 text-center" />
+                            type="number" className="w-20 text-center" />
                         </td>
                         {/* Validation */}
-                        <td className="px-2 py-1 text-center">
-                          <ValidationBadge value={row.validation} />
+                        <td className="px-3 py-2 text-center">
+                          <div className="flex flex-col items-center gap-1">
+                            {isForcedValid ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-50 text-purple-600 text-xs font-bold">
+                                <svg className="w-3 h-3" viewBox="0 0 20 20" fill="currentColor">
+                                  <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+                                </svg>
+                                OK*
+                              </span>
+                            ) : (
+                              <ValidationBadge value={row.validation} />
+                            )}
+                            {/* Mark valid / unmark button — only for error rows, not context rows */}
+                            {!item.isCtx && valAbs > 1 && !isDeleted && (
+                              <button
+                                onClick={() => toggleForcedValid(row.int_id)}
+                                title={isForcedValid ? "Unmark as valid" : "Mark as manually valid"}
+                                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded transition ${
+                                  isForcedValid
+                                    ? "text-purple-600 bg-purple-100 hover:bg-purple-200"
+                                    : "text-slate-400 hover:text-purple-600 hover:bg-purple-50"
+                                }`}>
+                                {isForcedValid ? "Unmark" : "Mark OK"}
+                              </button>
+                            )}
+                          </div>
                         </td>
                         {/* Delete toggle */}
-                        <td className="px-2 py-1 text-center">
+                        <td className="px-3 py-2 text-center">
                           <button onClick={() => setCell(row.int_id, "deleted_flag", !isDeleted)}
                             className={`w-8 h-4 rounded-full transition relative ${isDeleted ? "bg-red-500" : "bg-slate-200"}`}>
                             <span className={`absolute top-0.5 w-3 h-3 bg-white rounded-full shadow transition-all`}
                               style={{ left: isDeleted ? "17px" : "2px" }} />
                           </button>
                         </td>
-                        {/* Revert */}
-                        <td className="px-1 py-1">
-                          {isEdited && (
-                            <button onClick={() => revertRow(row.int_id)}
-                              title="Revert changes"
-                              className="p-1 rounded text-slate-300 hover:text-amber-500 transition">
-                              <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5" />
-                              </svg>
-                            </button>
-                          )}
+                        {/* Actions: PDF, Context expand, Revert */}
+                        <td className="px-2 py-2">
+                          <div className="flex items-center gap-1">
+                            {/* Open PDF */}
+                            {row.input_pdf_path && row.page_no !== null && !item.isCtx && (
+                              <button onClick={() => openPdfPage(row)}
+                                title={`Open PDF page ${row.page_no}`}
+                                className="p-1 rounded text-slate-300 hover:text-red-500 transition">
+                                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 13h6M9 17h4" />
+                                </svg>
+                              </button>
+                            )}
+                            {/* Context toggle (error-only mode) */}
+                            {errorsOnly && !item.isCtx && (
+                              <button onClick={() => toggleContext(row.int_id)}
+                                title={expandedCtx.has(row.int_id) ? "Hide context rows" : "Show prev & next rows"}
+                                className={`p-1 rounded transition ${
+                                  expandedCtx.has(row.int_id)
+                                    ? "text-indigo-500 bg-indigo-50"
+                                    : "text-slate-300 hover:text-indigo-500"
+                                }`}>
+                                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h7" />
+                                </svg>
+                              </button>
+                            )}
+                            {/* Revert */}
+                            {isEdited && !item.isCtx && (
+                              <button onClick={() => revertRow(row.int_id)} title="Revert changes"
+                                className="p-1 rounded text-slate-300 hover:text-amber-500 transition">
+                                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5" />
+                                </svg>
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -984,7 +1199,7 @@ export default function StmtValidationPage() {
               <div className="flex-1" />
 
               {/* Validation summary */}
-              <div className="flex items-center gap-2 text-[10px]">
+              <div className="flex items-center gap-2 text-xs">
                 <span className="flex items-center gap-1 text-emerald-600 font-semibold">
                   <svg className="w-3 h-3" viewBox="0 0 20 20" fill="currentColor">
                     <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />

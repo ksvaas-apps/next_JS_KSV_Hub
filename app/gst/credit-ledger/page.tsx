@@ -381,7 +381,7 @@ export default function CreditLedgerPage() {
   const [fGroup,  setFGroup]  = useState("");
   const [fClient, setFClient] = useState("");
   const [fGstn,   setFGstn]   = useState(""); // reg_typ_id (for display), but we use reg_no for query
-  const [fPeriod, setFPeriod] = useState(MONTH_OPTIONS[0]?.value ?? "");
+  const [fPeriod, setFPeriod] = useState(MONTH_OPTIONS[1]?.value ?? "");
 
   // ── Ledger data ────────────────────────────────────────────────────────────
   const [ledger,      setLedger]      = useState<LedgerRow | null>(null);
@@ -650,7 +650,7 @@ export default function CreditLedgerPage() {
             <button
               onClick={() => {
                 setFGroup(""); setFClient(""); setFGstn("");
-                setFPeriod(MONTH_OPTIONS[0]?.value ?? "");
+                setFPeriod(MONTH_OPTIONS[1]?.value ?? "");
                 resetState();
               }}
               className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-500 hover:bg-slate-100 transition"

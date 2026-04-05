@@ -1,9 +1,11 @@
 const _KEY_SRC =
   process.env.GQL_PROXY_KEY ||
-  process.env.NEXT_PUBLIC_GQL_PROXY_KEY ||
-  "ksv-gql-px-aes-gcm-default-key!!";
+  process.env.NEXT_PUBLIC_GQL_PROXY_KEY;
 
 async function _importKey(usage: KeyUsage[]): Promise<CryptoKey> {
+  if (!_KEY_SRC) {
+    throw new Error("GQL_PROXY_KEY environment variable is not configured");
+  }
   const raw = new TextEncoder().encode(_KEY_SRC.padEnd(32, '!').slice(0, 32));
   return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, usage);
 }
@@ -28,7 +30,14 @@ async function _encrypt(data: string): Promise<string> {
   const buf = new Uint8Array(12 + cipher.byteLength);
   buf.set(iv);
   buf.set(new Uint8Array(cipher), 12);
-  return btoa(String.fromCharCode(...buf));
+  // Use chunked conversion to avoid "Maximum call stack size exceeded"
+  // when spreading large arrays as arguments to String.fromCharCode
+  let binary = "";
+  const CHUNK = 8192;
+  for (let i = 0; i < buf.length; i += CHUNK) {
+    binary += String.fromCharCode(...buf.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
 }
 
 export async function POST(request: Request) {

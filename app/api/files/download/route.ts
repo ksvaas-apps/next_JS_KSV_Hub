@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { getS3Client } from '@/app/lib/s3';
+import { auth } from '@/auth';
 
 async function streamToBuffer(stream: any) {
   const chunks: any[] = [];
@@ -11,6 +12,9 @@ async function streamToBuffer(stream: any) {
 }
 
 export async function GET(request: Request) {
+  const session = await auth();
+  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
   try {
     const url = new URL(request.url);
     const key = url.searchParams.get('key');
@@ -24,10 +28,11 @@ export async function GET(request: Request) {
     const body = resp.Body as any;
     const buffer = await streamToBuffer(body);
 
+    const safeName = (key.split('/').pop() ?? 'download').replace(/[^\w.\-]/g, '_');
     const headers: Record<string, string> = {
       'Content-Type': (resp.ContentType as string) || 'application/octet-stream',
       'Content-Length': String(buffer.byteLength),
-      'Content-Disposition': `attachment; filename="${key}"`,
+      'Content-Disposition': `attachment; filename="${safeName}"`,
     };
 
     return new Response(buffer, { status: 200, headers });

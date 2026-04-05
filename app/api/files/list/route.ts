@@ -1,8 +1,12 @@
 import { NextResponse } from 'next/server';
 import { ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { getS3Client, s3PublicUrl } from '@/app/lib/s3';
+import { auth } from '@/auth';
 
 export async function GET(request: Request) {
+  const session = await auth();
+  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
   try {
     const url = new URL(request.url);
     const bucketName = url.searchParams.get('bucket');

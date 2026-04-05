@@ -398,7 +398,7 @@ export default function GstReconciliationPage() {
   const [fClient, setFClient] = useState("");
   const [fGstn,   setFGstn]   = useState("");
   const [fFy,     setFFy]     = useState(FY_OPTIONS[0]?.value ?? "");
-  const [fMonth,  setFMonth]  = useState("");
+  const [fMonth,  setFMonth]  = useState(MONTHS[(new Date().getMonth() + 11) % 12]);
 
   // ── Rec table ──────────────────────────────────────────────────────────────
   const [rows,         setRows]        = useState<GstRecRow[]>([]);

@@ -1,6 +1,12 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest } from 'next/server';
+import { encrypt } from '@/app/lib/crypto';
 
 const PY_API_URL = process.env.PY_API_URL || 'https://dev-api.ksvca.com';
+
+async function encRes(data: object, status = 200): Promise<Response> {
+  const text = await encrypt(JSON.stringify(data));
+  return new Response(text, { status, headers: { 'Content-Type': 'text/plain' } });
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -11,8 +17,9 @@ export async function GET(req: NextRequest) {
       { method: 'GET' }
     );
     const data = await response.json();
-    return NextResponse.json(data, { status: response.status });
+    return encRes(data, response.status);
   } catch (error) {
-    return NextResponse.json({ error: 'Failed to trigger repayment processing' }, { status: 500 });
+    const message = error instanceof Error ? error.message : 'Failed to trigger repayment processing';
+    return encRes({ error: message }, 500);
   }
 }

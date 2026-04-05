@@ -1,8 +1,12 @@
 import { NextResponse } from 'next/server';
 import { DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { getS3Client } from '@/app/lib/s3';
+import { auth } from '@/auth';
 
 export async function POST(request: Request) {
+  const session = await auth();
+  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
   try {
     const body = await request.json();
     const key = body?.key;

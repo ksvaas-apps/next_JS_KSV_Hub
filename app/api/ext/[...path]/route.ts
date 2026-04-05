@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { auth } from "@/auth";
 
 // Generic proxy to the external REST API defined by API_URL.
 // Uses HTTP Basic Auth from API_USERNAME / API_PASSWORD env vars.
@@ -14,8 +15,15 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ path: string[] }> }
 ) {
+  const session = await auth();
+  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
   const { path } = await params;
+  if (path.some((seg) => seg.includes('..'))) {
+    return NextResponse.json({ error: "Invalid path" }, { status: 400 });
+  }
   const endpoint = `${process.env.API_URL}/${path.join("/")}`;
+  console.log("[ext proxy] endpoint:", endpoint, "| auth user:", process.env.API_USERNAME ?? "(not set)");
   const contentType = req.headers.get("content-type") ?? "";
 
   // Pass multipart/form-data through as-is (e.g. file uploads)
@@ -56,7 +64,13 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ path: string[] }> }
 ) {
+  const session = await auth();
+  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
   const { path } = await params;
+  if (path.some((seg) => seg.includes('..'))) {
+    return NextResponse.json({ error: "Invalid path" }, { status: 400 });
+  }
   const url = new URL(`${process.env.API_URL}/${path.join("/")}`);
 
   // Forward any query params from the incoming request

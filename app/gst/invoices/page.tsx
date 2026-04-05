@@ -138,6 +138,8 @@ const MUTATION_UPDATE_TASK = `
   }
 `;
 
+const CHECK_HASH_API = "/api/finance/check-invoice-upload";
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface GstClient {
@@ -164,6 +166,11 @@ interface UploadFile {
   doc_name: string;
   doc_path: string;
   doc_url: string;
+}
+
+interface StagedFile {
+  file: File;
+  hash: string | null;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -235,7 +242,7 @@ function GstInvoicePage() {
   const [upClient, setUpClient] = useState("");
   const [upGstnText, setUpGstnText] = useState("");   // free-text GST number
   const [upGstnRegId, setUpGstnRegId] = useState<number | null>(null);  // resolved reg_typ_id
-  const [upPeriod, setUpPeriod] = useState("");
+  const [upPeriod, setUpPeriod] = useState(MONTH_OPTIONS[1]?.value ?? "");
   const [upBillType, setUpBillType] = useState("");
   const [upFullDoc, setUpFullDoc] = useState(false);
   const [upCancelBill, setUpCancelBill] = useState(false);
@@ -245,17 +252,18 @@ function GstInvoicePage() {
   const [stageDragging, setStageDragging] = useState(false);
   const stageFileInputRef = useRef<HTMLInputElement>(null);
   // batches queued for final submit
-  const [stagedBatches, setStagedBatches] = useState<{ splitPages: string; files: File[] }[]>([]);
+  const [stagedBatches, setStagedBatches] = useState<{ splitPages: string; files: StagedFile[] }[]>([]);
 
   // Upload progress tracking
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{ file: string; status: "pending" | "uploading" | "done" | "error" }[]>([]);
+  const [hashChecking, setHashChecking] = useState(false);
 
   // ── Search form state ─────────────────────────────────────────────
   const [srchGroup, setSrchGroup] = useState("");
   const [srchClient, setSrchClient] = useState("");
   const [srchGstn, setSrchGstn] = useState("");
-  const [srchPeriod, setSrchPeriod] = useState("");
+  const [srchPeriod, setSrchPeriod] = useState(MONTH_OPTIONS[1]?.value ?? "");
   const [srchBillType, setSrchBillType] = useState("");
   const [searchResults, setSearchResults] = useState<UploadRow[]>([]);
   const [searching, setSearching] = useState(false);
@@ -378,7 +386,20 @@ function GstInvoicePage() {
 
   // ── Upload handler ────────────────────────────────────────────────
 
-  function handleAddBatch() {
+  function addFilesToBatch(files: StagedFile[], splitPages: string) {
+    if (files.length === 0) return;
+    setStagedBatches((prev) => {
+      const existing = prev.findIndex((b) => b.splitPages === splitPages);
+      if (existing >= 0) {
+        const updated = [...prev];
+        updated[existing] = { ...updated[existing], files: [...updated[existing].files, ...files] };
+        return updated;
+      }
+      return [...prev, { splitPages, files }];
+    });
+  }
+
+  async function handleAddBatch() {
     if (stageFiles.length === 0) {
       showToast("error", "Please select at least one file.");
       return;
@@ -388,18 +409,49 @@ function GstInvoicePage() {
       showToast("error", "Only one file allowed per batch when Split Pages is enabled.");
       return;
     }
-    setStagedBatches((prev) => {
-      const existing = prev.findIndex((b) => b.splitPages === stageSplit);
-      if (existing >= 0) {
-        // Merge into existing group for this split type
-        const updated = [...prev];
-        updated[existing] = { ...updated[existing], files: [...updated[existing].files, ...stageFiles] };
-        return updated;
+
+    setHashChecking(true);
+    const uniqueFiles: StagedFile[] = [];
+    const skippedNames: string[] = [];
+
+    try {
+      for (const file of stageFiles) {
+        try {
+          const fd = new FormData();
+          fd.append("file", file);
+          const res = await fetch(CHECK_HASH_API, { method: "POST", body: fd });
+          const result: any = res.ok
+            ? await res.text().then(async (t) => JSON.parse(await decrypt(t))).catch(() => null)
+            : null;
+
+          if (result?.status === false) {
+            skippedNames.push(file.name);
+          } else {
+            uniqueFiles.push({ file, hash: result?.sha256_hash ?? null });
+          }
+        } catch {
+          // Hash check failed — treat as unique (non-blocking)
+          uniqueFiles.push({ file, hash: null });
+        }
       }
-      return [...prev, { splitPages: stageSplit, files: stageFiles }];
-    });
+    } finally {
+      setHashChecking(false);
+    }
+
+    if (skippedNames.length > 0) {
+      showToast("warning", `Skipped ${skippedNames.length} duplicate file(s): ${skippedNames.join(", ")}`);
+    }
+
+    if (uniqueFiles.length === 0) {
+      setStageFiles([]);
+      if (stageFileInputRef.current) stageFileInputRef.current.value = "";
+      return;
+    }
+
+    addFilesToBatch(uniqueFiles, stageSplit);
     setStageFiles([]);
     if (stageFileInputRef.current) stageFileInputRef.current.value = "";
+    setRightTab("queue");
   }
 
   async function handleUpload() {
@@ -437,10 +489,10 @@ function GstInvoicePage() {
 
     // Flatten all batches
     const allItems = stagedBatches.flatMap((batch, bi) =>
-      batch.files.map((file) => ({
-        file,
+      batch.files.map((sf) => ({
+        sf,
         splitPages: batch.splitPages,
-        progressKey: `${bi}-${sanitizeFilename(file.name)}`,
+        progressKey: `${bi}-${sanitizeFilename(sf.file.name)}`,
       }))
     );
 
@@ -453,7 +505,8 @@ function GstInvoicePage() {
 
     try {
       for (const item of allItems) {
-        const { file, splitPages, progressKey } = item;
+        const { sf, splitPages, progressKey } = item;
+        const file = sf.file;
         const cleanName = sanitizeFilename(file.name);
         const splitPagesNum = Number(splitPages) || 0;
 
@@ -501,6 +554,7 @@ function GstInvoicePage() {
           doc_path: docPath,
           doc_bucket: bucketName,
           doc_url: url,
+          doc_hash: sf.hash ?? null,
           created_by: userId,
           last_updated_by: userId,
         };
@@ -552,6 +606,7 @@ function GstInvoicePage() {
     setUpGroup(""); setUpClient(""); setUpGstnText(""); setUpGstnRegId(null);
     setUpBillType(""); setUpPeriod(""); setUpFullDoc(false); setUpCancelBill(false);
     setStageSplit("0"); setStageFiles([]); setStagedBatches([]); setUploadProgress([]);
+    setHashChecking(false);
     if (stageFileInputRef.current) stageFileInputRef.current.value = "";
     if (searchResults.length > 0) { setSearchResults([]); setSearched(false); }
   }
@@ -892,14 +947,20 @@ function GstInvoicePage() {
             </div>
 
             {/* Add to Queue — full-width solid button outside the Add Files box */}
-            <button type="button" onClick={() => { handleAddBatch(); setRightTab("queue"); }} disabled={stageFiles.length === 0}
+            <button type="button" onClick={() => { handleAddBatch(); }} disabled={stageFiles.length === 0 || hashChecking}
               className="w-full flex items-center justify-center gap-2 py-2 px-4 text-xs font-bold text-white
                          bg-indigo-500 hover:bg-indigo-600 disabled:bg-indigo-300 disabled:cursor-not-allowed
                          rounded-xl transition shadow-sm shadow-indigo-200">
-              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-              </svg>
-              Add to Upload Queue
+              {hashChecking ? (
+                <><SmallSpinner /><span>Checking…</span></>
+              ) : (
+                <>
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                  </svg>
+                  Add to Upload Queue
+                </>
+              )}
             </button>
           </div>
         </div>
@@ -1006,8 +1067,8 @@ function GstInvoicePage() {
                           )}
                         </div>
                         <div className="divide-y divide-slate-50">
-                          {batch.files.map((f, fi) => {
-                            const key = `${bi}-${sanitizeFilename(f.name)}`;
+                          {batch.files.map((sf, fi) => {
+                            const key = `${bi}-${sanitizeFilename(sf.file.name)}`;
                             const prog = uploadProgress.find((p) => p.file === key);
                             return (
                               <div key={fi} className="flex items-center gap-3 px-4 py-2">
@@ -1017,8 +1078,8 @@ function GstInvoicePage() {
                                   : prog?.status === "uploading" ? "bg-amber-400 animate-pulse"
                                   : "bg-slate-300"}`} />
                                 <div className="flex-1 min-w-0">
-                                  <p className="text-[11px] font-medium text-slate-700 truncate">{f.name}</p>
-                                  <p className="text-[10px] text-slate-400">{(f.size / 1024).toFixed(0)} KB</p>
+                                  <p className="text-[11px] font-medium text-slate-700 truncate">{sf.file.name}</p>
+                                  <p className="text-[10px] text-slate-400">{(sf.file.size / 1024).toFixed(0)} KB</p>
                                 </div>
                                 {prog?.status === "done" && <span className="text-[10px] font-bold text-emerald-600">Done</span>}
                                 {prog?.status === "error" && <span className="text-[10px] font-bold text-red-500">Error</span>}

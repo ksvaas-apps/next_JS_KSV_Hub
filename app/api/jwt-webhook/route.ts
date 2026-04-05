@@ -95,6 +95,13 @@ export async function POST(request: NextRequest) {
       fullUrl = `${baseUrl}${cleanEndpoint}`;
     }
 
+    // SSRF protection: only allow requests to the configured FLOWS_URL origin
+    const allowedOrigin = new URL(process.env.FLOWS_URL || 'https://flows.ksvca.com/webhook/').origin;
+    const requestedOrigin = new URL(fullUrl).origin;
+    if (requestedOrigin !== allowedOrigin) {
+      return encRes({ error: 'Target URL is not permitted' }, 403);
+    }
+
     console.log('JWT Webhook Request:', {
       inputUrl,
       fullUrl,

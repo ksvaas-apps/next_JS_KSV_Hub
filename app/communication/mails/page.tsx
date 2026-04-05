@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { useLOV } from "@/app/hooks/useLOV";
 import { useFlowsApi } from "@/app/hooks/useFlowsApi";
@@ -109,6 +109,7 @@ export default function MailsPage() {
   const [updateTaskDescription, setUpdateTaskDescription] = useState<string>("");
   const [updateFollowupFlag, setUpdateFollowupFlag] = useState(false);
   const [updateFollowupDate, setUpdateFollowupDate] = useState<string>("");
+  const [updateFollowupTime, setUpdateFollowupTime] = useState<string>("");
 
   // Multi-select management
   const [multiSelectMode, setMultiSelectMode] = useState(false);
@@ -170,19 +171,32 @@ export default function MailsPage() {
     return Array.from(statusSet).sort();
   }, [lovData]);
 
+  // Memoized lookup maps for O(1) status/employee lookups (avoids O(n) .find() per row)
+  const statusLabelMap = useMemo(() => {
+    const map = new Map<any, string>();
+    (lovData["Mail Status"] || []).forEach((item: any) => map.set(item.value, item.label));
+    return map;
+  }, [lovData]);
+
+  const employeeNameMap = useMemo(() => {
+    const map = new Map<any, string>();
+    assignedToData.forEach((emp: any) =>
+      map.set(emp.employee_id, `${emp.first_name} ${emp.last_name}`)
+    );
+    return map;
+  }, [assignedToData]);
+
   // Get status label from Mail Status LOV using status_id
-  const getStatusLabel = (statusId: any): string => {
-    if (!statusId || !lovData["Mail Status"]) return "—";
-    const statusItem = lovData["Mail Status"].find((item: any) => item.value === statusId);
-    return statusItem?.label || "—";
-  };
+  const getStatusLabel = useCallback((statusId: any): string => {
+    if (!statusId) return "—";
+    return statusLabelMap.get(statusId) ?? "—";
+  }, [statusLabelMap]);
 
   // Get assigned to employee name using employee_id
-  const getEmployeeName = (employeeId: any): string => {
-    if (!employeeId || !assignedToData.length) return "—";
-    const employee = assignedToData.find((emp: any) => emp.employee_id === employeeId);
-    return employee ? `${employee.first_name} ${employee.last_name}` : "—";
-  };
+  const getEmployeeName = useCallback((employeeId: any): string => {
+    if (!employeeId) return "—";
+    return employeeNameMap.get(employeeId) ?? "—";
+  }, [employeeNameMap]);
 
   // Get Mail Status items filtered by selected Status (addl_value1)
   const filteredMailStatuses = useMemo(() => {
@@ -212,8 +226,7 @@ export default function MailsPage() {
     }
 
     return filtered;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mailsData, searchText, hasAttachmentsOnly, assignedToData, lovData]);
+  }, [mailsData, searchText, hasAttachmentsOnly, getStatusLabel, getEmployeeName]);
 
   // Memoized filtered lists for compose modal - prevents recalculation on every render
   const toFilteredContacts = useMemo(() => {
@@ -1091,8 +1104,8 @@ export default function MailsPage() {
     return mimeTypes[ext || ''] || 'application/octet-stream';
   };
 
-  // Get Fin Year options
-  const getFinYearOptions = () => {
+  // Get Fin Year options (memoized - computed once on mount)
+  const finYearOptions = useMemo(() => {
     return [...Array(8)].map((_, i) => {
       const startYear = new Date().getFullYear() - i - 1;
       const endYearShort = (startYear + 1).toString().slice(-2);
@@ -1101,10 +1114,10 @@ export default function MailsPage() {
         value: `${startYear}-${endYearShort}`
       };
     });
-  };
+  }, []);
 
-  // Get Period options (last 12 months)
-  const getPeriodOptions = () => {
+  // Get Period options (last 12 months, memoized - computed once on mount)
+  const periodOptions = useMemo(() => {
     const periods: any[] = [];
     for (let i = 0; i < 12; i++) {
       const date = new Date();
@@ -1117,7 +1130,7 @@ export default function MailsPage() {
       });
     }
     return periods;
-  };
+  }, []);
 
   // Get target date (3 days from now)
   const getTargetDate = () => {
@@ -1184,14 +1197,50 @@ export default function MailsPage() {
   };
 
   // Open bulk update task
-  const openBulkUpdateTaskModal = () => {
+  const openBulkUpdateTaskModal = async () => {
     const bulkMails = getBulkMailList();
     if (bulkMails.length === 0) {
       alert("Please select at least one mail");
       return;
     }
+
+    const preFilledDesc = [
+      `── Linked Mails (${bulkMails.length}) ──`,
+      ...bulkMails.map((mail: any, i: number) =>
+        [
+          `[${i + 1}] ────────────────────────`,
+          `From    : ${mail.sender || '—'}`,
+          `To      : ${mail.recipients || '—'}`,
+          `Subject : ${mail.subject || '—'}`,
+          `Date    : ${mail.received_at ? new Date(mail.received_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }) : '—'}`
+        ].join('\n')
+      ),
+      `────────────────────────`
+    ].join('\n\n');
+
+    setUpdateTaskDescription(preFilledDesc);
     setBulkOperationType('update-task');
     setBulkMailList(bulkMails);
+    setShowTaskUpdateModal(true);
+  };
+
+  // Open single mail task update modal — pre-fills description with From/To/Subject/Date/Body Preview
+  const openTaskUpdateModal = () => {
+    if (selectedMailDetail) {
+      const bodyText = (selectedMailDetail.body_html || selectedMailDetail.body_preview || '—').substring(0, 500);
+      const preFilledDesc = [
+        `────────────────────────`,
+        `From    : ${selectedMailDetail.sender || '—'}`,
+        `To      : ${selectedMailDetail.recipients || '—'}`,
+        `Subject : ${selectedMailDetail.subject || '—'}`,
+        `Date    : ${selectedMailDetail.received_at ? new Date(selectedMailDetail.received_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }) : '—'}`,
+        `────────────────────────`,
+        `Mail Preview:`,
+        bodyText,
+        `────────────────────────`
+      ].join('\n');
+      setUpdateTaskDescription(preFilledDesc);
+    }
     setShowTaskUpdateModal(true);
   };
 
@@ -1289,25 +1338,24 @@ export default function MailsPage() {
     return true;
   };
 
-  // Check if any selected mails have Task Created or Task Updated status (for UI)
-  const hasInvalidMailStatus = (): boolean => {
-    const invalidStatuses = ['Task Created', 'Task Updated'];
-    const bulkMails = getBulkMailList();
-    return bulkMails.some((mail: any) => {
-      const statusLabel = getStatusLabel(mail.status_id);
-      return invalidStatuses.includes(statusLabel);
-    });
-  };
+  // Check if any selected mails have Task Created or Task Updated status (memoized for render)
+  const hasInvalidMailStatus = useMemo((): boolean => {
+    if (selectedMailIds.size === 0) return false;
+    const invalidStatuses = new Set(['Task Created', 'Task Updated']);
+    return filteredMails
+      .filter((mail: any) => selectedMailIds.has(mail.id))
+      .some((mail: any) => invalidStatuses.has(getStatusLabel(mail.status_id)));
+  }, [filteredMails, selectedMailIds, getStatusLabel]);
 
-  // Get invalid mail count for tooltip
-  const getInvalidMailCount = (): number => {
-    const invalidStatuses = ['Task Created', 'Task Updated'];
-    const bulkMails = getBulkMailList();
-    return bulkMails.filter((mail: any) => {
-      const statusLabel = getStatusLabel(mail.status_id);
-      return invalidStatuses.includes(statusLabel);
-    }).length;
-  };
+  // Get invalid mail count (memoized for render)
+  const invalidMailCount = useMemo((): number => {
+    if (selectedMailIds.size === 0) return 0;
+    const invalidStatuses = new Set(['Task Created', 'Task Updated']);
+    return filteredMails
+      .filter((mail: any) => selectedMailIds.has(mail.id))
+      .filter((mail: any) => invalidStatuses.has(getStatusLabel(mail.status_id)))
+      .length;
+  }, [filteredMails, selectedMailIds, getStatusLabel]);
 
   // Submit bulk create task
   const submitBulkCreateTask = async () => {
@@ -1402,8 +1450,8 @@ export default function MailsPage() {
             message_id: mail.message_id,
             conversation_id: mail.conversation_id,
             mail_id: mail.id,
-            body_preview: `Task Created - Task ID: ${createdTaskId}`,
-            body_html: `<p><strong>Task Created</strong></p><p>Task ID: ${createdTaskId}</p><p>Subject: ${taskSubject}</p>`,
+            body_preview: `Task Created - Task ID: ${createdTaskId} | ${taskSubject}`,
+            body_html: `<p><strong>Task Created</strong></p><p><strong>Task ID:</strong> ${createdTaskId}</p><p><strong>Task Subject:</strong> ${taskSubject}</p>`,
             created_by: currentUserId,
           }));
 
@@ -1463,6 +1511,54 @@ export default function MailsPage() {
       const taskUpdatedMailStatus = lovData["Mail Status"]?.find((status: any) => status.label === "Task Updated");
       const taskUpdatedMailStatusId = taskUpdatedMailStatus?.value || "";
 
+      // Validate update subject
+      if (!updateTaskSubject.trim()) {
+        alert("Please enter an update subject");
+        setTaskUpdateLoading(false);
+        return;
+      }
+
+      // Insert task update record in task_task_update_t (description pre-filled when modal opened)
+      await gqlFetch(`
+            mutation InsertTaskUpdate($objects: [task_task_update_t_insert_input!] = {}) {
+              insert_task_task_update_t(objects: $objects) {
+                returning {
+                  task_update_id
+                }
+              }
+            }
+          `, {
+            objects: [{
+              task_id: selectedTask.task_id,
+              u_sub: updateTaskSubject,
+              u_desc: updateTaskDescription,
+              time_spent: 0,
+              created_by: currentUserId
+            }]
+          });
+
+      // Build timestamptz for follow-up: combine date + time (or default to 09:00)
+      const bulkFollowupDatetime = updateFollowupFlag && updateFollowupDate
+        ? new Date(`${updateFollowupDate}T${updateFollowupTime || '09:00'}:00`).toISOString()
+        : null;
+
+      // Update task's own nxt_flw_up and last_updated fields
+      await gqlFetch(`
+            mutation UpdateTask($task_id: Int!, $nxt_flw_up: timestamptz, $last_updated_by: Int, $last_updated_date: timestamptz) {
+              update_task_task_t_by_pk(
+                pk_columns: {task_id: $task_id}
+                _set: {nxt_flw_up: $nxt_flw_up, last_updated_by: $last_updated_by, last_updated_date: $last_updated_date}
+              ) {
+                task_id
+              }
+            }
+          `, {
+            task_id: selectedTask.task_id,
+            nxt_flw_up: bulkFollowupDatetime,
+            last_updated_by: currentUserId,
+            last_updated_date: new Date().toISOString()
+          });
+
       // Update all selected mails with task updated status
       const mailIds = bulkMailList.map((m: any) => m.id);
       
@@ -1491,8 +1587,8 @@ export default function MailsPage() {
             message_id: mail.message_id,
             conversation_id: mail.conversation_id,
             mail_id: mail.id,
-            body_preview: `Task Updated - Task ID: ${selectedTask.task_id}`,
-            body_html: `<p><strong>Task Updated</strong></p><p>Task ID: ${selectedTask.task_id}</p><p>Subject: ${updateTaskSubject}</p>`,
+            body_preview: `Task Updated - Task ID: ${selectedTask.task_id} | ${selectedTask.subject}`,
+            body_html: `<p><strong>Task Updated</strong></p><p><strong>Task ID:</strong> ${selectedTask.task_id}</p><p><strong>Task Subject:</strong> ${selectedTask.subject}</p>`,
             created_by: currentUserId,
           }));
 
@@ -1622,6 +1718,7 @@ export default function MailsPage() {
           `, {
             group: parseInt(groupId)
           });
+      setTaskClients(result.data?.party_client_t || []);
     } catch (err) {
       // console.error("Error fetching clients:", err);
       setTaskClients([]);
@@ -1649,6 +1746,7 @@ export default function MailsPage() {
           `, {
             client_id: parseInt(clientId)
           });
+      setTaskParentTasks(result.data?.task_task_t || []);
     } catch (err) {
       // console.error("Error fetching parent tasks:", err);
       setTaskParentTasks([]);
@@ -1676,6 +1774,7 @@ export default function MailsPage() {
           `, {
             group: parseInt(groupId)
           });
+      setUpdateTaskClients(result.data?.party_client_t || []);
     } catch (err) {
       setUpdateTaskClients([]);
     }
@@ -1703,6 +1802,7 @@ export default function MailsPage() {
           `, {
             client_id: parseInt(clientId)
           });
+      setOpenTasks(result.data?.task_task_t || []);
     } catch (err) {
       setOpenTasks([]);
     } finally {
@@ -1741,9 +1841,11 @@ export default function MailsPage() {
       setSelectedTask(task);
       setSelectedTaskDetail(task);
       setUpdateTaskSubject(selectedMailDetail?.subject || "");
-      setUpdateTaskDescription(selectedMailDetail?.body_preview || selectedMailDetail?.body_html?.replace(/<[^>]*>/g, '') || "");
+      // Description is pre-filled when the modal opens (openTaskUpdateModal / openBulkUpdateTaskModal)
+      // Do not overwrite it here
       setUpdateFollowupFlag(false);
       setUpdateFollowupDate("");
+      setUpdateFollowupTime("");
     }
   };
 
@@ -1767,24 +1869,30 @@ export default function MailsPage() {
       const taskUpdatedStatus = lovData["Task Status"]?.find((status: any) => status.label === "Task Updated" || status.lov_name === "Task Updated");
       const taskUpdatedStatusId = taskUpdatedStatus?.value || taskUpdatedStatus?.lov_id || "";
 
-      // Update task status to "Task Updated"
+      // Update task status to "Task Updated" (do NOT change task subject/description)
+      const taskUpdateSet: Record<string, any> = {
+        nxt_flw_up: updateFollowupFlag && updateFollowupDate
+          ? new Date(`${updateFollowupDate}T${updateFollowupTime || '09:00'}:00`).toISOString()
+          : null,
+        last_updated_by: currentUserId,
+        last_updated_date: new Date().toISOString()
+      };
+      if (taskUpdatedStatusId) {
+        taskUpdateSet.status_id = parseInt(taskUpdatedStatusId);
+      }
+
       const updateTaskResult = await gqlFetch(`
-            mutation UpdateTask($task_id: Int!, $status_id: Int, $subject: String, $description: String, $nxt_flw_up: date, $last_updated_by: Int, $last_updated_date: timestamptz) {
+            mutation UpdateTask($task_id: Int!, $set: task_task_t_set_input!) {
               update_task_task_t_by_pk(
                 pk_columns: {task_id: $task_id}
-                _set: {status_id: $status_id, subject: $subject, description: $description, nxt_flw_up: $nxt_flw_up, last_updated_by: $last_updated_by, last_updated_date: $last_updated_date}
+                _set: $set
               ) {
                 task_id
               }
             }
           `, {
             task_id: selectedTask.task_id,
-            status_id: taskUpdatedStatusId ? parseInt(taskUpdatedStatusId) : undefined,
-            subject: updateTaskSubject,
-            description: updateTaskDescription,
-            nxt_flw_up: updateFollowupFlag ? updateFollowupDate : null,
-            last_updated_by: currentUserId,
-            last_updated_date: new Date().toISOString()
+            set: taskUpdateSet
           });
 
       // Find "Task Updated" status from Mail Status LOV
@@ -1817,8 +1925,8 @@ export default function MailsPage() {
           message_id: selectedMailDetail.message_id,
           conversation_id: selectedMailDetail.conversation_id,
           mail_id: selectedMailDetail.id,
-          body_preview: `Task Updated - Task ID: ${selectedTask.task_id}`,
-          body_html: `<p><strong>Task Updated</strong></p><p>Task ID: ${selectedTask.task_id}</p>`,
+          body_preview: `Task Updated - Task ID: ${selectedTask.task_id} | ${selectedTask.subject}`,
+          body_html: `<p><strong>Task Updated</strong></p><p><strong>Task ID:</strong> ${selectedTask.task_id}</p><p><strong>Task Subject:</strong> ${selectedTask.subject}</p>`,
           created_by: currentUserId,
         };
 
@@ -1875,6 +1983,7 @@ export default function MailsPage() {
       setUpdateTaskDescription("");
       setUpdateFollowupFlag(false);
       setUpdateFollowupDate("");
+      setUpdateFollowupTime("");
     } catch (err) {
       alert("Failed to update task: " + (err instanceof Error ? err.message : "Unknown error"));
     } finally {
@@ -2292,20 +2401,20 @@ export default function MailsPage() {
                 <div className="px-4 py-2 bg-indigo-50 border-b border-indigo-100 flex items-center justify-between">
                   <span className="text-xs font-semibold text-indigo-700">
                     {selectedMailIds.size} selected
-                    {hasInvalidMailStatus() && <span className="ml-2 text-amber-600">({getInvalidMailCount()} with Task status — Create/Update disabled)</span>}
+                    {hasInvalidMailStatus && <span className="ml-2 text-amber-600">({invalidMailCount} with Task status — Create/Update disabled)</span>}
                   </span>
                   <div className="flex gap-1.5">
-                    <button onClick={openBulkCreateTaskModal} disabled={hasInvalidMailStatus()}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold ${ hasInvalidMailStatus() ? "bg-slate-200 text-slate-400 cursor-not-allowed" : "bg-indigo-700 text-white hover:bg-indigo-800"}` }
+                    <button onClick={openBulkCreateTaskModal} disabled={hasInvalidMailStatus}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold ${ hasInvalidMailStatus ? "bg-slate-200 text-slate-400 cursor-not-allowed" : "bg-indigo-700 text-white hover:bg-indigo-800"}` }
                     >✓ Create Task</button>
-                    <button onClick={openBulkUpdateTaskModal} disabled={hasInvalidMailStatus()}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold ${ hasInvalidMailStatus() ? "bg-slate-200 text-slate-400 cursor-not-allowed" : "bg-indigo-700 text-white hover:bg-indigo-800"}` }
+                    <button onClick={openBulkUpdateTaskModal} disabled={hasInvalidMailStatus}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold ${ hasInvalidMailStatus ? "bg-slate-200 text-slate-400 cursor-not-allowed" : "bg-indigo-700 text-white hover:bg-indigo-800"}` }
                     >Update Task</button>
                     <button onClick={openBulkInternalUpdateModal}
                       className="px-3 py-1 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200"
                     >Internal Update</button>
-                    <button onClick={submitBulkMarkAsSpam} disabled={hasInvalidMailStatus()}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold ${ hasInvalidMailStatus() ? "bg-slate-200 text-slate-400 cursor-not-allowed" : "bg-red-600 text-white hover:bg-red-700"}` }
+                    <button onClick={submitBulkMarkAsSpam} disabled={hasInvalidMailStatus}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold ${ hasInvalidMailStatus ? "bg-slate-200 text-slate-400 cursor-not-allowed" : "bg-red-600 text-white hover:bg-red-700"}` }
                     >Mark Spam</button>
                     <button onClick={handleDeselectAll}
                       className="px-3 py-1 rounded-lg text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200"
@@ -2428,7 +2537,7 @@ export default function MailsPage() {
                     <button onClick={openCreateTaskModal}
                       className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800"
                     >✓ Create Task</button>
-                    <button onClick={() => setShowTaskUpdateModal(true)}
+                    <button onClick={openTaskUpdateModal}
                       className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800"
                     >Task Update</button>
                   </>
@@ -3178,7 +3287,7 @@ export default function MailsPage() {
                       <FloatingSelect
                         label={requiresFinYear(taskService) ? "Fin Year *" : "Fin Year"}
                         value={taskFinYear}
-                        options={getFinYearOptions().map((y: any) => ({ label: y.label, value: String(y.value) }))}
+                        options={finYearOptions.map((y: any) => ({ label: y.label, value: String(y.value) }))}
                         onChange={setTaskFinYear}
                       />
 
@@ -3186,7 +3295,7 @@ export default function MailsPage() {
                       <FloatingSelect
                         label={requiresPeriod(taskService) ? "Period *" : "Period"}
                         value={taskPeriod}
-                        options={getPeriodOptions().map((p: any) => ({ label: p.label, value: String(p.value) }))}
+                        options={periodOptions.map((p: any) => ({ label: p.label, value: String(p.value) }))}
                         onChange={setTaskPeriod}
                       />
 
@@ -3353,8 +3462,8 @@ export default function MailsPage() {
                         <div className="mb-3">
                           <label className="block text-xs font-semibold text-slate-500 mb-1 uppercase tracking-wide">Description</label>
                           <textarea value={updateTaskDescription} onChange={(e) => setUpdateTaskDescription(e.target.value)}
-                            placeholder="Enter update description..." rows={4}
-                            className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-400 bg-white resize-none"
+                            placeholder="Enter update description..." rows={8}
+                            className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-400 bg-white resize-none font-mono"
                           />
                         </div>
 
@@ -3373,6 +3482,10 @@ export default function MailsPage() {
                                 <label className="text-xs font-bold text-slate-700 whitespace-nowrap">Follow-up Date <span className="text-red-500">*</span></label>
                                 <input type="date" value={updateFollowupDate} onChange={(e) => setUpdateFollowupDate(e.target.value)}
                                   className="w-36 px-2 py-1 text-xs border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-400 bg-white"
+                                />
+                                <label className="text-xs font-bold text-slate-700 whitespace-nowrap">Time</label>
+                                <input type="time" value={updateFollowupTime} onChange={(e) => setUpdateFollowupTime(e.target.value)}
+                                  className="w-28 px-2 py-1 text-xs border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-400 bg-white"
                                 />
                               </div>
                             )}

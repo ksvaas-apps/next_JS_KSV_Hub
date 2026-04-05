@@ -93,7 +93,7 @@ export default function TaskPage() {
   const [employees, setEmployees] = useState<any[]>([]);
   const [reviewers, setReviewers] = useState<any[]>([]);
   const [clients, setClients] = useState<any[]>([]);
-  const [allClients, setAllClients] = useState<any[]>([]);
+  const [userIdNameMap, setUserIdNameMap] = useState<Map<number, string>>(new Map());
 
   // View mode
   const [viewMode, setViewMode] = useState<"my-tasks" | "all-tasks">("my-tasks");
@@ -138,7 +138,6 @@ export default function TaskPage() {
 
   // Task updates
   const [taskUpdates, setTaskUpdates] = useState<any[]>([]);
-  const [taskUpdatesLoading, setTaskUpdatesLoading] = useState(false);
   const [taskAttachments, setTaskAttachments] = useState<any[]>([]);
 
   // Create Task modal
@@ -183,10 +182,38 @@ export default function TaskPage() {
 
   // ── Fetch employees ─────────────────────────────────────────────────────────
   useEffect(() => {
-    gql(`query { hr_employee_t(where: {active_flag: {_eq: true}}) { employee_id first_name last_name } }`)
+    gql(`query { hr_employee_t(where: {active_flag: {_eq: true}}) { employee_id first_name last_name user_ts { user_id } } }`)
       .then((d) => setEmployees(d?.hr_employee_t || []))
       .catch(console.error);
   }, []);
+
+  // ── Build user_id → employee name map ───────────────────────────────────────
+  useEffect(() => {
+    if (employees.length === 0) return;
+    // Try user_ts relation first (Hasura relationship hr_employee_t → sysadmin.user_t)
+    const mapFromRelation = new Map<number, string>();
+    employees.forEach((e: any) => {
+      const name = `${e.first_name} ${e.last_name || ""}`.trim();
+      (e.user_ts || []).forEach((u: any) => {
+        if (u.user_id != null) mapFromRelation.set(Number(u.user_id), name);
+      });
+    });
+    if (mapFromRelation.size > 0) {
+      setUserIdNameMap(mapFromRelation);
+      return;
+    }
+    // Fallback: directly query sysadmin_user_t for user_id + employee_id
+    gql(`query { sysadmin_user_t { user_id employee_id } }`)
+      .then((d) => {
+        const m = new Map<number, string>();
+        (d?.sysadmin_user_t || []).forEach((u: any) => {
+          const emp = employees.find((e: any) => e.employee_id === Number(u.employee_id));
+          if (emp) m.set(Number(u.user_id), `${emp.first_name} ${emp.last_name || ""}`.trim());
+        });
+        setUserIdNameMap(m);
+      })
+      .catch(console.error);
+  }, [employees]);
 
   // ── Fetch reviewers (employees who are managers) ────────────────────────────
   useEffect(() => {
@@ -354,6 +381,61 @@ export default function TaskPage() {
     if (needsFY && !editFinYear) missing.push("Financial Year");
     if (needsPeriod && !editPeriod) missing.push("Period");
     if (missing.length > 0) { alert("Required: " + missing.join(", ")); return; }
+
+    // ── Build change log ────────────────────────────────────────────────────
+    const findEmp = (id: any) => {
+      if (!id) return "None";
+      const e = employees.find((e: any) => e.employee_id === Number(id));
+      return e ? `${e.first_name} ${e.last_name || ""}`.trim() : String(id);
+    };
+    const findLov = (field: string, id: any) =>
+      lovData[field]?.find((s: any) => String(s.value) === String(id))?.label || String(id ?? "—");
+    const fmtDate = (d: string) =>
+      d ? new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—";
+
+    const changes: string[] = [];
+    if (Number(editClient) !== Number(taskDetail.client_id)) {
+      const oldName = taskDetail.client_t?.legal_name || String(taskDetail.client_id);
+      const newClientObj = editClients.find((c: any) => String(c.client_id) === editClient);
+      const newName = newClientObj?.legal_name || editClient;
+      changes.push(`Client changed from "${oldName}" to "${newName}"`);
+    }
+    if (Number(editService) !== Number(taskDetail.service_id)) {
+      changes.push(`Service changed from "${findLov("Services", taskDetail.service_id)}" to "${svcLabel}"`);
+    }
+    if (Number(editStatus) !== Number(taskDetail.status_id)) {
+      changes.push(`Status changed from "${findLov("Task Status", taskDetail.status_id)}" to "${findLov("Task Status", editStatus)}"`);
+    }
+    if (Number(editAssignedTo) !== Number(taskDetail.assigned_to_id)) {
+      changes.push(`Assigned To changed from "${findEmp(taskDetail.assigned_to_id)}" to "${findEmp(editAssignedTo)}"`);
+    }
+    const newReviewerId = editReviewer ? parseInt(editReviewer) : null;
+    const oldReviewerId = taskDetail.reviewer_id ?? null;
+    if (newReviewerId !== oldReviewerId) {
+      changes.push(`Reviewer changed from "${findEmp(oldReviewerId)}" to "${findEmp(newReviewerId)}"`);
+    }
+    const oldDate = taskDetail.target_date ? taskDetail.target_date.slice(0, 10) : "";
+    if (editTargetDate !== oldDate) {
+      changes.push(`Target Date changed from "${fmtDate(oldDate)}" to "${fmtDate(editTargetDate)}"`);
+    }
+    if ((editFinYear || null) !== (taskDetail.fin_year || null)) {
+      changes.push(`Financial Year changed from "${taskDetail.fin_year || "—"}" to "${editFinYear || "—"}"`);
+    }
+    if ((editPeriod || null) !== (taskDetail.period || null)) {
+      changes.push(`Period changed from "${taskDetail.period || "—"}" to "${editPeriod || "—"}"`);
+    }
+    if (editSubject !== (taskDetail.subject || "")) {
+      changes.push(`Subject changed from "${taskDetail.subject || "—"}" to "${editSubject}"`);
+    }
+    if (editDescription !== (taskDetail.description || "")) {
+      changes.push(`Description updated`);
+    }
+    const newParentId = editIsSubTask && editParentTask ? parseInt(editParentTask) : null;
+    const oldParentId = taskDetail.parent_task_id ?? null;
+    if (newParentId !== oldParentId) {
+      changes.push(`Parent Task changed from "${oldParentId ? `#${oldParentId}` : "None"}" to "${newParentId ? `#${newParentId}` : "None"}"`);
+    }
+
     setTaskSaving(true);
     try {
       await gql(
@@ -375,7 +457,14 @@ export default function TaskPage() {
           },
         }
       );
+      if (changes.length > 0) {
+        await gql(
+          `mutation InsertTaskUpdate($objects: [task_task_update_t_insert_input!]!) { insert_task_task_update_t(objects: $objects) { returning { task_update_id } } }`,
+          { objects: [{ task_id: taskDetail.task_id, u_sub: "Task Updated", u_desc: changes.join("\n"), time_spent: 0, created_by: session?.user?.userId ?? null }] }
+        );
+      }
       await fetchTasks();
+      await reloadUpdates(taskDetail.task_id);
       // Refresh detail
       const updated = await gql(`query($id: Int!) { task_task_t(where: {task_id: {_eq: $id}}) { task_id subject status_id service_id assigned_to_id reviewer_id target_date fin_year period parent_task_id client_id client_t { legal_name group_id } } }`, { id: taskDetail.task_id });
       if (updated?.task_task_t?.[0]) setSelectedTask(updated.task_task_t[0]);
@@ -384,7 +473,7 @@ export default function TaskPage() {
     } finally {
       setTaskSaving(false);
     }
-  }, [taskDetail, editClient, editService, editStatus, editAssignedTo, editReviewer, editTargetDate, editFinYear, editPeriod, editSubject, editDescription, editIsSubTask, editParentTask, lovData, fetchTasks]);
+  }, [taskDetail, editClient, editClients, editService, editStatus, editAssignedTo, editReviewer, editTargetDate, editFinYear, editPeriod, editSubject, editDescription, editIsSubTask, editParentTask, lovData, employees, fetchTasks, reloadUpdates, session]);
 
   // ── Upload attachments helper ───────────────────────────────────────────────
   const uploadAttachments = useCallback(async (attachments: AttachRow[], refId: number, refTable: string) => {
@@ -454,6 +543,28 @@ export default function TaskPage() {
       if (createdTaskId && newAttachments.length > 0) {
         await uploadAttachments(newAttachments, createdTaskId, "task_task_t");
       }
+      if (createdTaskId) {
+        const findClient = (id: string) => newClients.find((c: any) => String(c.client_id) === id)?.legal_name || id;
+        const findEmp = (id: string) => { if (!id) return "None"; const e = employees.find((e: any) => e.employee_id === Number(id)); return e ? `${e.first_name} ${e.last_name || ""}`.trim() : id; };
+        const findLov = (field: string, id: string) => lovData[field]?.find((s: any) => String(s.value) === id)?.label || id;
+        const fmtDate = (d: string) => d ? new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—";
+        const creationDesc = [
+          `Client: ${findClient(newClient)}`,
+          `Service: ${findLov("Services", newService)}`,
+          `Status: ${findLov("Task Status", newStatus)}`,
+          `Assigned To: ${findEmp(newAssignedTo)}`,
+          newReviewer ? `Reviewer: ${findEmp(newReviewer)}` : null,
+          `Target Date: ${fmtDate(newTargetDate)}`,
+          newFinYear ? `Financial Year: ${newFinYear}` : null,
+          newPeriod ? `Period: ${newPeriod}` : null,
+          newIsSubTask && newParentTask ? `Sub Task of: #${newParentTask}` : null,
+          newDescription ? `Description: ${newDescription}` : null,
+        ].filter(Boolean).join("\n");
+        await gql(
+          `mutation InsertTaskUpdate($objects: [task_task_update_t_insert_input!]!) { insert_task_task_update_t(objects: $objects) { returning { task_update_id } } }`,
+          { objects: [{ task_id: createdTaskId, u_sub: "Task Created", u_desc: creationDesc, time_spent: 0, created_by: session?.user?.userId ?? null }] }
+        );
+      }
       setShowCreateModal(false);
       resetNewTaskForm();
       await fetchTasks();
@@ -462,7 +573,7 @@ export default function TaskPage() {
     } finally {
       setCreateLoading(false);
     }
-  }, [newClient, newService, newAssignedTo, newStatus, newTargetDate, newSubject, newDescription, newIsSubTask, newParentTask, newReviewer, newFinYear, newPeriod, newAttachments, lovData, fetchTasks, uploadAttachments, session]);
+  }, [newClient, newClients, newService, newAssignedTo, newStatus, newTargetDate, newSubject, newDescription, newIsSubTask, newParentTask, newReviewer, newFinYear, newPeriod, newAttachments, lovData, employees, fetchTasks, uploadAttachments, session]);
 
   const resetNewTaskForm = () => {
     setNewGroup(""); setNewClient(""); setNewService(""); setNewStatus("");
@@ -570,6 +681,10 @@ export default function TaskPage() {
   const getEmployeeName = (id: any) => {
     const e = employees.find((e) => e.employee_id === Number(id));
     return e ? `${e.first_name} ${e.last_name || ""}`.trim() : "—";
+  };
+  const getUserName = (userId: any) => {
+    if (!userId) return "—";
+    return userIdNameMap.get(Number(userId)) || `User #${userId}`;
   };
   const getLovLabel = (fieldName: string, id: any) => {
     return lovData[fieldName]?.find((s: any) => String(s.value) === String(id))?.label || "—";
@@ -737,12 +852,12 @@ export default function TaskPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {displayTasks.length === 0 ? (
+                      {tasks.length === 0 ? (
                         <tr>
                           <td colSpan={9} className="px-4 py-12 text-center text-slate-400 text-xs">No tasks found</td>
                         </tr>
                       ) : (
-                        displayTasks.map((task) => (
+                        tasks.map((task) => (
                           <tr key={task.task_id}
                             onClick={() => openTaskDetail(task)}
                             className="hover:bg-indigo-50 transition-colors cursor-pointer text-xs"
@@ -762,7 +877,7 @@ export default function TaskPage() {
                     </tbody>
                   </table>
                   <div className="px-4 py-2 bg-slate-50 border-t border-slate-100 text-xs text-slate-400">
-                    {displayTasks.length} task{displayTasks.length !== 1 ? "s" : ""}
+                    {tasks.length} task{tasks.length !== 1 ? "s" : ""}
                   </div>
                 </div>
               )}
@@ -936,24 +1051,34 @@ export default function TaskPage() {
                       )}
                     </div>
                     <div className="p-4">
-                      {taskUpdatesLoading && (
-                        <div className="flex items-center justify-center py-8">
-                          <div className="text-center">
-                            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto mb-3"></div>
-                            <p className="text-slate-500 text-xs">Loading task updates...</p>
-                          </div>
-                        </div>
-                      )}
-                      {!taskUpdatesLoading && taskUpdates.length === 0 && (
+                      {taskUpdates.length === 0 && (
                         <div className="text-center py-8 text-slate-400 text-xs">No updates yet</div>
                       )}
-                      {!taskUpdatesLoading && taskUpdates.length > 0 && (
+                      {taskUpdates.length > 0 && (
                         <div className="space-y-3 max-h-[520px] overflow-y-auto">
-                          {taskUpdates.map((upd: any) => (
-                            <div key={upd.task_update_id} className="border border-slate-200 rounded-xl p-3 bg-slate-50">
-                              <div className="flex items-center justify-between mb-1">
-                                <span className="text-xs font-bold text-slate-700">{upd.u_sub || "Update"}</span>
-                                <span className="text-[10px] text-slate-400">{formatDateTime(upd.creation_date)}</span>
+                          {taskUpdates.map((upd: any) => {
+                            const isCreated = upd.u_sub === "Task Created";
+                            const isSystemUpdate = isCreated || upd.u_sub === "Task Updated" || ["Review Submitted", "Review Completed", "Review Return"].some(s => upd.u_sub?.startsWith(s));
+                            const cardCls = isCreated
+                              ? "border-blue-200 bg-blue-50"
+                              : isSystemUpdate
+                              ? "border-violet-200 bg-violet-50"
+                              : "border-slate-200 bg-slate-50";
+                            const subjectCls = isCreated
+                              ? "text-blue-700"
+                              : isSystemUpdate
+                              ? "text-violet-700"
+                              : "text-slate-700";
+                            return (
+                            <div key={upd.task_update_id} className={`border rounded-xl p-3 ${cardCls}`}>
+                              <div className="flex items-start justify-between mb-1 gap-2">
+                                <span className={`text-xs font-bold ${subjectCls}`}>{upd.u_sub || "Update"}</span>
+                                <div className="text-right flex-shrink-0">
+                                  <div className="text-[10px] text-slate-400">{formatDateTime(upd.creation_date)}</div>
+                                  {upd.created_by && (
+                                    <div className="text-[10px] text-slate-500 font-medium">by {getUserName(upd.created_by)}</div>
+                                  )}
+                                </div>
                               </div>
                               {upd.u_desc && (
                                 <p className="text-xs text-slate-600 whitespace-pre-wrap">{upd.u_desc}</p>
@@ -981,7 +1106,8 @@ export default function TaskPage() {
                                 </div>
                               )}
                             </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>

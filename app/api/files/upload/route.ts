@@ -1,6 +1,7 @@
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getS3Client, s3PublicUrl } from '@/app/lib/s3';
 import { encrypt } from '@/app/lib/crypto';
+import { auth } from '@/auth';
 
 async function encRes(data: object, status = 200): Promise<Response> {
   const text = await encrypt(JSON.stringify(data));
@@ -8,6 +9,9 @@ async function encRes(data: object, status = 200): Promise<Response> {
 }
 
 export async function POST(request: Request) {
+  const session = await auth();
+  if (!session) return encRes({ error: 'Unauthorized' }, 401);
+
   try {
     const formData = await request.formData();
     const file = formData.get('file') as File;

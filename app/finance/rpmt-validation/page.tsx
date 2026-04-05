@@ -70,7 +70,7 @@ const MUTATION_RPMT_UPT = `
 `;
 
 const MUTATION_APPROVE = `
-  mutation approve_rpmt($attachment_id: Int, $_set: common_attachment_t_set_input = {}) {
+  mutation approve_rpmt($attachment_id: Int!, $_set: common_attachment_t_set_input = {}) {
     update_common_attachment_t_by_pk(
       pk_columns: { attachment_id: $attachment_id }
       _set: $_set

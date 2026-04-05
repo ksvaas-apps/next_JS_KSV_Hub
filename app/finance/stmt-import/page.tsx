@@ -10,20 +10,20 @@ import { formatDate } from "@/app/lib/utils";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../../components/PageHeader";
 
-// ─── GraphQL table / field names ──────────────────────────────────────────────
+// --- GraphQL table / field names ----------------------------------------------
 // Verified against Hasura introspection (dev-gql.ksvca.com).
 const GQL = {
   /** Main statement upload / document header table */
   stmtTable: "file_file_upload_t",
-  /** Relationship name: file_file_upload_t → fins_account_t */
+  /** Relationship name: file_file_upload_t ? fins_account_t */
   acctRel: "account_t",
-  /** Relationship name: file_file_upload_t → party_client_t */
+  /** Relationship name: file_file_upload_t ? party_client_t */
   clientRel: "client_t",
-  /** Relationship name: file_file_upload_t → common_lov_t (doc type) */
+  /** Relationship name: file_file_upload_t ? common_lov_t (doc type) */
   lovRel: "lov_t",
 } as const;
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+// --- Types --------------------------------------------------------------------
 
 interface StatementRow {
   doc_id: string | number;
@@ -55,11 +55,12 @@ interface Account {
   account_id: number;
   account_number: string;
   ins_id: number;
+  stmt_pwd: string | null;
   fin_ins_t: { ins_short_name: string };
 }
 
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
+// --- Helpers ------------------------------------------------------------------
 
 function generateFinYears() {
   return Array.from({ length: 8 }, (_, i) => {
@@ -89,7 +90,7 @@ function finYearToDates(fy: string): { from: string; to: string } {
   };
 }
 
-// ─── Micro-components ─────────────────────────────────────────────────────────
+// --- Micro-components ---------------------------------------------------------
 
 function Spinner({ text = "Loading..." }: { text?: string }) {
   return (
@@ -260,7 +261,7 @@ function FSelect({
         disabled:bg-slate-50 disabled:text-slate-400
         ${hasError ? "border-red-400 bg-red-50" : "border-slate-200"}`}
     >
-      <option value="">{loading ? "Loading…" : (placeholder ?? "Select…")}</option>
+      <option value="">{loading ? "Loading..." : (placeholder ?? "Select...")}</option>
       {options.map((o) => (
         <option key={o.value} value={o.value}>
           {o.label}
@@ -328,15 +329,15 @@ function CompactFileInput({
   );
 }
 
-// ─── Main Page ────────────────────────────────────────────────────────────────
+// --- Main Page ----------------------------------------------------------------
 
 export default function StmtImportPage() {
   const { data: session } = useSession();
 
-  // ── LOV ────────────────────────────────────────────────────────────
+  // -- LOV ------------------------------------------------------------
   const { data: lovData, loading: lovLoading } = useLOV(["Group", "Doc Type"]);
 
-  // ── Form State ─────────────────────────────────────────────────────
+  // -- Form State -----------------------------------------------------
   const finYears = useMemo(() => generateFinYears(), []);
   const [finYear, setFinYear] = useState("");
   const [group, setGroup] = useState("");
@@ -351,19 +352,20 @@ export default function StmtImportPage() {
   const [totalCredit, setTotalCredit] = useState("");
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [excelFile, setExcelFile] = useState<File | null>(null);
+  const [fileResetKey, setFileResetKey] = useState(0);
 
-  // ── Dropdown Data ──────────────────────────────────────────────────
+  // -- Dropdown Data --------------------------------------------------
   const [clients, setClients] = useState<Client[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [clientsLoading, setClientsLoading] = useState(false);
   const [accountsLoading, setAccountsLoading] = useState(false);
 
-  // ── Statement List ─────────────────────────────────────────────────
+  // -- Statement List -------------------------------------------------
   const [stmtList, setStmtList] = useState<StatementRow[]>([]);
   const [listLoading, setListLoading] = useState(false);
   const [showList, setShowList] = useState(false);
 
-  // ── Inline Edit ─────────────────────────────────────────────────────
+  // -- Inline Edit -----------------------------------------------------
   const [editingIdx, setEditingIdx] = useState<number>(-1);
   const [editOpBal, setEditOpBal] = useState("");
   const [editClBal, setEditClBal] = useState("");
@@ -372,22 +374,30 @@ export default function StmtImportPage() {
   const [rowXlUploading, setRowXlUploading] = useState(false);
   const rowXlRef = useRef<HTMLInputElement>(null);
 
-  // ── Submission ──────────────────────────────────────────────────────
+  // -- Submission ------------------------------------------------------
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // ── Modals ─────────────────────────────────────────────────────────
+  // -- Modals ---------------------------------------------------------
   const [showDupModal, setShowDupModal] = useState(false);
   const [dupMessage, setDupMessage] = useState("");
   const [showVerifyModal, setShowVerifyModal] = useState(false);
 
-  // ── Toast ─────────────────────────────────────────────────────────
+  // -- PDF Validation (extract-bank-statement) ------------------------
+  const [extracting, setExtracting] = useState(false);
+  const [showMismatchModal, setShowMismatchModal] = useState(false);
+  const [apiExtractedData, setApiExtractedData] = useState<any>(null);
+  const [mismatchRows, setMismatchRows] = useState<{ field: string; entered: string; pdf: string; mismatch: boolean }[]>([]);
+  const [warningMode, setWarningMode] = useState(false);
+  const [warningDescription, setWarningDescription] = useState("");
+
+  // -- Toast ---------------------------------------------------------
   const [toast, setToast] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
-  // ── Sort Order (stored in DB – indicates transaction order in the uploaded file)
+  // -- Sort Order (stored in DB — indicates transaction order in the uploaded file)
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
 
-  // ─── LOV options ──────────────────────────────────────────────────
+  // --- LOV options --------------------------------------------------
   const groupOptions = useMemo(
     () => (lovData["Group"] || []).map((g) => ({ label: g.label, value: g.value })),
     [lovData]
@@ -397,7 +407,7 @@ export default function StmtImportPage() {
     [lovData]
   );
 
-  // ─── Effects ──────────────────────────────────────────────────────
+  // --- Effects ------------------------------------------------------
   useEffect(() => {
     setFinYear(finYears[0]?.value ?? "");
   }, []);
@@ -433,7 +443,7 @@ export default function StmtImportPage() {
     setStmtTo(to);
   }, [finYear]);
 
-  // ─── Fetch Clients ────────────────────────────────────────────────
+  // --- Fetch Clients ------------------------------------------------
   const fetchClients = async () => {
     setClientsLoading(true);
     try {
@@ -460,7 +470,7 @@ export default function StmtImportPage() {
     }
   };
 
-  // ─── Fetch Accounts ───────────────────────────────────────────────
+  // --- Fetch Accounts -----------------------------------------------
   const fetchAccounts = async () => {
     if (!client) return;
     setAccountsLoading(true);
@@ -474,6 +484,7 @@ export default function StmtImportPage() {
             account_id
             account_number
             ins_id
+            stmt_pwd
             fin_ins_t { ins_short_name }
           }
         }`,
@@ -487,26 +498,97 @@ export default function StmtImportPage() {
     }
   };
 
-  // ─── Toast ────────────────────────────────────────────────────────
+  // --- Toast --------------------------------------------------------
   const showToast = useCallback((type: "success" | "error", message: string) => {
     setToast({ type, message });
     setTimeout(() => setToast(null), 4500);
   }, []);
 
-  // ─── Reset ────────────────────────────────────────────────────────
+  // --- File ? Base64 ------------------------------------------------
+  const fileToBase64 = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = reader.result as string;
+        resolve(result.split(",")[1]);
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+
+  // --- Format date as DD/MM/YYYY for API comparison -----------------
+  const fmtDMY = (iso: string): string => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    const dd = String(d.getDate()).padStart(2, "0");
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    return `${dd}/${mm}/${d.getFullYear()}`;
+  };
+
+  // --- Build mismatch rows from API response -------------------------
+  const buildMismatchRows = useCallback(
+    (apiData: any) => {
+      const selAcct = accounts.find((a) => a.account_id.toString() === account);
+      const enteredAcct = (selAcct?.account_number ?? "").trim().toLowerCase();
+      const apiAcct = (apiData?.account_no ?? "").trim().toLowerCase();
+      const enteredFrom = fmtDMY(stmtFrom);
+      const enteredTo = fmtDMY(stmtTo);
+      const enteredOp = opBal !== "" ? Number(opBal) : null;
+      const enteredCl = closingBal !== "" ? Number(closingBal) : null;
+      const apiOp = apiData?.opening_balance !== "NA" ? Number(apiData?.opening_balance) : null;
+      const apiCl = apiData?.closing_balance !== "NA" ? Number(apiData?.closing_balance) : null;
+
+      return [
+        {
+          field: "Account No",
+          entered: selAcct?.account_number ?? "—",
+          pdf: apiData?.account_no ?? "NA",
+          mismatch: !!apiData?.account_no && enteredAcct !== apiAcct,
+        },
+        {
+          field: "Statement From",
+          entered: enteredFrom || "—",
+          pdf: apiData?.statement_from ?? "NA",
+          mismatch: apiData?.statement_from !== "NA" && enteredFrom !== apiData?.statement_from,
+        },
+        {
+          field: "Statement To",
+          entered: enteredTo || "—",
+          pdf: apiData?.statement_to ?? "NA",
+          mismatch: apiData?.statement_to !== "NA" && enteredTo !== apiData?.statement_to,
+        },
+        {
+          field: "Opening Balance",
+          entered: opBal !== "" ? opBal : "—",
+          pdf: apiData?.opening_balance ?? "NA",
+          mismatch: apiData?.opening_balance !== "NA" && enteredOp !== apiOp,
+        },
+        {
+          field: "Closing Balance",
+          entered: closingBal !== "" ? closingBal : "—",
+          pdf: apiData?.closing_balance ?? "NA",
+          mismatch: apiData?.closing_balance !== "NA" && enteredCl !== apiCl,
+        },
+      ];
+    },
+    [accounts, account, stmtFrom, stmtTo, opBal, closingBal]
+  );
+
+  // --- Reset --------------------------------------------------------
   const handleReset = () => {
+    setFinYear(finYears[0]?.value ?? "");
     setGroup("");
     setClient("");
     setAccount("");
     setDocType("");
-    setStmtFrom("");
-    setStmtTo("");
+    // stmtFrom / stmtTo are auto-filled by the finYear useEffect
     setTotalDebit("");
     setClosingBal("");
     setOpBal("");
     setTotalCredit("");
     setPdfFile(null);
     setExcelFile(null);
+    setFileResetKey((k) => k + 1);
     setSortOrder("asc");
     setFormError(null);
     setClients([]);
@@ -515,9 +597,13 @@ export default function StmtImportPage() {
     setShowList(false);
     setSelectedRowIdx(-1);
     setEditingIdx(-1);
+    setWarningMode(false);
+    setWarningDescription("");
+    setApiExtractedData(null);
+    setMismatchRows([]);
   };
 
-  // ─── Validation ───────────────────────────────────────────────────
+  // --- Validation ---------------------------------------------------
   const validateForm = (): string[] => {
     const missing: string[] = [];
     if (!finYear) missing.push("Financial Year");
@@ -534,17 +620,60 @@ export default function StmtImportPage() {
     return missing;
   };
 
-  // ─── Step 1: Submit click → validate & show dup/confirm modal ─────
-  const handleSubmitClick = () => {
+  // --- Step 1: Submit click ? validate & optionally extract PDF data -
+  const handleSubmitClick = async () => {
     const missing = validateForm();
     if (missing.length > 0) {
       setFormError(`Please fill required fields: ${missing.join(", ")}`);
       return;
     }
     setFormError(null);
+
+    // If PDF present, extract and compare with entered values
+    if (pdfFile) {
+      setExtracting(true);
+      try {
+        const selAcct = accounts.find((a) => a.account_id.toString() === account);
+        const password = selAcct?.stmt_pwd ?? "";
+        const extractFd = new FormData();
+        extractFd.append("file", pdfFile);
+        if (password) extractFd.append("password", password);
+        const extractRes = await fetch("/api/finance/extract-bank-statement", { method: "POST", body: extractFd });
+        const extractBody: any = await extractRes.text().then(async (t) => JSON.parse(await decrypt(t))).catch(() => null);
+        if (!extractRes.ok) {
+          console.warn("PDF extraction HTTP error:", extractRes.status, extractBody);
+          showToast("error", `PDF extraction failed (${extractRes.status}): ${extractBody?.error ?? extractBody?.detail ?? "Unknown error"}`);
+        }
+        const apiData = extractRes.ok ? extractBody : null;
+
+        if (apiData) {
+          setApiExtractedData(apiData);
+          const rows = buildMismatchRows(apiData);
+          const hasMismatch = rows.some((r) => r.mismatch);
+
+          if (hasMismatch) {
+            setMismatchRows(rows);
+            setShowMismatchModal(true);
+            return; // wait for user decision
+          }
+        }
+      } catch (err) {
+        // If extraction/comparison fails, proceed without blocking
+        console.warn("PDF extraction check failed:", err);
+        showToast("error", `PDF extraction error: ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        setExtracting(false);
+      }
+    }
+
+    proceedToConfirm();
+  };
+
+  // --- Internal: show dup confirm modal -----------------------------
+  const proceedToConfirm = () => {
     const acct = accounts.find((a) => a.account_id.toString() === account);
     const acctLabel = acct
-      ? `${acct.fin_ins_t?.ins_short_name} — ${acct.account_number}`
+      ? `${acct.fin_ins_t?.ins_short_name} – ${acct.account_number}`
       : account;
     setDupMessage(
       `You are about to upload a statement for Account: ${acctLabel}\nPeriod: ${stmtFrom} to ${stmtTo} (${finYear})\n\nPlease verify this is correct before proceeding.`
@@ -552,20 +681,192 @@ export default function StmtImportPage() {
     setShowDupModal(true);
   };
 
-  // ─── Step 2: Dup modal → Yes → show account verification modal ────
+  // --- Mismatch modal: user chose to proceed anyway -----------------
+  const handleMismatchProceed = () => {
+    const desc = mismatchRows
+      .filter((r) => r.mismatch)
+      .map((r) => `${r.field}: entered="${r.entered}" pdf="${r.pdf}"`)
+      .join(" | ");
+    setWarningMode(true);
+    setWarningDescription(`PDF data mismatch accepted by user. ${desc}`);
+    setShowMismatchModal(false);
+    proceedToConfirm();
+  };
+
+  // --- Step 2: Dup modal ? Yes ? show account verification modal ----
   const handleDupYes = () => {
     setShowDupModal(false);
     setShowVerifyModal(true);
   };
 
-  // ─── Step 3: Final confirm → upload ───────────────────────────────
+  // --- Step 3: Final confirm ? full upload pipeline ------------------
   const handleFinalConfirm = async () => {
     setShowVerifyModal(false);
     setSubmitting(true);
     setFormError(null);
 
     try {
-      // Upload PDF
+      const currentUserId = (session?.user as any)?.userId ?? null;
+      let pdfHash: string | null = null;
+      let xlHash: string | null = null;
+
+      // -- 1. PDF hash check (duplicate PDF detection) --------------
+      if (pdfFile) {
+        try {
+          const pdfFd = new FormData();
+          pdfFd.append("file", pdfFile);
+          const pdfCheckRes = await fetch("/api/finance/check-pdf-upload-statement", { method: "POST", body: pdfFd });
+          const checkResult: any = pdfCheckRes.ok ? await pdfCheckRes.text().then(async (t) => JSON.parse(await decrypt(t))).catch(() => null) : null;
+
+          if (checkResult?.status === false) {
+            const docId = checkResult?.statements?.[0]?.doc_id;
+            if (docId) {
+              const dupData = await gql(
+                `query DupPdf($doc_id: uuid!) {
+                  file_file_upload_t_by_pk(doc_id: $doc_id) {
+                    client_t { legal_name }
+                    account_t { account_number }
+                  }
+                }`,
+                { doc_id: docId }
+              );
+              const clientName = dupData?.file_file_upload_t_by_pk?.client_t?.legal_name ?? "Unknown Client";
+              const acctNo = dupData?.file_file_upload_t_by_pk?.account_t?.account_number ?? "Unknown Account";
+              throw new Error(
+                `PDF already uploaded for client "${clientName}", account ${acctNo}. Please check Doc ID: ${docId}`
+              );
+            }
+            throw new Error("This PDF file has already been uploaded (duplicate detected).");
+          }
+
+          pdfHash = checkResult?.sha256_hash ?? null;
+        } catch (err) {
+          if ((err as Error).message?.includes("already uploaded") || (err as Error).message?.includes("duplicate")) {
+            throw err; // re-throw duplicate errors
+          }
+          console.warn("PDF hash check failed:", err); // non-blocking for other errors
+        }
+      }
+
+      // -- 2. Excel hash check ---------------------------------------
+      if (excelFile) {
+        try {
+          const xlFd = new FormData();
+          xlFd.append("file", excelFile);
+          const xlCheckRes = await fetch("/api/finance/check-excel-upload-statement", { method: "POST", body: xlFd });
+          const xlCheckResult: any = xlCheckRes.ok ? await xlCheckRes.text().then(async (t) => JSON.parse(await decrypt(t))).catch(() => null) : null;
+
+          if (xlCheckResult?.status === false) {
+            const docId = xlCheckResult?.statements?.[0]?.doc_id;
+            if (docId) {
+              const dupData = await gql(
+                `query DupXl($doc_id: uuid!) {
+                  file_file_upload_t_by_pk(doc_id: $doc_id) {
+                    client_t { legal_name }
+                    account_t { account_number }
+                  }
+                }`,
+                { doc_id: docId }
+              );
+              const clientName = dupData?.file_file_upload_t_by_pk?.client_t?.legal_name ?? "Unknown Client";
+              const acctNo = dupData?.file_file_upload_t_by_pk?.account_t?.account_number ?? "Unknown Account";
+              throw new Error(
+                `Excel already uploaded for client "${clientName}", account ${acctNo}. Please check Doc ID: ${docId}`
+              );
+            }
+            throw new Error("This Excel file has already been uploaded (duplicate detected).");
+          }
+
+          xlHash = xlCheckResult?.sha256_hash ?? null;
+        } catch (err) {
+          if ((err as Error).message?.includes("already uploaded") || (err as Error).message?.includes("duplicate")) {
+            throw err;
+          }
+          console.warn("Excel hash check failed:", err);
+        }
+      }
+
+      // -- 3. Duplicate statement check (same or overlapping period) -
+      const stmtFrmDate = stmtFrom;
+      const stmtToDate = stmtTo;
+
+      // Case 1: exact match
+      const case1Data = await gql(
+        `query DupCase1($clientId: Int!, $accountId: Int!, $docTypeId: Int!, $stmtFrm: date!, $stmtTo: date!) {
+          file_file_upload_t(where: {_and: [
+            {client_id: {_eq: $clientId}},
+            {account_id: {_eq: $accountId}},
+            {document_typ_id: {_eq: $docTypeId}},
+            {stmt_frm: {_eq: $stmtFrm}},
+            {stmt_to: {_eq: $stmtTo}}
+          ]}) {
+            doc_id
+            stmt_frm
+            stmt_to
+            client_t { legal_name }
+            account_t { account_number fin_ins_t { ins_short_name } }
+          }
+        }`,
+        {
+          clientId: parseInt(client),
+          accountId: parseInt(account),
+          docTypeId: parseInt(docType),
+          stmtFrm: stmtFrmDate,
+          stmtTo: stmtToDate,
+        }
+      );
+      const case1Row = case1Data?.file_file_upload_t?.[0];
+      if (case1Row) {
+        const g = groupOptions.find((o) => o.value.toString() === group)?.label ?? "—";
+        const c = case1Row.client_t?.legal_name ?? "—";
+        const b = case1Row.account_t?.fin_ins_t?.ins_short_name ?? "—";
+        const a = case1Row.account_t?.account_number ?? "—";
+        const p = `${formatDate(case1Row.stmt_frm)} to ${formatDate(case1Row.stmt_to)}`;
+        throw new Error(
+          `A statement for the same account and period already exists.\nGroup: ${g}\nClient: ${c}\nBank: ${b}\nAccount: ${a}\nPeriod: ${p}`
+        );
+      }
+
+      // Case 2: overlapping range
+      const case2Data = await gql(
+        `query DupCase2($clientId: Int!, $accountId: Int!, $docTypeId: Int!, $stmtFrm: date!, $stmtTo: date!) {
+          file_file_upload_t(where: {_and: [
+            {client_id: {_eq: $clientId}},
+            {account_id: {_eq: $accountId}},
+            {document_typ_id: {_eq: $docTypeId}},
+            {_or: [
+              {_and: [{stmt_frm: {_lte: $stmtFrm}}, {stmt_to: {_gte: $stmtFrm}}]},
+              {_and: [{stmt_frm: {_lte: $stmtTo}}, {stmt_to: {_gte: $stmtTo}}]}
+            ]}
+          ]}) {
+            doc_id
+            stmt_frm
+            stmt_to
+            client_t { legal_name }
+            account_t { account_number fin_ins_t { ins_short_name } }
+          }
+        }`,
+        {
+          clientId: parseInt(client),
+          accountId: parseInt(account),
+          docTypeId: parseInt(docType),
+          stmtFrm: stmtFrmDate,
+          stmtTo: stmtToDate,
+        }
+      );
+      const case2Row = case2Data?.file_file_upload_t?.[0];
+      if (case2Row) {
+        const g = groupOptions.find((o) => o.value.toString() === group)?.label ?? "—";
+        const c = case2Row.client_t?.legal_name ?? "—";
+        const b = case2Row.account_t?.fin_ins_t?.ins_short_name ?? "—";
+        const a = case2Row.account_t?.account_number ?? "—";
+        const p = `${formatDate(case2Row.stmt_frm)} to ${formatDate(case2Row.stmt_to)}`;
+        throw new Error(
+          `The selected period overlaps with an existing statement.\nGroup: ${g}\nClient: ${c}\nBank: ${b}\nAccount: ${a}\nPeriod: ${p}`
+        );
+      }
+
+      // -- 4. Upload PDF --------------------------------------------
       let pdfPath = "";
       if (pdfFile) {
         const fd = new FormData();
@@ -578,7 +879,7 @@ export default function StmtImportPage() {
         pdfPath = d.filePath ? `${d.filePath}/${d.fileName}` : d.fileName;
       }
 
-      // Upload Excel
+      // -- 5. Upload Excel ------------------------------------------
       let xlPath = "";
       if (excelFile) {
         const fd = new FormData();
@@ -593,8 +894,8 @@ export default function StmtImportPage() {
 
       const selAcct = accounts.find((a) => a.account_id.toString() === account);
 
-      // Insert record via GraphQL mutation
-      await gql(
+      // -- 6. Insert DB record --------------------------------------
+      const insertResult = await gql(
         `mutation InsertStmt($objects: [file_file_upload_t_insert_input!]!) {
           insert_file_file_upload_t(objects: $objects) {
             returning { doc_id }
@@ -617,11 +918,36 @@ export default function StmtImportPage() {
             input_xl_path: xlPath || null,
             input_bucket: "bank-statements",
             sort_order: sortOrder,
+            pdf_hash: pdfHash || null,
+            xl_hash: xlHash || null,
+            created_by: currentUserId,
+            last_updated_by: currentUserId,
           }],
         }
       );
 
-      showToast("success", "Statement uploaded successfully!");
+      const docId = insertResult?.insert_file_file_upload_t?.returning?.[0]?.doc_id;
+
+      // -- 7. Insert warning log if user ignored mismatch -----------
+      if (warningMode && docId) {
+        await gql(
+          `mutation InsertWarningLog($objects: [sysadmin_warninglog_insert_input!] = {}) {
+            insert_sysadmin_warninglog(objects: $objects) {
+              returning { log_id }
+            }
+          }`,
+          {
+            objects: [{
+              ref_table: "file_upload_t",
+              collide_id: docId,
+              description: warningDescription,
+              created_by: currentUserId,
+            }],
+          }
+        );
+      }
+
+      showToast("success", `Statement uploaded successfully! ${docId ? `Doc ID: ${docId}` : ""}`);
       handleReset();
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Upload failed";
@@ -632,7 +958,7 @@ export default function StmtImportPage() {
     }
   };
 
-  // ─── View Uploaded Statements (GraphQL – direct DB read) ────────────────
+  // --- View Uploaded Statements (GraphQL — direct DB read) ----------------
   const handleViewStatements = async () => {
     // Fin Year and Group are mandatory for search
     if (!finYear || !group) {
@@ -731,7 +1057,7 @@ export default function StmtImportPage() {
     }
   };
 
-  // ─── Inline Edit ──────────────────────────────────────────────────
+  // --- Inline Edit --------------------------------------------------
   const startEdit = (idx: number) => {
     const row = stmtList[idx];
     setEditingIdx(idx);
@@ -778,7 +1104,7 @@ export default function StmtImportPage() {
     }
   };
 
-  // ─── Row Excel Re-upload ──────────────────────────────────────────
+  // --- Row Excel Re-upload ------------------------------------------
   const handleRowXlUpload = async (idx: number, file: File) => {
     const row = stmtList[idx];
     setRowXlUploading(true);
@@ -815,7 +1141,7 @@ export default function StmtImportPage() {
     }
   };
 
-  // ─── View File (PDF / Excel) ──────────────────────────────────────
+  // --- View File (PDF / Excel) --------------------------------------
   const viewFile = (path: string) => {
     if (!path) return;
     const url = `/api/files/download?key=${encodeURIComponent(path)}&bucket=bank-statements`;
@@ -824,18 +1150,18 @@ export default function StmtImportPage() {
 
   const selectedRow = selectedRowIdx >= 0 ? stmtList[selectedRowIdx] : null;
 
-  // ── Maximize results panel ────────────────────────────────────────
+  // -- Maximize results panel ----------------------------------------
   const [resultsMaximized, setResultsMaximized] = useState(false);
 
 
 
-  // ─────────────────────────────────────────────────────────────────
+  // -----------------------------------------------------------------
   // Render
-  // ─────────────────────────────────────────────────────────────────
+  // -----------------------------------------------------------------
   return (
     <div className="h-full bg-slate-100 flex flex-col">
 
-      {/* ── Toast ──────────────────────────────────────────────────── */}
+      {/* -- Toast ---------------------------------------------------- */}
       {toast && (
         <div
           className={`fixed right-5 top-5 z-[200] flex items-center gap-2.5 rounded-xl px-4 py-2.5 text-xs font-semibold text-white shadow-lg transition-all ${
@@ -855,14 +1181,14 @@ export default function StmtImportPage() {
         </div>
       )}
 
-      {/* ── Header ─────────────────────────────────────────────────── */}
+      {/* -- Header --------------------------------------------------- */}
       <PageHeader category="Finance" title="Bank Statement Import" />
 
-      {/* ── Main ───────────────────────────────────────────────────── */}
+      {/* -- Main ----------------------------------------------------- */}
       <main className="flex-1 overflow-hidden p-4">
         <div className="h-full flex gap-4 items-stretch">
 
-          {/* ── LEFT PANEL: Upload Form ──────────────────────────────── */}
+          {/* -- LEFT PANEL: Upload Form -------------------------------- */}
           <div className={`w-[620px] shrink-0 flex flex-col gap-3 h-full overflow-y-auto${resultsMaximized ? " hidden" : ""}`}>
 
             {/* Upload Statement Card */}
@@ -908,11 +1234,11 @@ export default function StmtImportPage() {
                 {/* Row 1: Fin Year (1 col) + Group (2 cols) */}
                 <div className="grid grid-cols-3 gap-3">
                   <FField label="Financial Year" required>
-                    <FSelect value={finYear} options={finYears} onChange={setFinYear} placeholder="Select year…" />
+                    <FSelect value={finYear} options={finYears} onChange={setFinYear} placeholder="Select year..." />
                   </FField>
                   <div className="col-span-2">
                     <FField label="Group" required>
-                      <FSelect value={group} options={groupOptions} onChange={setGroup} loading={lovLoading} placeholder="Select group…" />
+                      <FSelect value={group} options={groupOptions} onChange={setGroup} loading={lovLoading} placeholder="Select group..." />
                     </FField>
                   </div>
                 </div>
@@ -925,27 +1251,27 @@ export default function StmtImportPage() {
                     onChange={setClient}
                     loading={clientsLoading}
                     disabled={!group}
-                    placeholder={!group ? "Select group first…" : "Select client…"}
+                    placeholder={!group ? "Select group first" : "Select client..."}
                   />
                 </FField>
 
                 {/* Row 3: Doc Type (1 col) + Account (2 cols) */}
                 <div className="grid grid-cols-3 gap-3">
                   <FField label="Document Type" required>
-                    <FSelect value={docType} options={docTypeOptions} onChange={setDocType} loading={lovLoading} placeholder="Select type…" />
+                    <FSelect value={docType} options={docTypeOptions} onChange={setDocType} loading={lovLoading} placeholder="Select type..." />
                   </FField>
                   <div className="col-span-2">
                     <FField label="Account" required>
                       <FSelect
                         value={account}
                         options={accounts.map((a) => ({
-                          label: `${a.fin_ins_t?.ins_short_name ?? "—"} — ${a.account_number}`,
+                          label: `${a.fin_ins_t?.ins_short_name ?? "—"} – ${a.account_number}`,
                           value: a.account_id,
                         }))}
                         onChange={setAccount}
                         loading={accountsLoading}
                         disabled={!client || accountsLoading}
-                        placeholder={!client ? "Select client first…" : "Select account…"}
+                        placeholder={!client ? "Select client first" : "Select account..."}
                       />
                     </FField>
                   </div>
@@ -989,8 +1315,8 @@ export default function StmtImportPage() {
 
                 {/* Row 6: Files */}
                 <div className="grid grid-cols-2 gap-2">
-                  <CompactFileInput label="PDF Statement" accept=".pdf,.PDF" file={pdfFile} onChange={setPdfFile} required />
-                  <CompactFileInput label="Excel Statement" accept=".csv,.xlsx,.CSV,.XLSX" file={excelFile} onChange={setExcelFile} />
+                  <CompactFileInput key={`pdf-${fileResetKey}`} label="PDF Statement" accept=".pdf,.PDF" file={pdfFile} onChange={setPdfFile} required />
+                  <CompactFileInput key={`xl-${fileResetKey}`} label="Excel Statement" accept=".csv,.xlsx,.CSV,.XLSX" file={excelFile} onChange={setExcelFile} />
                 </div>
 
                 {/* Form Error */}
@@ -1007,13 +1333,18 @@ export default function StmtImportPage() {
                 {/* Submit */}
                 <button
                   onClick={handleSubmitClick}
-                  disabled={submitting}
+                  disabled={submitting || extracting}
                   className="w-full flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold text-white bg-indigo-700 hover:bg-indigo-800 disabled:opacity-60 disabled:cursor-not-allowed transition"
                 >
                   {submitting ? (
                     <>
                       <div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white" />
-                      Uploading…
+                      UpLoading...
+                    </>
+                  ) : extracting ? (
+                    <>
+                      <div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white" />
+                      Validating PDF...
                     </>
                   ) : (
                     <>
@@ -1029,7 +1360,7 @@ export default function StmtImportPage() {
 
           </div>
 
-          {/* ── RIGHT PANEL: Statement List ──────────────────────────── */}
+          {/* -- RIGHT PANEL: Statement List ---------------------------- */}
           <div className="flex-1 min-w-0 overflow-y-auto">
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
 
@@ -1216,7 +1547,7 @@ export default function StmtImportPage() {
                                     disabled={editSaving}
                                     className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 transition"
                                   >
-                                    {editSaving ? "…" : "Save"}
+                                    {editSaving ? "Saving..." : "Save"}
                                   </button>
                                   <button
                                     onClick={discardEdit}
@@ -1251,7 +1582,7 @@ export default function StmtImportPage() {
         </div>
       </main>
 
-      {/* ── Confirm Upload Modal ──────────────────────────────────── */}
+      {/* -- Confirm Upload Modal ------------------------------------ */}
       {showDupModal && (
         <Dialog onClose={() => setShowDupModal(false)}>
           <DialogHeader
@@ -1282,7 +1613,7 @@ export default function StmtImportPage() {
         </Dialog>
       )}
 
-      {/* ── Account Verification Modal ────────────────────────────── */}
+      {/* -- Account Verification Modal ------------------------------ */}
       {showVerifyModal && (
         <Dialog onClose={() => setShowVerifyModal(false)}>
           <DialogHeader
@@ -1295,8 +1626,13 @@ export default function StmtImportPage() {
             }
           />
           <div className="space-y-3">
+            {warningMode && (
+              <div className="rounded-lg bg-amber-50 border border-amber-200 px-4 py-2 text-xs text-amber-700 font-semibold">
+                ⚠ You are proceeding despite PDF data mismatches. A warning log will be stored.
+              </div>
+            )}
             <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3">
-              <p className="text-xs font-bold text-red-700">âš  Please Verify Account Number Carefully!</p>
+              <p className="text-xs font-bold text-red-700">⚠ Please Verify Account Number Carefully!</p>
               <p className="mt-1 text-xs text-red-600">We will charge a PENALTY if your information is incorrect.</p>
             </div>
             <div className="rounded-lg bg-slate-50 border border-slate-100 px-4 py-3 text-xs text-slate-700 space-y-1">
@@ -1305,10 +1641,10 @@ export default function StmtImportPage() {
                 <span className="font-semibold text-slate-500">Account:</span>{" "}
                 {(() => {
                   const a = accounts.find((ac) => ac.account_id.toString() === account);
-                  return a ? `${a.fin_ins_t?.ins_short_name} — ${a.account_number}` : account;
+                  return a ? `${a.fin_ins_t?.ins_short_name} – ${a.account_number}` : account;
                 })()}
               </p>
-              <p><span className="font-semibold text-slate-500">Period:</span> {stmtFrom} → {stmtTo}</p>
+              <p><span className="font-semibold text-slate-500">Period:</span> {stmtFrom} ? {stmtTo}</p>
             </div>
           </div>
           <DialogFooter>
@@ -1323,6 +1659,63 @@ export default function StmtImportPage() {
               className="px-5 py-1.5 rounded-lg text-xs font-bold text-white bg-indigo-700 hover:bg-indigo-800 transition"
             >
               Confirm &amp; Upload
+            </button>
+          </DialogFooter>
+        </Dialog>
+      )}
+
+      {/* -- PDF Data Mismatch Warning Modal ───────────────────────── */}
+      {showMismatchModal && (
+        <Dialog onClose={() => setShowMismatchModal(false)} className="max-w-2xl">
+          <DialogHeader
+            iconColor="amber"
+            title="PDF Data Mismatch Detected"
+            icon={
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+              </svg>
+            }
+          />
+          <p className="text-xs text-slate-600 mb-3">
+            The values extracted from the PDF do not match the values you entered. Please review the differences below.
+          </p>
+          <div className="rounded-lg border border-slate-200 overflow-hidden mb-3">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200">
+                  <th className="px-3 py-2 text-left font-semibold text-slate-500">Field</th>
+                  <th className="px-3 py-2 text-left font-semibold text-slate-500">Entered Value</th>
+                  <th className="px-3 py-2 text-left font-semibold text-slate-500">PDF Value</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {mismatchRows.map((row) => (
+                  <tr key={row.field} className={row.mismatch ? "bg-red-50" : ""}>
+                    <td className="px-3 py-2 font-semibold text-slate-700">{row.field}</td>
+                    <td className={`px-3 py-2 ${row.mismatch ? "text-red-700 font-bold" : "text-slate-600"}`}>{row.entered}</td>
+                    <td className={`px-3 py-2 ${row.mismatch ? "text-emerald-700 font-bold" : "text-slate-600"}`}>
+                      {row.pdf === "NA" ? <span className="text-slate-400 italic">Not extracted</span> : row.pdf}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-amber-700 font-semibold">
+            If you proceed, a warning log will be stored for audit purposes.
+          </p>
+          <DialogFooter>
+            <button
+              onClick={() => setShowMismatchModal(false)}
+              className="px-4 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 transition"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={handleMismatchProceed}
+              className="px-5 py-1.5 rounded-lg text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 transition"
+            >
+              Proceed Anyway
             </button>
           </DialogFooter>
         </Dialog>
