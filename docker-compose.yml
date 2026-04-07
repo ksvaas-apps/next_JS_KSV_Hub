@@ -15,3 +15,9 @@ services:
       - .env
     environment:
       NODE_ENV: production
+    networks:
+      - ksv_doc_net
+
+networks:
+  ksv_doc_net:
+    external: true
