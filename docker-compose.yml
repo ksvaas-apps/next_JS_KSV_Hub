@@ -1,0 +1,17 @@
+services:
+  ksv-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # NEXT_PUBLIC_* vars must be baked in at build time — read from .env
+        NEXT_PUBLIC_GQL_PROXY_KEY: ${NEXT_PUBLIC_GQL_PROXY_KEY}
+    image: ksv-app:latest
+    container_name: ksv-app
+    restart: unless-stopped
+    ports:
+      - "3709:3000"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
