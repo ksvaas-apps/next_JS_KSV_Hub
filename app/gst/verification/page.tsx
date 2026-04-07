@@ -270,7 +270,7 @@ function GstVerificationPage() {
   const [fGroup,     setFGroup]     = useState("");
   const [fClient,    setFClient]    = useState("");
   const [fGstn,      setFGstn]      = useState("");
-  const [fPeriod,    setFPeriod]    = useState(MONTH_OPTIONS[1]?.value ?? "");
+  const [fPeriod,    setFPeriod]    = useState("");
   const [fBillType,  setFBillType]  = useState("");
   const [fProcessed, setFProcessed] = useState("");
 

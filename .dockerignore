@@ -1,0 +1,27 @@
+# Node
+node_modules
+npm-debug.log*
+
+# Next.js build output
+.next
+out
+
+# Environment files – NEVER bake secrets into the image
+.env
+.env.*
+!.env.example
+
+# Dev tooling & docs
+.vscode
+docs
+scripts
+README.md
+*.md
+
+# Git
+.git
+.gitignore
+
+# OS artefacts
+.DS_Store
+Thumbs.db
