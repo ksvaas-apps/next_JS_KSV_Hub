@@ -18,7 +18,7 @@ declare module "next-auth" {
 //       search_path ensures the @auth/pg-adapter resolves table names there.
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: true } : undefined,
+  ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: true } : undefined,
   max: 10,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 5000,

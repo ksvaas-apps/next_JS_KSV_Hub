@@ -1,11 +1,12 @@
-﻿"use client";
+"use client";
 
-import { useState, useEffect, useMemo, useCallback, Suspense } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from "react";
 import LoadingCard from "@/app/components/LoadingCard";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../../components/PageHeader";
+import SearchSelect from "@/app/components/SearchSelect";
 import SmallSpinner from "@/app/components/SmallSpinner";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -16,10 +17,13 @@ const BILL_TYPES = [
 ];
 
 const PROCESSED_OPTIONS = [
-  { label: "All",       value: "all" },
-  { label: "Pending",   value: "false" },
-  { label: "Processed", value: "true" },
+  { label: "All",        value: "all" },
+  { label: "Pending L1", value: "0" },
+  { label: "Pending L2", value: "1" },
+  { label: "Approved",   value: "2" },
 ];
+
+const REF_TABLE_INVOICE = "inv_processing.invoice_t";
 
 function generateMonthOptions() {
   const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
@@ -82,6 +86,7 @@ const QUERY_INVOICES = `
     inv_processing_invoice_t(where: $where, order_by: [{ invoice_id: asc }]) {
       invoice_id bill_type doc_id invoice_no invoice_date
       ref_invoice_no ref_invoice_date total_value is_processed file_name
+      current_verification_level
       supplier_gstin_extracted supplier_gstin_entered
       buyer_gstin_entered buyer_gstin_extracted
       buyer_name_extracted supplier_name_extracted
@@ -100,6 +105,54 @@ const MUTATION_APPROVE = `
     action: insert_sysadmin_hasura_obj_exe_t(objects: [$object]) {
       returning { response }
     }
+  }
+`;
+
+const MUTATION_INSERT_WARNINGLOG = `
+  mutation insert_warninglog($objects: [sysadmin_warninglog_insert_input!]!) {
+    insert_sysadmin_warninglog(objects: $objects) {
+      affected_rows
+    }
+  }
+`;
+
+const QUERY_VERIFICATION_CONFIG = `
+  query verification_config($ref_table: String!) {
+    sysadmin_proc_verification_config_t_by_pk(ref_table: $ref_table) {
+      required_levels level_labels
+    }
+  }
+`;
+
+const QUERY_VERIFICATION_HISTORY = `
+  query verification_history($ref_table: String!, $ref_id: Int!) {
+    sysadmin_proc_verification_t(
+      where: { ref_table: { _eq: $ref_table }, ref_id: { _eq: $ref_id } }
+      order_by: [{ verification_level: asc }]
+    ) {
+      verification_level verified_by verified_at remarks
+    }
+  }
+`;
+
+const MUTATION_INSERT_PROC_AUDIT = `
+  mutation insert_proc_audit($objects: [sysadmin_proc_audit_t_insert_input!]!) {
+    insert_sysadmin_proc_audit_t(objects: $objects) { affected_rows }
+  }
+`;
+
+const MUTATION_INSERT_PROC_VERIFICATION = `
+  mutation insert_proc_verification($object: sysadmin_proc_verification_t_insert_input!) {
+    insert_sysadmin_proc_verification_t_one(object: $object) { verification_id }
+  }
+`;
+
+const MUTATION_UPDATE_VERIFICATION_LEVEL = `
+  mutation update_verification_level($id: String!, $level: smallint!) {
+    update_inv_processing_invoice_t_by_pk(
+      pk_columns: { invoice_id: $id }
+      _set: { current_verification_level: $level }
+    ) { invoice_id current_verification_level }
   }
 `;
 
@@ -137,6 +190,7 @@ interface Invoice {
   ref_invoice_date: string | null;
   total_value: string | null;
   is_processed: boolean;
+  current_verification_level: number;
   file_name: string | null;
   supplier_gstin_extracted: string | null;
   supplier_gstin_entered: string | null;
@@ -152,10 +206,23 @@ interface Invoice {
   invoice_item_ts: InvoiceItem[];
 }
 
+interface VerificationConfig {
+  required_levels: number;
+  level_labels: Record<string, string>;
+}
+
+interface VerificationHistoryEntry {
+  verification_level: number;
+  verified_by: number;
+  verified_at: string;
+  remarks: string | null;
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function fmt2(n: number): string {
-  return isNaN(n) ? "0.00" : n.toFixed(2);
+  if (isNaN(n)) return "0.00";
+  return n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function isoToDate(s: string | null): string {
@@ -190,32 +257,6 @@ function Spinner() {
 }
 
 
-function FSelect({
-  value, options, onChange, placeholder, disabled, loading, className = "",
-}: {
-  value: string;
-  options: { label: string; value: string | number }[];
-  onChange: (v: string) => void;
-  placeholder?: string;
-  disabled?: boolean;
-  loading?: boolean;
-  className?: string;
-}) {
-  return (
-    <select
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      disabled={disabled || loading}
-      className={`w-full px-2.5 py-1.5 text-xs text-slate-800 border border-slate-200 rounded-lg bg-white
-        focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition
-        disabled:bg-slate-50 disabled:text-slate-400 ${className}`}
-    >
-      <option value="">{loading ? "Loading…" : (placeholder ?? "Select…")}</option>
-      {options.map((o) => <option key={o.value} value={String(o.value)}>{o.label}</option>)}
-    </select>
-  );
-}
-
 function FInput({
   label, value, onChange, type = "text", placeholder, readOnly, rows,
 }: {
@@ -246,14 +287,26 @@ function FInput({
   );
 }
 
-function StatusBadge({ processed }: { processed: boolean }) {
-  return processed
-    ? <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">
-        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />Processed
+function StatusBadge({ level, requiredLevels }: { level: number; requiredLevels: number }) {
+  if (level >= requiredLevels) {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">
+        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />Approved
       </span>
-    : <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[10px] font-bold">
-        <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />Pending
-      </span>;
+    );
+  }
+  if (level > 0) {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-bold">
+        <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />L{level} Done
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[10px] font-bold">
+      <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />Pending L1
+    </span>
+  );
 }
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
@@ -278,6 +331,8 @@ function GstVerificationPage() {
   const [invoices,   setInvoices]   = useState<Invoice[]>([]);
   const [searching,  setSearching]  = useState(false);
   const [searched,   setSearched]   = useState(false);
+  const [approvingAll,   setApprovingAll]   = useState(false);
+  const [downloadingJson, setDownloadingJson] = useState(false);
 
   // Selected invoice & edit state
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
@@ -286,6 +341,18 @@ function GstVerificationPage() {
   const [origLines, setOrigLines]     = useState<InvoiceItem[]>([]);
   const [saving,    setSaving]        = useState(false);
   const [showFile,  setShowFile]      = useState(false);
+  const [isEditMode, setIsEditMode]   = useState(false); // L2+ starts in view mode; edit on demand
+
+  // Verification config + history
+  const [verificationConfig, setVerificationConfig] = useState<VerificationConfig>({
+    required_levels: 2,
+    level_labels: { "1": "Data Verified", "2": "Final Approval" },
+  });
+  const [verificationHistory, setVerificationHistory] = useState<VerificationHistoryEntry[]>([]);
+
+  // Snapshots for audit diff (stored in refs to avoid re-renders)
+  const originalFormRef  = useRef<Record<string, string>>({});
+  const originalLinesRef = useRef<InvoiceItem[]>([]);
 
   // Toast
   const [toast, setToast] = useState<{ type: "success" | "error" | "info" | "warning"; msg: string } | null>(null);
@@ -320,6 +387,15 @@ function GstVerificationPage() {
 
   const selectedInvoice = selectedIdx !== null ? (invoices[selectedIdx] ?? null) : null;
 
+  // Resolve GSTN label (reg_no string) from the selected reg_typ_id filter
+  const selectedGstnLabel = useMemo(() => {
+    const c = clients.find((x) => String(x.client_id) === fClient);
+    return c?.reg_nos.find((r) => String(r.reg_typ_id) === fGstn)?.reg_no ?? "";
+  }, [clients, fClient, fGstn]);
+
+  const allProcessed   = searched && invoices.length > 0 && invoices.every((inv) => inv.current_verification_level >= verificationConfig.required_levels);
+  const anyUnprocessed = searched && invoices.some((inv) => inv.current_verification_level < verificationConfig.required_levels);
+
   const lineTotals = useMemo(() => ({
     quantity:      editLines.reduce((s, r) => s + (parseFloat(r.quantity)      || 0), 0),
     taxable_value: editLines.reduce((s, r) => s + (parseFloat(r.taxable_value) || 0), 0),
@@ -333,8 +409,22 @@ function GstVerificationPage() {
   useEffect(() => {
     if (status !== "authenticated") return;
     fetchClients();
+    fetchVerificationConfig();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status]);
+
+  async function fetchVerificationConfig() {
+    try {
+      const data = await gql(QUERY_VERIFICATION_CONFIG, { ref_table: REF_TABLE_INVOICE });
+      const cfg = data?.sysadmin_proc_verification_config_t_by_pk;
+      if (cfg) {
+        setVerificationConfig({
+          required_levels: cfg.required_levels,
+          level_labels: cfg.level_labels ?? {},
+        });
+      }
+    } catch { /* use default config if fetch fails */ }
+  }
 
   async function fetchClients() {
     setClientsLoading(true);
@@ -377,8 +467,9 @@ function GstVerificationPage() {
       if (fGstn)     docF.gstn_reg_id   = { _eq: Number(fGstn) };
       if (fPeriod)   docF.period        = { _eq: fPeriod };
       if (Object.keys(docF).length) where.inv_up_doc_t = docF;
-      if (fProcessed === "true")  where.is_processed = { _eq: true };
-      if (fProcessed === "false") where.is_processed = { _eq: false };
+      if (fProcessed === "0") where.current_verification_level = { _eq: 0 };
+      if (fProcessed === "1") where.current_verification_level = { _eq: 1 };
+      if (fProcessed === "2") where.current_verification_level = { _gte: 2 };
 
       // Artificial delay to ensure spinner is visible for at least 0.5s
       const delay = (ms: number) => new Promise((res) => setTimeout(res, ms));
@@ -408,6 +499,106 @@ function GstVerificationPage() {
     setEditForm({}); setEditLines([]); setOrigLines([]);
   }
 
+  // ── Approve All ───────────────────────────────────────────────
+
+  async function handleApproveAll() {
+    const unprocessed = invoices.filter((inv) => inv.current_verification_level < verificationConfig.required_levels);
+    if (unprocessed.length === 0) { showToast("info", "All invoices are already approved."); return; }
+    setApprovingAll(true);
+    const userId = (session?.user as any)?.userId ?? null;
+    const approvedIds: number[] = [];
+    const failedIds: number[] = [];
+    try {
+      for (const inv of unprocessed) {
+        try {
+          await gql(MUTATION_APPROVE, {
+            object: {
+              user_id:  userId,
+              obj_name: "inv_processing.approve_invoices",
+              request:  { invoice_id: inv.invoice_id, newInvLine: [] },
+            },
+          });
+          // Set directly to required_levels (bulk approval skips intermediate levels)
+          await gql(MUTATION_UPDATE_VERIFICATION_LEVEL, {
+            id: String(inv.invoice_id), level: verificationConfig.required_levels,
+          });
+          await gql(MUTATION_INSERT_PROC_VERIFICATION, {
+            object: {
+              ref_table: REF_TABLE_INVOICE, ref_id: inv.invoice_id,
+              verification_level: verificationConfig.required_levels,
+              verified_by: userId ?? -1, remarks: "Bulk Approve All",
+            },
+          }).catch(() => {});
+          approvedIds.push(inv.invoice_id);
+          setInvoices((prev) => prev.map((i) =>
+            i.invoice_id === inv.invoice_id
+              ? { ...i, is_processed: true, current_verification_level: verificationConfig.required_levels }
+              : i
+          ));
+        } catch {
+          failedIds.push(inv.invoice_id);
+        }
+      }
+      if (approvedIds.length > 0) {
+        const clientName = clients.find((c) => String(c.client_id) === fClient)?.trade_name ?? fClient;
+        await gql(MUTATION_INSERT_WARNINGLOG, {
+          objects: [{
+            ref_table:   "inv_processing.invoice_t",
+            collide_id:  `APPROVE_ALL_${Date.now()}`,
+            description: `Approve All: ${approvedIds.length} invoice(s) approved` +
+                         ` for ${clientName}` +
+                         (fPeriod   ? `, period ${fPeriod}`      : "") +
+                         (fBillType ? `, bill type ${fBillType}` : "") +
+                         (selectedGstnLabel ? `, GSTN ${selectedGstnLabel}` : "") + ".",
+            collide_with: approvedIds.join(","),
+            created_by:  userId ?? -1,
+          }],
+        }).catch(() => {});
+      }
+      if (failedIds.length === 0) {
+        showToast("success", `All ${approvedIds.length} invoice(s) approved successfully.`);
+      } else {
+        showToast("warning", `${approvedIds.length} approved, ${failedIds.length} failed.`);
+      }
+    } finally {
+      setApprovingAll(false);
+    }
+  }
+
+  // ── Download GSTR1 JSON ───────────────────────────────────────
+
+  async function handleDownloadJson() {
+    if (!selectedGstnLabel || !fPeriod) {
+      showToast("error", "Please filter by a specific GSTN and Period before downloading.");
+      return;
+    }
+    setDownloadingJson(true);
+    try {
+      const qs = new URLSearchParams({ gstin: selectedGstnLabel, fp: fPeriod }).toString();
+      const res = await fetch(`/api/gst/download-gstr1-sales-json?${qs}`, {
+        method: "GET",
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err?.error ?? `API error ${res.status}`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `GSTR1_${selectedGstnLabel}_${fPeriod}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast("success", "GSTR1 JSON downloaded successfully.");
+    } catch (e: any) {
+      showToast("error", e.message || "Download failed");
+    } finally {
+      setDownloadingJson(false);
+    }
+  }
+
   // ── Load invoice into form ─────────────────────────────────────
 
   function setField(key: string, value: string) {
@@ -419,41 +610,65 @@ function GstVerificationPage() {
     if (!inv) return;
     setSelectedIdx(idx);
     setShowFile(!!(inv.doc_url));
-    setEditForm({
-      invoice_no:                  inv.invoice_no                  ?? "",
-      invoice_date:                isoToDate(inv.invoice_date),
-      ref_invoice_no:              inv.ref_invoice_no              ?? "",
-      ref_invoice_date:            isoToDate(inv.ref_invoice_date),
-      total_value:                 inv.total_value                 ?? "",
-      bill_type:                   inv.bill_type                   ?? "",
-      supplier_name_extracted:     inv.supplier_name_extracted     ?? "",
-      supplier_gstin_extracted:    inv.supplier_gstin_extracted    ?? "",
-      supplier_gstin_entered:      inv.supplier_gstin_entered      ?? "",
-      supplier_address:            inv.supplier_address            ?? "",
-      buyer_name_extracted:        inv.buyer_name_extracted        ?? "",
-      buyer_gstin_extracted:       inv.buyer_gstin_extracted       ?? "",
-      buyer_gstin_entered:         inv.buyer_gstin_entered         ?? "",
-      buyer_address:               inv.buyer_address               ?? "",
-    });
+    // L1 (level 0) starts in edit mode; L2+ starts in view mode with optional edit toggle
+    setIsEditMode(inv.current_verification_level === 0);
+    const formSnapshot = {
+      invoice_no:               inv.invoice_no               ?? "",
+      invoice_date:             isoToDate(inv.invoice_date),
+      ref_invoice_no:           inv.ref_invoice_no           ?? "",
+      ref_invoice_date:         isoToDate(inv.ref_invoice_date),
+      total_value:              inv.total_value              ?? "",
+      bill_type:                inv.bill_type                ?? "",
+      supplier_name_extracted:  inv.supplier_name_extracted  ?? "",
+      supplier_gstin_extracted: inv.supplier_gstin_extracted ?? "",
+      supplier_gstin_entered:   inv.supplier_gstin_entered   ?? "",
+      supplier_address:         inv.supplier_address         ?? "",
+      buyer_name_extracted:     inv.buyer_name_extracted     ?? "",
+      buyer_gstin_extracted:    inv.buyer_gstin_extracted    ?? "",
+      buyer_gstin_entered:      inv.buyer_gstin_entered      ?? "",
+      buyer_address:            inv.buyer_address            ?? "",
+    };
+    setEditForm(formSnapshot);
+    originalFormRef.current = { ...formSnapshot };
     const items = (inv.invoice_item_ts ?? []).map((it) => ({ ...it }));
     setEditLines(items);
     setOrigLines(items);
+    originalLinesRef.current = items.map((it) => ({ ...it }));
+    loadVerificationHistory(inv.invoice_id);
+  }
+
+  async function loadVerificationHistory(invoiceId: number) {
+    try {
+      const data = await gql(QUERY_VERIFICATION_HISTORY, {
+        ref_table: REF_TABLE_INVOICE,
+        ref_id: invoiceId,
+      });
+      setVerificationHistory(data?.sysadmin_proc_verification_t ?? []);
+    } catch {
+      setVerificationHistory([]);
+    }
   }
 
   function closeDetail() {
-    setSelectedIdx(null); setEditForm({}); setEditLines([]); setOrigLines([]); setShowFile(false);
+    setSelectedIdx(null); setEditForm({}); setEditLines([]); setOrigLines([]);
+    setShowFile(false); setVerificationHistory([]); setIsEditMode(false);
+    originalFormRef.current = {}; originalLinesRef.current = [];
   }
 
-  // ── Save / Approve ────────────────────────────────────────────
+  // ── Submit Verification (L1 / L2 / ...) ─────────────────────
 
-  async function handleSave(mode: "C" | "N") {
+  async function handleSubmitVerification(mode: "C" | "N") {
     if (!selectedInvoice) return;
     setSaving(true);
-    try {
-      const orig     = selectedInvoice;
-      const changes: Record<string, any> = {};
+    const userId      = (session?.user as any)?.userId ?? null;
+    const currentLevel = selectedInvoice.current_verification_level;
+    const nextLevel    = currentLevel + 1;
+    const isFinalLevel = nextLevel >= verificationConfig.required_levels;
 
-      const headerMap: [string, keyof Invoice][] = [
+    try {
+      // ── 1. Build audit diff ───────────────────────────────────────
+      const auditRows: any[] = [];
+      const headerFields: [string, keyof Invoice][] = [
         ["supplier_name_extracted",  "supplier_name_extracted"],
         ["supplier_gstin_extracted", "supplier_gstin_extracted"],
         ["supplier_gstin_entered",   "supplier_gstin_entered"],
@@ -466,33 +681,70 @@ function GstVerificationPage() {
         ["total_value",              "total_value"],
         ["bill_type",                "bill_type"],
         ["ref_invoice_no",           "ref_invoice_no"],
+        ["invoice_date",             "invoice_date"],
+        ["ref_invoice_date",         "ref_invoice_date"],
       ];
-
-      for (const [fk, dk] of headerMap) {
-        const newV = editForm[fk] || null;
-        const orgV = (orig[dk] as string | null) || null;
-        if (newV !== orgV) changes[dk] = newV;
+      const origForm = originalFormRef.current;
+      for (const [fk] of headerFields) {
+        const oldV = origForm[fk] || "";
+        const newV = editForm[fk] || "";
+        if (oldV !== newV) {
+          auditRows.push({
+            ref_table: REF_TABLE_INVOICE, ref_id: selectedInvoice.invoice_id,
+            verification_level: nextLevel, field_name: fk,
+            old_value: oldV || null, new_value: newV || null, changed_by: userId ?? -1,
+          });
+        }
       }
-
-      // Date fields
-      const newInvDate = editForm.invoice_date       || null;
-      const orgInvDate = isoToDate(orig.invoice_date) || null;
-      if (newInvDate !== orgInvDate) changes.invoice_date = newInvDate;
-
-      const newRefDate = editForm.ref_invoice_date       || null;
-      const orgRefDate = isoToDate(orig.ref_invoice_date) || null;
-      if (newRefDate !== orgRefDate) changes.ref_invoice_date = newRefDate;
-
-      changes.invoice_id = orig.invoice_id;
-
-      // Line items delta
-      const invoice_lines: any[] = [];
-      const newInvLine:    any[] = [];
-
+      // Line items diff
       for (const line of editLines) {
         if (line._isNew) {
-          const { _isNew, ...clean } = line;
-          newInvLine.push(clean);
+          auditRows.push({
+            ref_table: REF_TABLE_INVOICE, ref_id: selectedInvoice.invoice_id,
+            verification_level: nextLevel, field_name: `line_new[sno:${line.sno_in_invoice}]`,
+            old_value: null,
+            new_value: JSON.stringify({ hsn: line.hsn_code, desc: line.description, qty: line.quantity, taxable: line.taxable_value }),
+            changed_by: userId ?? -1,
+          });
+        } else {
+          const orig = originalLinesRef.current.find((ol) => ol.item_id === line.item_id);
+          if (!orig) continue;
+          for (const k of LINE_ITEM_KEYS) {
+            const oldV = String(orig[k] ?? "");
+            const newV = String(line[k] ?? "");
+            if (oldV !== newV) {
+              auditRows.push({
+                ref_table: REF_TABLE_INVOICE, ref_id: selectedInvoice.invoice_id,
+                verification_level: nextLevel, field_name: `line[${line.item_id}].${k}`,
+                old_value: oldV || null, new_value: newV || null, changed_by: userId ?? -1,
+              });
+            }
+          }
+        }
+      }
+
+      // ── 2. Persist audit rows (non-blocking) ─────────────────────
+      if (auditRows.length > 0) {
+        await gql(MUTATION_INSERT_PROC_AUDIT, { objects: auditRows }).catch(() => {});
+      }
+
+      // ── 3. Save invoice data via approve action ───────────────────
+      const changes: Record<string, any> = { invoice_id: selectedInvoice.invoice_id };
+      for (const [fk, dk] of headerFields.slice(0, 12)) {
+        const newV = editForm[fk] || null;
+        const orgV = (selectedInvoice[dk] as string | null) || null;
+        if (newV !== orgV) changes[dk] = newV;
+      }
+      const newInvDate = editForm.invoice_date || null;
+      if (newInvDate !== (isoToDate(selectedInvoice.invoice_date) || null)) changes.invoice_date = newInvDate;
+      const newRefDate = editForm.ref_invoice_date || null;
+      if (newRefDate !== (isoToDate(selectedInvoice.ref_invoice_date) || null)) changes.ref_invoice_date = newRefDate;
+
+      const invoice_lines: any[] = [];
+      const newInvLine: any[] = [];
+      for (const line of editLines) {
+        if (line._isNew) {
+          const { _isNew, ...clean } = line; newInvLine.push(clean);
         } else {
           const origLine = origLines.find((ol) => ol.item_id === line.item_id);
           if (!origLine) continue;
@@ -503,20 +755,36 @@ function GstVerificationPage() {
           if (Object.keys(diff).length) invoice_lines.push({ item_id: line.item_id, updatedFields: diff });
         }
       }
-
       if (invoice_lines.length) changes.invoice_lines = invoice_lines;
       changes.newInvLine = newInvLine;
 
-      const userId = (session?.user as any)?.userId ?? null;
       const data = await gql(MUTATION_APPROVE, {
-        object: {
-          user_id:  userId,
-          obj_name: "inv_processing.approve_invoices",
-          request:  changes,
-        },
+        object: { user_id: userId, obj_name: "inv_processing.approve_invoices", request: changes },
       });
 
-      const msg = data?.action?.returning?.[0]?.response?.msg ?? "Saved successfully";
+      // ── 4. Update verification level ─────────────────────────────
+      await gql(MUTATION_UPDATE_VERIFICATION_LEVEL, {
+        id: String(selectedInvoice.invoice_id), level: nextLevel,
+      });
+
+      // ── 5. Record verification row (non-blocking) ─────────────────
+      await gql(MUTATION_INSERT_PROC_VERIFICATION, {
+        object: {
+          ref_table: REF_TABLE_INVOICE, ref_id: selectedInvoice.invoice_id,
+          verification_level: nextLevel, verified_by: userId ?? -1,
+          remarks: auditRows.length > 0 ? `${auditRows.length} field(s) modified` : "No changes",
+        },
+      }).catch(() => {});
+
+      // ── 6. Update local state ─────────────────────────────────────
+      setInvoices((prev) => prev.map((i) =>
+        i.invoice_id === selectedInvoice.invoice_id
+          ? { ...i, current_verification_level: nextLevel, is_processed: isFinalLevel ? true : i.is_processed }
+          : i
+      ));
+
+      const levelLabel = verificationConfig.level_labels[String(nextLevel)] ?? `Level ${nextLevel}`;
+      const msg = data?.action?.returning?.[0]?.response?.msg ?? `${levelLabel} completed successfully`;
       showToast("success", msg);
 
       if (mode === "C") {
@@ -591,7 +859,44 @@ function GstVerificationPage() {
         {/* â•â• LEFT: Search + Results â•â• */}
         <div className={`w-80 shrink-0 flex flex-col gap-3 overflow-hidden transition-all ${selectedInvoice ? "hidden" : ""}`}>
 
-          {/* Filters card */}
+          {/* Filters card — collapsed to summary pill after search */}
+          {searched ? (
+            <div className="bg-white rounded-xl border border-slate-200 shadow-sm shrink-0 px-3 py-2 flex items-center gap-2 flex-wrap">
+              <svg className="w-3.5 h-3.5 text-indigo-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                <circle cx="11" cy="11" r="8" /><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35" />
+              </svg>
+              <div className="flex-1 min-w-0 flex flex-wrap gap-1">
+                {fProcessed && (
+                  <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-semibold">
+                    {PROCESSED_OPTIONS.find((o) => o.value === fProcessed)?.label ?? fProcessed}
+                  </span>
+                )}
+                {fClient && (
+                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold truncate max-w-[120px]">
+                    {clients.find((c) => String(c.client_id) === fClient)?.trade_name ?? fClient}
+                  </span>
+                )}
+                {selectedGstnLabel && (
+                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-mono truncate max-w-[100px]">
+                    {selectedGstnLabel}
+                  </span>
+                )}
+                {fPeriod && (
+                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px]">{fPeriod}</span>
+                )}
+                {fBillType && (
+                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px]">{fBillType}</span>
+                )}
+              </div>
+              <button onClick={resetSearch}
+                className="shrink-0 flex items-center gap-1 px-2 py-1 text-[10px] font-semibold text-slate-500 bg-slate-100 hover:bg-slate-200 rounded-lg transition">
+                <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+                Reset
+              </button>
+            </div>
+          ) : (
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden shrink-0">
             <div className="px-4 py-3 bg-indigo-50 border-b border-indigo-100 flex items-center gap-2">
               <div className="w-6 h-6 rounded-lg bg-indigo-500 flex items-center justify-center shrink-0">
@@ -606,12 +911,12 @@ function GstVerificationPage() {
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Period</label>
-                  <FSelect value={fPeriod} options={MONTH_OPTIONS}
+                  <SearchSelect value={fPeriod} options={MONTH_OPTIONS}
                     onChange={setFPeriod} placeholder="All" />
                 </div>
                 <div>
                   <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Bill Type</label>
-                  <FSelect value={fBillType} options={BILL_TYPES}
+                  <SearchSelect value={fBillType} options={BILL_TYPES}
                     onChange={setFBillType} placeholder="All" />
                 </div>
               </div>
@@ -621,13 +926,13 @@ function GstVerificationPage() {
                   <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                     Status <span className="text-red-400">*</span>
                   </label>
-                  <FSelect value={fProcessed} options={PROCESSED_OPTIONS}
+                  <SearchSelect value={fProcessed} options={PROCESSED_OPTIONS}
                     onChange={(v) => { setFProcessed(v); setFGroup(""); setFClient(""); setFGstn(""); }}
                     placeholder="Select" />
                 </div>
                 <div>
                   <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Group</label>
-                  <FSelect value={fGroup} options={groupOptions}
+                  <SearchSelect value={fGroup} options={groupOptions}
                     loading={(lovLoading || clientsLoading) && !!fProcessed}
                     onChange={(v) => { setFGroup(v); setFClient(""); setFGstn(""); }}
                     disabled={!fProcessed}
@@ -639,7 +944,7 @@ function GstVerificationPage() {
                 <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                   Client <span className="text-red-400">*</span>
                 </label>
-                <FSelect value={fClient} options={clientOptions}
+                <SearchSelect value={fClient} options={clientOptions}
                   loading={clientsLoading && !!fProcessed}
                   onChange={(v) => { setFClient(v); setFGstn(""); }}
                   disabled={!fProcessed}
@@ -648,7 +953,7 @@ function GstVerificationPage() {
               {/* Row 4: GSTN (full width) */}
               <div>
                 <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">GSTN</label>
-                <FSelect value={fGstn} options={gstnOptions}
+                <SearchSelect value={fGstn} options={gstnOptions}
                   onChange={setFGstn} disabled={!fClient} placeholder="All GSTNs" />
               </div>
               {/* Actions */}
@@ -676,15 +981,57 @@ function GstVerificationPage() {
               </div>
             </div>
           </div>
+          )}
 
           {/* Results list */}
           {searched && (
             <div className="flex-1 min-h-0 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col overflow-hidden">
-              <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between shrink-0">
-                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Results</span>
-                <span className="px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-bold">
-                  {invoices.length}
-                </span>
+              <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between shrink-0 flex-wrap gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Results</span>
+                  <span className="px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-bold">
+                    {invoices.length}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {anyUnprocessed && (
+                    <button
+                      onClick={handleApproveAll}
+                      disabled={approvingAll || searching}
+                      className="flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold text-white
+                        bg-amber-500 hover:bg-amber-600 disabled:bg-amber-300 rounded-lg transition">
+                      {approvingAll ? (
+                        <><SmallSpinner /><span>Approving…</span></>
+                      ) : (
+                        <>
+                          <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                          </svg>
+                          Approve All
+                        </>
+                      )}
+                    </button>
+                  )}
+                  {allProcessed && (
+                    <button
+                      onClick={handleDownloadJson}
+                      disabled={downloadingJson || !selectedGstnLabel || !fPeriod}
+                      title={!selectedGstnLabel || !fPeriod ? "Select a specific GSTN and Period to download" : "Download GSTR1 JSON"}
+                      className="flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold text-white
+                        bg-emerald-500 hover:bg-emerald-600 disabled:bg-emerald-300 disabled:cursor-not-allowed rounded-lg transition">
+                      {downloadingJson ? (
+                        <><SmallSpinner /><span>Downloading…</span></>
+                      ) : (
+                        <>
+                          <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M12 3v13.5m-4.5-4.5L12 16.5l4.5-4.5" />
+                          </svg>
+                          Download JSON
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="flex-1 overflow-y-auto">
                 {searching ? (
@@ -705,10 +1052,10 @@ function GstVerificationPage() {
                           {isoToDate(inv.invoice_date) || "—"} &middot; {inv.bill_type || "—"}
                         </p>
                         {inv.total_value && (
-                          <p className="text-[10px] font-semibold text-slate-600 mt-0.5">₹{inv.total_value}</p>
+                          <p className="text-[10px] font-semibold text-slate-600 mt-0.5">₹{fmt2(parseFloat(inv.total_value))}</p>
                         )}
                       </div>
-                      <StatusBadge processed={inv.is_processed} />
+                      <StatusBadge level={inv.current_verification_level} requiredLevels={verificationConfig.required_levels} />
                     </div>
                     {inv.errors && (
                       <p className="text-[10px] text-red-500 mt-1 truncate line-clamp-1">{inv.errors}</p>
@@ -734,11 +1081,29 @@ function GstVerificationPage() {
             <div className="flex-1 min-h-0 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col overflow-hidden">
 
               {/* Detail sub-header */}
-              <div className="shrink-0 px-5 py-3 bg-indigo-50 border-b border-indigo-100 flex items-center gap-3 flex-wrap">
+              <div className={`shrink-0 px-5 py-3 border-b flex items-center gap-3 flex-wrap
+                ${selectedInvoice.current_verification_level >= verificationConfig.required_levels
+                  ? "bg-emerald-50 border-emerald-100"
+                  : "bg-indigo-50 border-indigo-100"}`}>
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold text-indigo-900 truncate">
-                    {selectedInvoice.invoice_no ? `Invoice: ${selectedInvoice.invoice_no}` : `Invoice #${selectedInvoice.invoice_id}`}
-                  </p>
+                  <div className="flex items-center gap-2">
+                    <p className="text-xs font-bold text-indigo-900 truncate">
+                      {selectedInvoice.invoice_no ? `Invoice: ${selectedInvoice.invoice_no}` : `Invoice #${selectedInvoice.invoice_id}`}
+                    </p>
+                    {selectedInvoice.current_verification_level >= verificationConfig.required_levels ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold shrink-0">
+                        <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        Approved — View Only
+                      </span>
+                    ) : selectedInvoice.current_verification_level > 0 ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 text-[10px] font-bold shrink-0">
+                        L{selectedInvoice.current_verification_level} Done —
+                        &nbsp;Pending {verificationConfig.level_labels[String(selectedInvoice.current_verification_level + 1)] ?? `Level ${selectedInvoice.current_verification_level + 1}`}
+                      </span>
+                    ) : null}
+                  </div>
                   <p className="text-[10px] text-indigo-600 mt-0.5">
                     {selectedInvoice.bill_type || "—"}
                     {selectedInvoice.invoice_date ? ` · ${isoToDate(selectedInvoice.invoice_date)}` : ""}
@@ -767,7 +1132,36 @@ function GstVerificationPage() {
                       </button>
                     </>
                   )}
-                  <button onClick={() => handleSave("N")} disabled={saving}
+                  {selectedInvoice.current_verification_level < verificationConfig.required_levels && (() => {
+                    const nextLevel = selectedInvoice.current_verification_level + 1;
+                    const levelLabel = verificationConfig.level_labels[String(nextLevel)] ?? `Level ${nextLevel}`;
+                    const isIntermediateLevel = selectedInvoice.current_verification_level > 0;
+                    return (<>
+                  {/* Edit toggle — only for L2+ (intermediate levels) that start in view mode */}
+                  {isIntermediateLevel && (
+                    <button onClick={() => setIsEditMode((v) => !v)}
+                      className={`flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg transition
+                        ${isEditMode
+                          ? "bg-amber-100 text-amber-800 hover:bg-amber-200"
+                          : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>
+                      {isEditMode ? (
+                        <>
+                          <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                          </svg>
+                          Cancel Edit
+                        </>
+                      ) : (
+                        <>
+                          <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125" />
+                          </svg>
+                          Edit
+                        </>
+                      )}
+                    </button>
+                  )}
+                  <button onClick={() => handleSubmitVerification("N")} disabled={saving}
                     className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold text-white
                       bg-indigo-500 hover:bg-indigo-600 disabled:bg-indigo-300 rounded-lg transition shadow-sm shadow-indigo-200">
                     {saving ? <Spinner /> : (
@@ -775,9 +1169,9 @@ function GstVerificationPage() {
                         <path strokeLinecap="round" strokeLinejoin="round" d="M17 8l4 4m0 0l-4 4m4-4H3" />
                       </svg>
                     )}
-                    Save & Next
+                    {levelLabel}{" "}&amp; Next
                   </button>
-                  <button onClick={() => handleSave("C")} disabled={saving}
+                  <button onClick={() => handleSubmitVerification("C")} disabled={saving}
                     className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold text-white
                       bg-slate-700 hover:bg-slate-800 disabled:bg-slate-400 rounded-lg transition">
                     {saving ? <Spinner /> : (
@@ -785,8 +1179,10 @@ function GstVerificationPage() {
                         <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                       </svg>
                     )}
-                    Save & Close
+                    {levelLabel}{" "}&amp; Close
                   </button>
+                  </>);
+                  })()}
                   <button onClick={closeDetail}
                     className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-slate-500 bg-slate-100 hover:bg-slate-200 rounded-lg transition">
                     <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
@@ -801,167 +1197,343 @@ function GstVerificationPage() {
               <div className="flex-1 min-h-0 flex overflow-hidden">
                 {/* Invoice form column */}
                 <div className={`${showFile && selectedInvoice.doc_url ? "w-1/2 shrink-0" : "w-full"} overflow-y-auto`}>
-                <div className="p-5 space-y-5">
+                {(selectedInvoice.current_verification_level >= verificationConfig.required_levels ||
+                  (selectedInvoice.current_verification_level > 0 && !isEditMode)) ? (
 
-                  {/* Validation errors banner */}
-                  {selectedInvoice.errors && (
-                    <div className="flex items-start gap-3 p-3 bg-red-50 border border-red-100 rounded-xl">
-                      <svg className="w-4 h-4 text-red-500 shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
-                      </svg>
-                      <p className="text-xs text-red-700 font-medium leading-relaxed">{selectedInvoice.errors}</p>
+                  /* ══ VIEW mode: approved OR intermediate level not yet in edit mode ══ */
+                  <div className="p-5 space-y-5">
+
+                    {selectedInvoice.errors && (
+                      <div className="flex items-start gap-2.5 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
+                        <svg className="w-4 h-4 text-red-500 shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+                        </svg>
+                        <p className="text-xs text-red-700 font-medium leading-relaxed">{selectedInvoice.errors}</p>
+                      </div>
+                    )}
+
+                    {/* Supplier / Buyer */}
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+
+                      <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+                        <h3 className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest pb-1.5 border-b border-emerald-100">
+                          Supplier / Seller
+                        </h3>
+                        <div>
+                          <p className="text-[10px] text-slate-400 font-medium">Name</p>
+                          <p className="text-sm font-semibold text-slate-800 mt-0.5">{editForm.supplier_name_extracted || "—"}</p>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <p className="text-[10px] text-slate-400 font-medium">GSTIN (Extracted)</p>
+                            <p className="text-xs font-semibold text-slate-800 mt-0.5 font-mono">{editForm.supplier_gstin_extracted || "—"}</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] text-slate-400 font-medium">GSTIN (Entered)</p>
+                            <p className="text-xs font-semibold text-slate-800 mt-0.5 font-mono">{editForm.supplier_gstin_entered || "—"}</p>
+                          </div>
+                        </div>
+                        {editForm.supplier_address && (
+                          <div>
+                            <p className="text-[10px] text-slate-400 font-medium">Address</p>
+                            <p className="text-xs text-slate-700 mt-0.5 whitespace-pre-wrap leading-relaxed">{editForm.supplier_address}</p>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+                        <h3 className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest pb-1.5 border-b border-emerald-100">
+                          Buyer
+                        </h3>
+                        <div>
+                          <p className="text-[10px] text-slate-400 font-medium">Name</p>
+                          <p className="text-sm font-semibold text-slate-800 mt-0.5">{editForm.buyer_name_extracted || "—"}</p>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <p className="text-[10px] text-slate-400 font-medium">GSTIN (Extracted)</p>
+                            <p className="text-xs font-semibold text-slate-800 mt-0.5 font-mono">{editForm.buyer_gstin_extracted || "—"}</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] text-slate-400 font-medium">GSTIN (Entered)</p>
+                            <p className="text-xs font-semibold text-slate-800 mt-0.5 font-mono">{editForm.buyer_gstin_entered || "—"}</p>
+                          </div>
+                        </div>
+                        {editForm.buyer_address && (
+                          <div>
+                            <p className="text-[10px] text-slate-400 font-medium">Address</p>
+                            <p className="text-xs text-slate-700 mt-0.5 whitespace-pre-wrap leading-relaxed">{editForm.buyer_address}</p>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  )}
 
-                  {/* ── Supplier / Buyer ── */}
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-
-                    {/* Supplier */}
-                    <div className="space-y-2.5">
-                      <h3 className="text-[10px] font-bold text-indigo-600 uppercase tracking-widest pb-1 border-b border-indigo-100">
-                        Supplier / Seller
+                    {/* Invoice Details */}
+                    <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+                      <h3 className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest pb-1.5 border-b border-emerald-100">
+                        Invoice Details
                       </h3>
-                      <FInput label="Name (Extracted)"  value={editForm.supplier_name_extracted  ?? ""}
-                        onChange={(v) => setField("supplier_name_extracted", v)} />
-                      <FInput label="GSTIN (Extracted)" value={editForm.supplier_gstin_extracted ?? ""}
-                        onChange={(v) => setField("supplier_gstin_extracted", v)} />
-                      <FInput label="GSTIN (Entered)"   value={editForm.supplier_gstin_entered   ?? ""}
-                        onChange={(v) => setField("supplier_gstin_entered", v)} />
-                      <FInput label="Address" rows={2}  value={editForm.supplier_address         ?? ""}
-                        onChange={(v) => setField("supplier_address", v)} />
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-3">
+                        <div>
+                          <p className="text-[10px] text-slate-400 font-medium">Invoice No</p>
+                          <p className="text-sm font-semibold text-slate-800 mt-0.5">{editForm.invoice_no || "—"}</p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] text-slate-400 font-medium">Invoice Date</p>
+                          <p className="text-sm font-semibold text-slate-800 mt-0.5">{isoToDate(editForm.invoice_date ?? null) || "—"}</p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] text-slate-400 font-medium">Bill Type</p>
+                          <p className="text-sm font-semibold text-slate-800 mt-0.5">{editForm.bill_type || "—"}</p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] text-slate-400 font-medium">Total Value</p>
+                          <p className="text-sm font-bold text-emerald-700 mt-0.5">{editForm.total_value ? fmt2(parseFloat(editForm.total_value)) : "—"}</p>
+                        </div>
+                        {(editForm.ref_invoice_no || editForm.ref_invoice_date) && (<>
+                          <div>
+                            <p className="text-[10px] text-slate-400 font-medium">Ref Invoice No</p>
+                            <p className="text-xs font-semibold text-slate-700 mt-0.5">{editForm.ref_invoice_no || "—"}</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] text-slate-400 font-medium">Ref Invoice Date</p>
+                            <p className="text-xs font-semibold text-slate-700 mt-0.5">{isoToDate(editForm.ref_invoice_date ?? null) || "—"}</p>
+                          </div>
+                        </>)}
+                      </div>
                     </div>
 
-                    {/* Buyer */}
-                    <div className="space-y-2.5">
-                      <h3 className="text-[10px] font-bold text-indigo-600 uppercase tracking-widest pb-1 border-b border-indigo-100">
-                        Buyer
-                      </h3>
-                      <FInput label="Name (Extracted)"  value={editForm.buyer_name_extracted  ?? ""}
-                        onChange={(v) => setField("buyer_name_extracted", v)} />
-                      <FInput label="GSTIN (Extracted)" value={editForm.buyer_gstin_extracted ?? ""}
-                        onChange={(v) => setField("buyer_gstin_extracted", v)} />
-                      <FInput label="GSTIN (Entered)"   value={editForm.buyer_gstin_entered   ?? ""}
-                        onChange={(v) => setField("buyer_gstin_entered", v)} />
-                      <FInput label="Address" rows={2}  value={editForm.buyer_address         ?? ""}
-                        onChange={(v) => setField("buyer_address", v)} />
-                    </div>
-                  </div>
-
-                  {/* ── Invoice Header Fields ── */}
-                  <div className="space-y-2.5">
-                    <h3 className="text-[10px] font-bold text-indigo-600 uppercase tracking-widest pb-1 border-b border-indigo-100">
-                      Invoice Details
-                    </h3>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-                      <FInput label="Invoice No"        value={editForm.invoice_no      ?? ""}
-                        onChange={(v) => setField("invoice_no", v)} />
-                      <FInput label="Invoice Date" type="date" value={editForm.invoice_date ?? ""}
-                        onChange={(v) => setField("invoice_date", v)} />
-                      <FInput label="Total Value"     value={editForm.total_value ?? ""}
-                        onChange={(v) => setField("total_value", v)} />
-                      <FInput label="Bill Type"       value={editForm.bill_type   ?? ""}
-                        onChange={(v) => setField("bill_type", v)} />
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                      <FInput label="Ref Invoice No"       value={editForm.ref_invoice_no  ?? ""}
-                        onChange={(v) => setField("ref_invoice_no", v)} />
-                      <FInput label="Ref Invoice Date" type="date" value={editForm.ref_invoice_date ?? ""}
-                        onChange={(v) => setField("ref_invoice_date", v)} />
-                    </div>
-                  </div>
-
-                  {/* ── Line Items ── */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-[10px] font-bold text-indigo-600 uppercase tracking-widest">
+                    {/* Line Items */}
+                    <div className="space-y-2">
+                      <h3 className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest">
                         Invoice Line Items
                         {editLines.length > 0 && (
-                          <span className="ml-2 px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[9px]">
-                            {editLines.length}
-                          </span>
+                          <span className="ml-2 px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[9px]">{editLines.length}</span>
                         )}
                       </h3>
-                      <button onClick={addLine}
-                        className="flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold text-indigo-600
-                          bg-indigo-50 hover:bg-indigo-100 rounded-lg transition">
-                        <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-                        </svg>
-                        Add Row
-                      </button>
-                    </div>
-
-                    <div className="overflow-x-auto rounded-xl border border-slate-200">
-                      <table className="w-full text-xs border-collapse" style={{ minWidth: "900px" }}>
-                        <thead>
-                          <tr className="bg-slate-50 border-b border-slate-200">
-                            {["#","HSN Code","Description","Qty","Rate","Tax %","Taxable","IGST","CGST","SGST",""].map((h) => (
-                              <th key={h} className="px-2 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
-                                {h}
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {editLines.map((item, idx) => (
-                            <tr key={item.item_id ?? `new-${idx}`}
-                              className={`border-b border-slate-50 hover:bg-slate-50/50 ${item._isNew ? "bg-indigo-50/30" : "bg-white"}`}>
-                              <td className="px-2 py-1 text-[10px] text-slate-500 text-center w-8 shrink-0">
-                                {item.sno_in_invoice}
-                              </td>
-                              {LINE_ITEM_KEYS.map((field) => (
-                                <td key={field} className="px-1 py-1">
-                                  <input
-                                    type={NUMERIC_KEYS.has(field) ? "number" : "text"}
-                                    value={String(item[field] ?? "")}
-                                    step="any"
-                                    onChange={(e) => updateLine(idx, field, e.target.value)}
-                                    className={`w-full px-2 py-1 text-xs border rounded focus:outline-none focus:ring-1 focus:ring-indigo-400 transition
-                                      ${field === "description" ? "min-w-[130px]" : "min-w-[58px]"}
-                                      bg-white text-slate-800 border-slate-200 hover:border-slate-300`}
-                                  />
-                                </td>
+                      <div className="overflow-x-auto rounded-xl border border-slate-200">
+                        <table className="w-full text-xs border-collapse" style={{ minWidth: "860px" }}>
+                          <thead>
+                            <tr className="bg-slate-50 border-b border-slate-200">
+                              {["#","HSN Code","Description","Qty","Rate","Tax %","Taxable","IGST","CGST","SGST"].map((h) => (
+                                <th key={h} className="px-3 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">{h}</th>
                               ))}
-                              <td className="px-2 py-1 text-center w-8">
-                                {item._isNew && (
-                                  <button onClick={() => removeLine(idx)}
-                                    className="text-red-400 hover:text-red-600 transition">
-                                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
-                                      <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                                    </svg>
-                                  </button>
-                                )}
-                              </td>
                             </tr>
-                          ))}
-                        </tbody>
-
-                        {/* Totals row */}
-                        {editLines.length > 0 && (
-                          <tfoot>
-                            <tr className="border-t-2 border-slate-200 bg-slate-50">
-                              <td colSpan={3} className="px-3 py-2 text-[10px] font-bold text-slate-600 text-right uppercase tracking-wider">
-                                Totals
-                              </td>
-                              <td className="px-2 py-2 text-xs font-bold text-slate-700">{fmt2(lineTotals.quantity)}</td>
-                              <td />
-                              <td />
-                              <td className="px-2 py-2 text-xs font-bold text-slate-700">{fmt2(lineTotals.taxable_value)}</td>
-                              <td className="px-2 py-2 text-xs font-bold text-slate-700">{fmt2(lineTotals.igst)}</td>
-                              <td className="px-2 py-2 text-xs font-bold text-slate-700">{fmt2(lineTotals.cgst)}</td>
-                              <td className="px-2 py-2 text-xs font-bold text-slate-700">{fmt2(lineTotals.sgst)}</td>
-                              <td />
-                            </tr>
-                          </tfoot>
+                          </thead>
+                          <tbody>
+                            {editLines.map((item, idx) => (
+                              <tr key={item.item_id ?? `v-${idx}`} className="border-b border-slate-50 hover:bg-slate-50/60 bg-white">
+                                <td className="px-3 py-2 text-[10px] text-slate-400 text-center">{item.sno_in_invoice}</td>
+                                <td className="px-3 py-2 font-mono text-slate-600">{item.hsn_code || "—"}</td>
+                                <td className="px-3 py-2 text-slate-700 min-w-[140px]">{item.description || "—"}</td>
+                                <td className="px-3 py-2 text-right text-slate-700">{item.quantity ? fmt2(parseFloat(item.quantity)) : "—"}</td>
+                                <td className="px-3 py-2 text-right text-slate-700">{item.rate ? fmt2(parseFloat(item.rate)) : "—"}</td>
+                                <td className="px-3 py-2 text-right text-slate-700">{item.tax_rate ? `${fmt2(parseFloat(item.tax_rate))}%` : "—"}</td>
+                                <td className="px-3 py-2 text-right font-semibold text-slate-800">{item.taxable_value ? fmt2(parseFloat(item.taxable_value)) : "—"}</td>
+                                <td className="px-3 py-2 text-right text-slate-700">{item.igst ? fmt2(parseFloat(item.igst)) : "—"}</td>
+                                <td className="px-3 py-2 text-right text-slate-700">{item.cgst ? fmt2(parseFloat(item.cgst)) : "—"}</td>
+                                <td className="px-3 py-2 text-right text-slate-700">{item.sgst ? fmt2(parseFloat(item.sgst)) : "—"}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                          {editLines.length > 0 && (
+                            <tfoot>
+                              <tr className="border-t-2 border-slate-200 bg-emerald-50">
+                                <td colSpan={3} className="px-3 py-2 text-[10px] font-bold text-slate-500 text-right uppercase tracking-wider">Totals</td>
+                                <td className="px-3 py-2 text-xs font-bold text-slate-700 text-right">{fmt2(lineTotals.quantity)}</td>
+                                <td /><td />
+                                <td className="px-3 py-2 text-xs font-bold text-slate-800 text-right">{fmt2(lineTotals.taxable_value)}</td>
+                                <td className="px-3 py-2 text-xs font-bold text-slate-700 text-right">{fmt2(lineTotals.igst)}</td>
+                                <td className="px-3 py-2 text-xs font-bold text-slate-700 text-right">{fmt2(lineTotals.cgst)}</td>
+                                <td className="px-3 py-2 text-xs font-bold text-slate-700 text-right">{fmt2(lineTotals.sgst)}</td>
+                              </tr>
+                            </tfoot>
+                          )}
+                        </table>
+                        {editLines.length === 0 && (
+                          <div className="py-10 text-center text-slate-400 text-xs">No line items</div>
                         )}
-                      </table>
-                      {editLines.length === 0 && (
-                        <div className="py-10 text-center text-slate-400 text-xs">No line items — click Add Row to add one</div>
-                      )}
+                      </div>
                     </div>
+
+                    {/* ── Verification History ── */}
+                    {verificationHistory.length > 0 && (
+                      <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+                        <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-widest pb-1 border-b border-slate-100">
+                          Verification History
+                        </h3>
+                        <div className="space-y-2">
+                          {verificationHistory.map((entry) => (
+                            <div key={entry.verification_level} className="flex flex-wrap items-center gap-2 text-xs">
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold text-[10px]">
+                                L{entry.verification_level}
+                              </span>
+                              <span className="font-semibold text-slate-700">
+                                {verificationConfig.level_labels[String(entry.verification_level)] ?? `Level ${entry.verification_level}`}
+                              </span>
+                              <span className="text-slate-500">·</span>
+                              <span className="text-slate-500">User #{entry.verified_by}</span>
+                              <span className="text-slate-500">·</span>
+                              <span className="text-slate-400">
+                                {new Date(entry.verified_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
+                              </span>
+                              {entry.remarks && (
+                                <>
+                                  <span className="text-slate-500">·</span>
+                                  <span className="text-slate-500 italic">{entry.remarks}</span>
+                                </>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
-                </div>
+                ) : (
+
+                  /* ══ EDIT mode ══ */
+                  <div className="p-5 space-y-5">
+
+                    {selectedInvoice.errors && (
+                      <div className="flex items-start gap-2.5 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
+                        <svg className="w-4 h-4 text-red-500 shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+                        </svg>
+                        <p className="text-xs text-red-700 font-medium leading-relaxed">{selectedInvoice.errors}</p>
+                      </div>
+                    )}
+
+                    {/* ── Supplier / Buyer ── */}
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                      <div className="space-y-2.5">
+                        <h3 className="text-[10px] font-bold text-indigo-600 uppercase tracking-widest pb-1 border-b border-indigo-100">
+                          Supplier / Seller
+                        </h3>
+                        <FInput label="Name (Extracted)"  value={editForm.supplier_name_extracted  ?? ""} onChange={(v) => setField("supplier_name_extracted", v)} />
+                        <FInput label="GSTIN (Extracted)" value={editForm.supplier_gstin_extracted ?? ""} onChange={(v) => setField("supplier_gstin_extracted", v)} />
+                        <FInput label="GSTIN (Entered)"   value={editForm.supplier_gstin_entered   ?? ""} onChange={(v) => setField("supplier_gstin_entered", v)} />
+                        <FInput label="Address" rows={2}  value={editForm.supplier_address         ?? ""} onChange={(v) => setField("supplier_address", v)} />
+                      </div>
+                      <div className="space-y-2.5">
+                        <h3 className="text-[10px] font-bold text-indigo-600 uppercase tracking-widest pb-1 border-b border-indigo-100">
+                          Buyer
+                        </h3>
+                        <FInput label="Name (Extracted)"  value={editForm.buyer_name_extracted  ?? ""} onChange={(v) => setField("buyer_name_extracted", v)} />
+                        <FInput label="GSTIN (Extracted)" value={editForm.buyer_gstin_extracted ?? ""} onChange={(v) => setField("buyer_gstin_extracted", v)} />
+                        <FInput label="GSTIN (Entered)"   value={editForm.buyer_gstin_entered   ?? ""} onChange={(v) => setField("buyer_gstin_entered", v)} />
+                        <FInput label="Address" rows={2}  value={editForm.buyer_address         ?? ""} onChange={(v) => setField("buyer_address", v)} />
+                      </div>
+                    </div>
+
+                    {/* ── Invoice Header Fields ── */}
+                    <div className="space-y-2.5">
+                      <h3 className="text-[10px] font-bold text-indigo-600 uppercase tracking-widest pb-1 border-b border-indigo-100">
+                        Invoice Details
+                      </h3>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                        <FInput label="Invoice No"   value={editForm.invoice_no   ?? ""} onChange={(v) => setField("invoice_no", v)} />
+                        <FInput label="Invoice Date" type="date" value={editForm.invoice_date ?? ""} onChange={(v) => setField("invoice_date", v)} />
+                        <FInput label="Total Value"  value={editForm.total_value  ?? ""} onChange={(v) => setField("total_value", v)} />
+                        <FInput label="Bill Type"    value={editForm.bill_type    ?? ""} onChange={(v) => setField("bill_type", v)} />
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        <FInput label="Ref Invoice No"   value={editForm.ref_invoice_no  ?? ""} onChange={(v) => setField("ref_invoice_no", v)} />
+                        <FInput label="Ref Invoice Date" type="date" value={editForm.ref_invoice_date ?? ""} onChange={(v) => setField("ref_invoice_date", v)} />
+                      </div>
+                    </div>
+
+                    {/* ── Line Items ── */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-[10px] font-bold text-indigo-600 uppercase tracking-widest">
+                          Invoice Line Items
+                          {editLines.length > 0 && (
+                            <span className="ml-2 px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[9px]">
+                              {editLines.length}
+                            </span>
+                          )}
+                        </h3>
+                        <button onClick={addLine}
+                          className="flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold text-indigo-600
+                            bg-indigo-50 hover:bg-indigo-100 rounded-lg transition">
+                          <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                          </svg>
+                          Add Row
+                        </button>
+                      </div>
+
+                      <div className="overflow-x-auto rounded-xl border border-slate-200">
+                        <table className="w-full text-xs border-collapse" style={{ minWidth: "900px" }}>
+                          <thead>
+                            <tr className="bg-slate-50 border-b border-slate-200">
+                              {["#","HSN Code","Description","Qty","Rate","Tax %","Taxable","IGST","CGST","SGST",""].map((h) => (
+                                <th key={h} className="px-2 py-2 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
+                                  {h}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {editLines.map((item, idx) => (
+                              <tr key={item.item_id ?? `new-${idx}`}
+                                className={`border-b border-slate-50 hover:bg-slate-50/50 ${item._isNew ? "bg-indigo-50/30" : "bg-white"}`}>
+                                <td className="px-2 py-1 text-[10px] text-slate-500 text-center w-8 shrink-0">
+                                  {item.sno_in_invoice}
+                                </td>
+                                {LINE_ITEM_KEYS.map((field) => (
+                                  <td key={field} className="px-1 py-1">
+                                    <input
+                                      type={NUMERIC_KEYS.has(field) ? "number" : "text"}
+                                      value={String(item[field] ?? "")}
+                                      step="any"
+                                      onChange={(e) => updateLine(idx, field, e.target.value)}
+                                      className={`w-full px-2 py-1 text-xs border rounded focus:outline-none focus:ring-1 focus:ring-indigo-400 transition
+                                        ${field === "description" ? "min-w-[130px]" : "min-w-[58px]"}
+                                        bg-white text-slate-800 border-slate-200 hover:border-slate-300`}
+                                    />
+                                  </td>
+                                ))}
+                                <td className="px-2 py-1 text-center w-8">
+                                  {item._isNew && (
+                                    <button onClick={() => removeLine(idx)}
+                                      className="text-red-400 hover:text-red-600 transition">
+                                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                                      </svg>
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+
+                          {editLines.length > 0 && (
+                            <tfoot>
+                              <tr className="border-t-2 border-slate-200 bg-slate-50">
+                                <td colSpan={3} className="px-3 py-2 text-[10px] font-bold text-slate-600 text-right uppercase tracking-wider">
+                                  Totals
+                                </td>
+                                <td className="px-2 py-2 text-xs font-bold text-slate-700">{fmt2(lineTotals.quantity)}</td>
+                                <td /><td />
+                                <td className="px-2 py-2 text-xs font-bold text-slate-700">{fmt2(lineTotals.taxable_value)}</td>
+                                <td className="px-2 py-2 text-xs font-bold text-slate-700">{fmt2(lineTotals.igst)}</td>
+                                <td className="px-2 py-2 text-xs font-bold text-slate-700">{fmt2(lineTotals.cgst)}</td>
+                                <td className="px-2 py-2 text-xs font-bold text-slate-700">{fmt2(lineTotals.sgst)}</td>
+                                <td />
+                              </tr>
+                            </tfoot>
+                          )}
+                        </table>
+                        {editLines.length === 0 && (
+                          <div className="py-10 text-center text-slate-400 text-xs">No line items — click Add Row to add one</div>
+                        )}
+                      </div>
+                    </div>
+
+                  </div>
+                )}
                 </div>{/* end form column */}
 
                 {/* PDF panel */}
@@ -969,7 +1541,7 @@ function GstVerificationPage() {
                   <div className="flex-1 border-l border-slate-200 flex flex-col min-w-0">
                     <div className="shrink-0 px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                       <span className="text-[11px] font-semibold text-slate-600 truncate">
-                        {selectedInvoice.file_name ?? "Document"}
+                        {selectedInvoice.file_name ? selectedInvoice.file_name.split("/").pop()!.split("\\").pop()! : "Document"}
                       </span>
                       <button
                         onClick={() => { window.open(selectedInvoice.doc_url!, "_blank"); setShowFile(false); }}

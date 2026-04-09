@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
@@ -7,6 +7,7 @@ import { encrypt, decrypt } from "@/app/lib/crypto";
 import { formatDate } from "@/app/lib/utils";
 import { useSearchParams } from "next/navigation";
 import PageHeader from "../../components/PageHeader";
+import SearchSelect from "@/app/components/SearchSelect";
 
 // --- Constants ----------------------------------------------------------------
 
@@ -209,23 +210,6 @@ function FField({ label, required, children, span }: {
       </label>
       {children}
     </div>
-  );
-}
-
-function FSelect({ value, options, onChange, placeholder, hasError, disabled, loading }: {
-  value: string; options: { label: string; value: string | number }[];
-  onChange: (v: string) => void; placeholder?: string;
-  hasError?: boolean; disabled?: boolean; loading?: boolean;
-}) {
-  return (
-    <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled || loading}
-      className={`w-full px-2.5 py-1.5 text-xs text-slate-800 border rounded-lg bg-white
-        focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition
-        disabled:bg-slate-50 disabled:text-slate-400
-        ${hasError ? "border-red-400 bg-red-50" : "border-slate-200"}`}>
-      <option value="">{loading ? "Loading..." : (placeholder ?? "Select...")}</option>
-      {options.map((o) => <option key={o.value} value={String(o.value)}>{o.label}</option>)}
-    </select>
   );
 }
 
@@ -758,25 +742,25 @@ function StmtErrorMgtPage() {
             <div className="flex flex-wrap items-end gap-3">
               <div className="w-36">
                 <label className="block text-[10px] font-semibold text-slate-500 mb-1">Group <span className="text-red-500">*</span></label>
-                <FSelect value={filterGroup} options={groupOptions}
+                <SearchSelect value={filterGroup} options={groupOptions}
                   onChange={(v) => { setFilterGroup(v); setFilterClient(""); setFilterAccount(""); setFilterDocId(""); }}
                   placeholder="Select group" loading={stmtLovLoading} />
               </div>
               <div className="w-48">
                 <label className="block text-[10px] font-semibold text-slate-500 mb-1">Client</label>
-                <FSelect value={filterClient} options={clientOptions}
+                <SearchSelect value={filterClient} options={clientOptions}
                   onChange={(v) => { setFilterClient(v); setFilterAccount(""); setFilterDocId(""); }}
                   placeholder="All clients" disabled={!filterGroup} />
               </div>
               <div className="w-48">
                 <label className="block text-[10px] font-semibold text-slate-500 mb-1">Account</label>
-                <FSelect value={filterAccount} options={accountOptions}
+                <SearchSelect value={filterAccount} options={accountOptions}
                   onChange={(v) => { setFilterAccount(v); setFilterDocId(""); }}
                   placeholder="All accounts" disabled={!filterClient} />
               </div>
               <div className="w-64">
                 <label className="block text-[10px] font-semibold text-slate-500 mb-1">Statement <span className="text-red-500">*</span></label>
-                <FSelect value={filterDocId} options={statementOptions}
+                <SearchSelect value={filterDocId} options={statementOptions}
                   onChange={setFilterDocId}
                   placeholder="Select statement" disabled={!filterGroup} />
               </div>

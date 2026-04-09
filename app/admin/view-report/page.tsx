@@ -1,10 +1,11 @@
-﻿"use client";
+"use client";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { formatDateLong as formatDate, formatDateTime } from "@/app/lib/utils";
 import PageHeader from "../../components/PageHeader";
+import SearchSelect from "@/app/components/SearchSelect";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -187,35 +188,6 @@ function toInputDate(d: Date): string {
 }
 
 // ─── Status Badge ────────────────────────────────────────────────────────────
-
-function FSelect({ label, value, options, onChange, placeholder, disabled, loading }: {
-  label: string;
-  value: string;
-  options: { label: string; value: string | number }[];
-  onChange: (v: string) => void;
-  placeholder?: string;
-  disabled?: boolean;
-  loading?: boolean;
-}) {
-  return (
-    <div className="flex flex-col gap-1">
-      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{label}</label>
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        disabled={disabled || loading}
-        className="px-2.5 py-1.5 text-xs text-slate-800 border border-slate-200 rounded-lg bg-white
-          focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition
-          disabled:bg-slate-50 disabled:text-slate-400"
-      >
-        <option value="">{loading ? "Loading..." : (placeholder ?? `Select ${label}...`)}</option>
-        {options.map((o) => (
-          <option key={o.value} value={String(o.value)}>{o.label}</option>
-        ))}
-      </select>
-    </div>
-  );
-}
 
 function StatusBadge({ label }: { label: string }) {
   const l = (label || "").toLowerCase();
@@ -499,12 +471,12 @@ export default function ViewReportPage() {
       <div className="shrink-0 bg-white border-b border-slate-100 px-4 py-3 shadow-sm">
         <div className="flex flex-wrap items-end gap-3">
           <div className="w-44">
-            <FSelect label="Employee" value={selectedEmployee}
+            <SearchSelect label="Employee" value={selectedEmployee}
               options={employees.map((e) => ({ label: e.first_name, value: String(e.employee_id) }))}
               onChange={setSelectedEmployee} loading={loadingRef} placeholder="Select Employee..." />
           </div>
           <div className="w-28">
-            <FSelect label="Period" value={datePreset}
+            <SearchSelect label="Period" value={datePreset}
               options={DATE_PRESETS.map((p) => ({ label: p.label, value: p.value }))}
               onChange={handlePresetChange} />
           </div>
@@ -537,7 +509,7 @@ export default function ViewReportPage() {
             </div>
           </div>
           <div className="w-28">
-            <FSelect label="Sort" value={sortBy}
+            <SearchSelect label="Sort" value={sortBy}
               options={SORT_OPTIONS.map((s) => ({ label: s.label, value: s.value }))}
               onChange={setSortBy} />
           </div>

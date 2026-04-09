@@ -5,6 +5,7 @@ import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { encrypt, decrypt } from "@/app/lib/crypto";
 import PageHeader from "../../components/PageHeader";
+import SearchSelect from "@/app/components/SearchSelect";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -146,37 +147,6 @@ const ACCEPT_EXTS: Record<FileKey, string[]> = {
 function Spinner({ sm }: { sm?: boolean }) {
   return (
     <div className={`animate-spin rounded-full ${sm ? "h-3.5 w-3.5" : "h-5 w-5"} border-b-2 border-white`} />
-  );
-}
-
-function FSelect({
-  label, value, options, onChange, placeholder, disabled, loading,
-}: {
-  label: string;
-  value: string;
-  options: { label: string; value: string | number }[];
-  onChange: (v: string) => void;
-  placeholder?: string;
-  disabled?: boolean;
-  loading?: boolean;
-}) {
-  return (
-    <div className="flex flex-col gap-1">
-      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{label}</label>
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        disabled={disabled || loading}
-        className="px-2.5 py-1.5 text-xs text-slate-800 border border-slate-200 rounded-lg bg-white
-          focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition
-          disabled:bg-slate-50 disabled:text-slate-400"
-      >
-        <option value="">{loading ? "Loading…" : (placeholder ?? `Select ${label}…`)}</option>
-        {options.map((o) => (
-          <option key={o.value} value={String(o.value)}>{o.label}</option>
-        ))}
-      </select>
-    </div>
   );
 }
 
@@ -709,20 +679,20 @@ export default function GstReconciliationPage() {
       <div className="shrink-0 bg-white border-b border-slate-100 px-4 py-3 shadow-sm">
         <div className="flex flex-wrap items-end gap-3">
           <div className="w-44">
-            <FSelect label="Client" value={fClient} options={clientOptions}
+            <SearchSelect label="Client" value={fClient} options={clientOptions}
               onChange={(v) => { setFClient(v); }}
               loading={clientsLoading} placeholder="Select Client…" />
           </div>
           <div className="w-44">
-            <FSelect label="GSTN" value={fGstn} options={gstnOptions}
+            <SearchSelect label="GSTN" value={fGstn} options={gstnOptions}
               onChange={setFGstn} disabled={!fClient} placeholder="Select GSTN…" />
           </div>
           <div className="w-28">
-            <FSelect label="Financial Year" value={fFy} options={FY_OPTIONS}
+            <SearchSelect label="Financial Year" value={fFy} options={FY_OPTIONS}
               onChange={(v) => { setFFy(v); }} />
           </div>
           <div className="w-24">
-            <FSelect label="Month (optional)" value={fMonth} options={MONTH_OPTIONS}
+            <SearchSelect label="Month (optional)" value={fMonth} options={MONTH_OPTIONS}
               onChange={setFMonth} disabled={!fGstn} placeholder="All months" />
           </div>
           {fGstn && (
@@ -921,7 +891,7 @@ export default function GstReconciliationPage() {
                     {/* Month selector (only for new insert) */}
                     {!isEditMode && (
                       <div>
-                        <FSelect
+                        <SearchSelect
                           label="Month *"
                           value={fMonth}
                           options={MONTH_OPTIONS}

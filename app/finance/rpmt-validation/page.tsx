@@ -1,11 +1,13 @@
-﻿"use client";
+"use client";
 
-import { useState, useEffect, useMemo, useCallback, Suspense } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { formatDate } from "@/app/lib/utils";
 import { useRouter, useSearchParams } from "next/navigation";
 import PageHeader from "../../components/PageHeader";
+import SearchSelect from "@/app/components/SearchSelect";
+import { encrypt, decrypt } from "@/app/lib/crypto";
 
 
 // ─── Queries & Mutations ──────────────────────────────────────────────────────
@@ -82,6 +84,14 @@ const MUTATION_CALL_FN = `
   mutation call_fn($object: sysadmin_hasura_obj_exe_t_insert_input!) {
     action: insert_sysadmin_hasura_obj_exe_t(objects: [$object]) {
       returning { response }
+    }
+  }
+`;
+
+const MUTATION_INSERT_RPMT_ONE = `
+  mutation ins_rpmt_schedule($object: fins_rpmt_schedule_t_insert_input!) {
+    insert_fins_rpmt_schedule_t_one(object: $object) {
+      int_id
     }
   }
 `;
@@ -193,25 +203,6 @@ function ValidationBadge({ value, label }: { value: string | number | null | und
   );
 }
 
-function FSelect({ value, options, onChange, placeholder, disabled, loading }: {
-  value: string;
-  options: { label: string; value: string | number }[];
-  onChange: (v: string) => void;
-  placeholder?: string;
-  disabled?: boolean;
-  loading?: boolean;
-}) {
-  return (
-    <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled || loading}
-      className="w-full px-2.5 py-1.5 text-xs text-slate-800 border border-slate-200 rounded-lg bg-white
-        focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition
-        disabled:bg-slate-50 disabled:text-slate-400">
-      <option value="">{loading ? "Loading…" : (placeholder ?? "Select…")}</option>
-      {options.map((o) => <option key={o.value} value={String(o.value)}>{o.label}</option>)}
-    </select>
-  );
-}
-
 function InlineInput({ value, onChange, type = "text", className = "" }: {
   value: string;
   onChange: (v: string) => void;
@@ -264,6 +255,13 @@ function RpmtValidationPage() {
   const [addRowOpen, setAddRowOpen] = useState(false);
   const [newRow, setNewRow] = useState<Record<string, string>>({});
   const [addRowSaving, setAddRowSaving] = useState(false);
+
+  // PDF viewer
+  const blobUrlRef = useRef<string | null>(null);
+  const [pdfOpen, setPdfOpen] = useState(false);
+  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
 
   // Toast
   const [toast, setToast] = useState<{ type: "success" | "error" | "info" | "warning"; message: string } | null>(null);
@@ -558,22 +556,20 @@ function RpmtValidationPage() {
 
   // ── Add Row ───────────────────────────────────────────────────────
   function openAddRow() {
-    const attId = String(attachmentId ?? "");
     setNewRow({
       page_no: "", schedule_line_no: "", due_date: "",
       principal_amount: "0", interest_amount: "0",
       installment_amount: "0", outstanding_principal: "0",
-      attachment_id: attId,
     });
     setAddRowOpen(true);
   }
 
   async function handleAddRow() {
+    if (!attachmentId) { showToast("error", "No attachment found for this account."); return; }
     const required: Array<[string, string]> = [
       ["page_no", "Page No"],
       ["schedule_line_no", "Schedule Line No"],
       ["due_date", "Due Date"],
-      ["attachment_id", "Attachment ID"],
     ];
     for (const [key, label] of required) {
       if (!newRow[key]?.trim()) { showToast("error", `"${label}" is required.`); return; }
@@ -581,7 +577,9 @@ function RpmtValidationPage() {
     setAddRowSaving(true);
     try {
       const userId = (session?.user as any)?.userId ?? 1;
+      const now = nowISO();
       const row = {
+        attachment_id: attachmentId,
         page_no: Number(newRow.page_no),
         schedule_line_no: Number(newRow.schedule_line_no),
         due_date: toISODate(newRow.due_date),
@@ -589,18 +587,16 @@ function RpmtValidationPage() {
         interest_amount: toNumStr(newRow.interest_amount),
         installment_amount: toNumStr(newRow.installment_amount),
         outstanding_principal: toNumStr(newRow.outstanding_principal),
-        attachment_id: Number(newRow.attachment_id),
+        created_by: userId,
+        created_at: now,
+        updated_by: userId,
+        updated_at: now,
       };
-      const res = await gql(MUTATION_CALL_FN, {
-        object: {
-          user_id: userId,
-          obj_name: "fins.add_rpmt_ln",
-          request: { row },
-        },
-      });
-      const response = res?.action?.returning?.[0]?.response;
-      if (response?.ok === false) throw new Error(response.msg || "Add row failed.");
-      showToast("success", response?.msg || "Row added successfully.");
+      const res = await gql(MUTATION_INSERT_RPMT_ONE, { object: row });
+      if (!res?.insert_fins_rpmt_schedule_t_one?.int_id) {
+        throw new Error("Add row failed.");
+      }
+      showToast("success", "Row added successfully.");
       setAddRowOpen(false);
       await loadValData(Number(filterAccount), errorsOnly);
     } catch (e: any) {
@@ -617,6 +613,62 @@ function RpmtValidationPage() {
     if (tableVisible && filterAccount) {
       await loadValData(Number(filterAccount), next);
     }
+  }
+
+  // ── PDF viewer ────────────────────────────────────────────────────
+  async function openPdfPage() {
+    const firstRow = rows.find((r) => r.fk_attachment_t?.attach_path);
+    if (blobUrlRef.current) { URL.revokeObjectURL(blobUrlRef.current); blobUrlRef.current = null; }
+    setPdfOpen(true);
+    setPdfUrl(null);
+    setPdfError(null);
+    const path = firstRow?.fk_attachment_t?.attach_path;
+    const bkt = firstRow?.fk_attachment_t?.attach_bkt;
+    if (!path) {
+      setPdfError("No document path available for this schedule.");
+      return;
+    }
+    setPdfLoading(true);
+    try {
+      const res = await fetch("/api/finance/extract-pdf-page-aspdf", {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: await encrypt(JSON.stringify({
+          bucket_name: bkt ?? "loan-documents",
+          file_path: path,
+          page_no: 1,
+        })),
+      });
+      const ct = res.headers.get("content-type") ?? "";
+      if (!res.ok) {
+        const errText = ct.includes("text/plain")
+          ? await res.text().then(async (t) => { try { return JSON.stringify(JSON.parse(await decrypt(t))); } catch { return t; } })
+          : await res.text();
+        throw new Error(`API error ${res.status}${errText ? ` — ${errText.slice(0, 200)}` : ""}`);
+      }
+      if (ct.includes("application/pdf") || ct.includes("octet-stream")) {
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        blobUrlRef.current = url;
+        setPdfUrl(url);
+      } else {
+        const data = JSON.parse(await decrypt(await res.text()));
+        const url = data?.url || data?.signedUrl || (Array.isArray(data) && data[0]?.signedUrl);
+        if (url) setPdfUrl(url);
+        else throw new Error("No URL in PDF response");
+      }
+    } catch (e: any) {
+      setPdfError(e.message || "Failed to load PDF page");
+    } finally {
+      setPdfLoading(false);
+    }
+  }
+
+  function closePdfModal() {
+    if (blobUrlRef.current) { URL.revokeObjectURL(blobUrlRef.current); blobUrlRef.current = null; }
+    setPdfOpen(false);
+    setPdfUrl(null);
+    setPdfError(null);
   }
 
   // ── Row highlight logic ───────────────────────────────────────────
@@ -699,6 +751,38 @@ function RpmtValidationPage() {
         </div>
       )}
 
+      {/* ── PDF Page Modal ── */}
+      {pdfOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl flex flex-col" style={{ width: "90vw", height: "90vh" }}>
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
+              <div className="text-xs font-semibold text-slate-700">
+                Repayment Schedule Document
+              </div>
+              <button onClick={closePdfModal} className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition">
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <div className="flex-1 overflow-hidden flex items-center justify-center">
+              {pdfLoading && (
+                <div className="text-center">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto mb-3"></div>
+                  <p className="text-slate-500 text-xs">Loading PDF page…</p>
+                </div>
+              )}
+              {pdfError && !pdfLoading && (
+                <p className="text-xs text-red-600 font-medium px-6 text-center">{pdfError}</p>
+              )}
+              {pdfUrl && !pdfLoading && (
+                <iframe src={pdfUrl} className="w-full h-full rounded-b-2xl" title="PDF Page" />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── Add Row Modal ── */}
       {addRowOpen && (
         <div className="fixed inset-0 z-40 bg-black/40 flex items-center justify-center p-4">
@@ -716,7 +800,6 @@ function RpmtValidationPage() {
                 { key: "schedule_line_no", label: "Schedule Line No *", type: "number" },
                 { key: "page_no", label: "Page No *", type: "number" },
                 { key: "due_date", label: "Due Date * (DD-MM-YYYY)" },
-                { key: "attachment_id", label: "Attachment ID *", type: "number" },
                 { key: "principal_amount", label: "Principal Amount", type: "number" },
                 { key: "interest_amount", label: "Interest Amount", type: "number" },
                 { key: "installment_amount", label: "Installment Amount", type: "number" },
@@ -755,19 +838,19 @@ function RpmtValidationPage() {
         <div className="flex flex-wrap items-end gap-3">
           <div className="w-36">
             <label className="block text-[10px] font-semibold text-slate-500 mb-1">Group <span className="text-red-500">*</span></label>
-            <FSelect value={filterGroup} options={groupOptions} loading={lovLoading}
+            <SearchSelect value={filterGroup} options={groupOptions} loading={lovLoading}
               onChange={(v) => { setFilterGroup(v); setFilterClient(""); setFilterAccount(""); }}
               placeholder="Select group" />
           </div>
           <div className="w-48">
             <label className="block text-[10px] font-semibold text-slate-500 mb-1">Client</label>
-            <FSelect value={filterClient} options={clientOptions}
+            <SearchSelect value={filterClient} options={clientOptions}
               onChange={(v) => { setFilterClient(v); setFilterAccount(""); }}
               disabled={!filterGroup} placeholder="All clients" />
           </div>
           <div className="w-52">
             <label className="block text-[10px] font-semibold text-slate-500 mb-1">Account <span className="text-red-500">*</span></label>
-            <FSelect value={filterAccount} options={accountOptions}
+            <SearchSelect value={filterAccount} options={accountOptions}
               onChange={setFilterAccount}
               disabled={!filterClient} placeholder="Select account" />
           </div>
@@ -983,6 +1066,18 @@ function RpmtValidationPage() {
                 </svg>
                 Add Row
               </button>
+
+              {/* View Document */}
+              {rows.some((r) => r.fk_attachment_t?.attach_path) && (
+                <button onClick={openPdfPage}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition">
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                  </svg>
+                  View Document
+                </button>
+              )}
 
               {/* Reload */}
               <button onClick={() => loadValData(Number(filterAccount), errorsOnly)} disabled={tableLoading}

@@ -1,4 +1,4 @@
-﻿
+
 "use client";
 
 
@@ -9,9 +9,18 @@ import { decrypt } from "@/app/lib/crypto";
 import { formatDate } from "@/app/lib/utils";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../../components/PageHeader";
+import SearchSelect from "@/app/components/SearchSelect";
 
 // --- GraphQL table / field names ----------------------------------------------
 // Verified against Hasura introspection (dev-gql.ksvca.com).
+const MUTATION_CALL_FN = `
+  mutation call_fn($object: sysadmin_hasura_obj_exe_t_insert_input!) {
+    action: insert_sysadmin_hasura_obj_exe_t(objects: [$object]) {
+      returning { response }
+    }
+  }
+`;
+
 const GQL = {
   /** Main statement upload / document header table */
   stmtTable: "file_file_upload_t",
@@ -234,43 +243,6 @@ function FInput({
   );
 }
 
-function FSelect({
-  value,
-  options,
-  onChange,
-  placeholder,
-  hasError,
-  disabled,
-  loading,
-}: {
-  value: string;
-  options: { label: string; value: string | number }[];
-  onChange: (v: string) => void;
-  placeholder?: string;
-  hasError?: boolean;
-  disabled?: boolean;
-  loading?: boolean;
-}) {
-  return (
-    <select
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      disabled={disabled || loading}
-      className={`w-full px-3 py-1.5 text-xs text-slate-800 border rounded-lg bg-white
-        focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition
-        disabled:bg-slate-50 disabled:text-slate-400
-        ${hasError ? "border-red-400 bg-red-50" : "border-slate-200"}`}
-    >
-      <option value="">{loading ? "Loading..." : (placeholder ?? "Select...")}</option>
-      {options.map((o) => (
-        <option key={o.value} value={o.value}>
-          {o.label}
-        </option>
-      ))}
-    </select>
-  );
-}
-
 function CompactFileInput({
   label,
   accept,
@@ -424,7 +396,7 @@ export default function StmtImportPage() {
   }, [group]);
 
   useEffect(() => {
-    if (client) {
+    if (client && docType) {
       // Clear immediately (sync) so validation never sees a stale account
       setAccount("");
       setAccounts([]);
@@ -433,7 +405,7 @@ export default function StmtImportPage() {
       setAccounts([]);
       setAccount("");
     }
-  }, [client]);
+  }, [client, docType]);
 
   // Auto-populate stmt dates when fin year changes or is defaulted
   useEffect(() => {
@@ -472,13 +444,19 @@ export default function StmtImportPage() {
 
   // --- Fetch Accounts -----------------------------------------------
   const fetchAccounts = async () => {
-    if (!client) return;
+    if (!client || !docType) return;
     setAccountsLoading(true);
     try {
+      const docTypeAddl = (lovData["Doc Type"] ?? []).find((d) => String(d.value) === docType)?.addl_value1 ?? null;
+
       const data = await gql(
-        `query Accounts($clientId: Int!) {
+        `query Accounts($clientId: Int!, $addlValue1: String) {
           fins_account_t(
-            where: { client_id: { _eq: $clientId }, active_flag: { _eq: true } }
+            where: {
+              client_id: { _eq: $clientId },
+              active_flag: { _eq: true },
+              lov_t: { addl_value1: { _eq: $addlValue1 } }
+            }
             order_by: { account_id: asc }
           ) {
             account_id
@@ -488,7 +466,7 @@ export default function StmtImportPage() {
             fin_ins_t { ins_short_name }
           }
         }`,
-        { clientId: parseInt(client) }
+        { clientId: parseInt(client), addlValue1: docTypeAddl }
       );
       setAccounts(data.fins_account_t ?? []);
     } catch (err) {
@@ -867,12 +845,23 @@ export default function StmtImportPage() {
       }
 
       // -- 4. Upload PDF --------------------------------------------
+      // Resolve account number (needed for filename) before uploads
+      const selAcct = accounts.find((a) => a.account_id.toString() === account);
+      const cleanAcct = (selAcct?.account_number ?? "").replace(/\D/g, "");
+      const timestamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..+/, "");
+      const fromStr = stmtFrom.replace(/-/g, "");  // YYYYMMDD
+      const toStr   = stmtTo.replace(/-/g, "");
+      const folderPath = `${group}/${client}/${docType}`;
+
       let pdfPath = "";
       if (pdfFile) {
+        const ext = pdfFile.name.split(".").pop() ?? "pdf";
+        const fileName = `${cleanAcct}-${fromStr}to${toStr}-${timestamp}.${ext}`;
         const fd = new FormData();
         fd.append("file", pdfFile);
         fd.append("bucket", "bank-statements");
-        fd.append("filePath", `stmts/${client}/${account}`);
+        fd.append("filePath", folderPath);
+        fd.append("fileName", fileName);
         const r = await fetch("/api/files/upload", { method: "POST", body: fd });
         const d = JSON.parse(await decrypt(await r.text()));
         if (!d.success) throw new Error("PDF upload failed: " + (d.error ?? ""));
@@ -882,17 +871,18 @@ export default function StmtImportPage() {
       // -- 5. Upload Excel ------------------------------------------
       let xlPath = "";
       if (excelFile) {
+        const ext = excelFile.name.split(".").pop() ?? "xlsx";
+        const fileName = `${cleanAcct}-${fromStr}to${toStr}-${timestamp}.${ext}`;
         const fd = new FormData();
         fd.append("file", excelFile);
         fd.append("bucket", "bank-statements");
-        fd.append("filePath", `stmts/${client}/${account}`);
+        fd.append("filePath", folderPath);
+        fd.append("fileName", fileName);
         const r = await fetch("/api/files/upload", { method: "POST", body: fd });
         const d = JSON.parse(await decrypt(await r.text()));
         if (!d.success) throw new Error("Excel upload failed: " + (d.error ?? ""));
         xlPath = d.filePath ? `${d.filePath}/${d.fileName}` : d.fileName;
       }
-
-      const selAcct = accounts.find((a) => a.account_id.toString() === account);
 
       // -- 6. Insert DB record --------------------------------------
       const insertResult = await gql(
@@ -1073,6 +1063,7 @@ export default function StmtImportPage() {
 
   const saveEdit = async (idx: number) => {
     const row = stmtList[idx];
+    const currentUserId = (session?.user as any)?.userId ?? null;
     setEditSaving(true);
     try {
       await gql(
@@ -1086,6 +1077,8 @@ export default function StmtImportPage() {
           _set: {
             op_bal: editOpBal ? parseFloat(editOpBal) : null,
             cl_bal: editClBal ? parseFloat(editClBal) : null,
+            last_updated_by:   currentUserId,
+            last_updated_date: new Date().toISOString(),
           },
         }
       );
@@ -1107,31 +1100,73 @@ export default function StmtImportPage() {
   // --- Row Excel Re-upload ------------------------------------------
   const handleRowXlUpload = async (idx: number, file: File) => {
     const row = stmtList[idx];
+    const currentUserId = (session?.user as any)?.userId ?? null;
     setRowXlUploading(true);
     try {
+      // 1. Compute xl_hash via the same check endpoint used on initial upload
+      let xlHash: string | null = null;
+      try {
+        const xlFd = new FormData();
+        xlFd.append("file", file);
+        const xlCheckRes = await fetch("/api/finance/check-excel-upload-statement", { method: "POST", body: xlFd });
+        const xlCheckResult: any = xlCheckRes.ok
+          ? await xlCheckRes.text().then(async (t) => JSON.parse(await decrypt(t))).catch(() => null)
+          : null;
+        xlHash = xlCheckResult?.sha256_hash ?? null;
+      } catch {
+        // hash failure is non-blocking — proceed without hash
+      }
+
+      // 2. Upload file to storage
       const fd = new FormData();
       fd.append("file", file);
       fd.append("bucket", "bank-statements");
-      fd.append("filePath", `stmts/${row.client_id}/${row.doc_id}`);
+      // Build structured filename matching Appsmith: {cleanAcct}-{fromDate}to{toDate}-{timestamp}.{ext}
+      // Derive folder from existing path if available (preserves group/client/docType structure)
+      const reuploadExt         = file.name.split(".").pop() ?? "xlsx";
+      const reuploadTs          = new Date().toISOString().replace(/[-:]/g, "").replace(/\..+/, "");
+      const reuploadCleanAcct   = (row.account_number ?? "").replace(/\D/g, "");
+      const reuploadFrom        = (row.stmt_frm ?? "").replace(/-/g, "");
+      const reuploadTo          = (row.stmt_to   ?? "").replace(/-/g, "");
+      const reuploadFileName    = `${reuploadCleanAcct}-${reuploadFrom}to${reuploadTo}-${reuploadTs}.${reuploadExt}`;
+      const reuploadFolder      = row.input_xl_path
+        ? row.input_xl_path.split("/").slice(0, -1).join("/")
+        : `${row.client_id}`;
+      fd.append("filePath", reuploadFolder);
+      fd.append("fileName", reuploadFileName);
       const r = await fetch("/api/files/upload", { method: "POST", body: fd });
       const d = JSON.parse(await decrypt(await r.text()));
       if (!d.success) throw new Error("Excel upload failed: " + (d.error ?? ""));
       const xlPath = d.filePath ? `${d.filePath}/${d.fileName}` : d.fileName;
 
-      await gql(
-        `mutation UpdateStmtXl($doc_id: uuid!, $_set: file_file_upload_t_set_input!) {
-          update_file_file_upload_t_by_pk(pk_columns: {doc_id: $doc_id}, _set: $_set) {
-            doc_id
-          }
-        }`,
-        {
-          doc_id: row.doc_id,
-          _set: { input_xl_path: xlPath },
-        }
-      );
+      // 3. Call backend function fins.fin_xl_mgt (mirrors Appsmith call_fn pattern)
+      const result = await gql(MUTATION_CALL_FN, {
+        object: {
+          user_id: currentUserId,
+          obj_name: "fins.fin_xl_mgt",
+          request: {
+            set: {
+              input_xl_path:       xlPath,
+              xl_hash:             xlHash,
+              loaded_to_interface: false,
+              processed_count:     0,
+              doc_id:              row.doc_id,
+            },
+          },
+        },
+      });
+
+      const res = result?.action?.returning?.[0]?.response;
+      if (!res || res.status !== "success") {
+        throw new Error(res?.message || "Upload Excel Failed");
+      }
 
       setStmtList((prev) =>
-        prev.map((r, i) => (i === idx ? { ...r, input_xl_path: xlPath } : r))
+        prev.map((r, i) =>
+          i === idx
+            ? { ...r, input_xl_path: xlPath, xl_hash: xlHash, loaded_to_interface: false, processed_count: 0 }
+            : r
+        )
       );
       showToast("success", "Excel file updated");
     } catch (err) {
@@ -1192,7 +1227,7 @@ export default function StmtImportPage() {
           <div className={`w-[620px] shrink-0 flex flex-col gap-3 h-full overflow-y-auto${resultsMaximized ? " hidden" : ""}`}>
 
             {/* Upload Statement Card */}
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-visible">
               {/* Card Header */}
               <div className="px-5 py-3 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
                 <span className="text-xs font-bold text-slate-600 uppercase tracking-wide">Upload Statement</span>
@@ -1234,18 +1269,18 @@ export default function StmtImportPage() {
                 {/* Row 1: Fin Year (1 col) + Group (2 cols) */}
                 <div className="grid grid-cols-3 gap-3">
                   <FField label="Financial Year" required>
-                    <FSelect value={finYear} options={finYears} onChange={setFinYear} placeholder="Select year..." />
+                    <SearchSelect value={finYear} options={finYears} onChange={setFinYear} placeholder="Select year..." />
                   </FField>
                   <div className="col-span-2">
                     <FField label="Group" required>
-                      <FSelect value={group} options={groupOptions} onChange={setGroup} loading={lovLoading} placeholder="Select group..." />
+                      <SearchSelect value={group} options={groupOptions} onChange={setGroup} loading={lovLoading} placeholder="Select group..." />
                     </FField>
                   </div>
                 </div>
 
                 {/* Row 2: Client (full width) */}
                 <FField label="Client" required>
-                  <FSelect
+                  <SearchSelect
                     value={client}
                     options={clients.map((c) => ({ label: c.legal_name, value: c.client_id }))}
                     onChange={setClient}
@@ -1258,11 +1293,11 @@ export default function StmtImportPage() {
                 {/* Row 3: Doc Type (1 col) + Account (2 cols) */}
                 <div className="grid grid-cols-3 gap-3">
                   <FField label="Document Type" required>
-                    <FSelect value={docType} options={docTypeOptions} onChange={setDocType} loading={lovLoading} placeholder="Select type..." />
+                    <SearchSelect value={docType} options={docTypeOptions} onChange={setDocType} loading={lovLoading} placeholder="Select type..." />
                   </FField>
                   <div className="col-span-2">
                     <FField label="Account" required>
-                      <FSelect
+                      <SearchSelect
                         value={account}
                         options={accounts.map((a) => ({
                           label: `${a.fin_ins_t?.ins_short_name ?? "—"} – ${a.account_number}`,
@@ -1286,7 +1321,7 @@ export default function StmtImportPage() {
                     <FInput value={stmtTo} onChange={setStmtTo} type="date" />
                   </FField>
                   <FField label="Sort Order" required>
-                    <FSelect
+                    <SearchSelect
                       value={sortOrder}
                       options={[
                         { label: "Asc (oldest first)", value: "asc" },

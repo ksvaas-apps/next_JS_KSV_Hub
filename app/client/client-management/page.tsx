@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
@@ -6,6 +6,7 @@ import { gql } from "@/app/lib/gql";
 import { decrypt, encrypt } from "@/app/lib/crypto";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../../components/PageHeader";
+import SearchSelect from "@/app/components/SearchSelect";
 
 async function attachPost(fd: FormData): Promise<void> {
   const metaKeys = ['ref_id', 'ref_table', 'attachment_type', 'bucket'];
@@ -1736,7 +1737,7 @@ export default function ClientManagementPage() {
                         </FField>
 
                         <FField label="Org Type" required error={clientErrors.org_type_id}>
-                          <FSelect
+                          <SearchSelect
                             value={clientForm.org_type_id}
                             options={lovOrgTypes}
                             onChange={v => setClientForm(f => ({ ...f, org_type_id: v }))}
@@ -1746,7 +1747,7 @@ export default function ClientManagementPage() {
                         </FField>
 
                         <FField label="Group">
-                          <FSelect
+                          <SearchSelect
                             value={clientForm.group_id}
                             options={lovGroups}
                             onChange={v => setClientForm(f => ({ ...f, group_id: v }))}
@@ -2360,7 +2361,7 @@ export default function ClientManagementPage() {
           <DialogHeader title={editingContactId ? "Edit Contact" : "Add Contact"} />
           <div className="grid grid-cols-2 gap-3 mt-1">
             <FField label="Contact Type" span={2}>
-              <FSelect value={contactForm.ct_type_id} options={lovCtTypes}
+              <SearchSelect value={contactForm.ct_type_id} options={lovCtTypes}
                 onChange={v => setContactForm(f => ({ ...f, ct_type_id: v }))}
                 placeholder="Select type" />
             </FField>
@@ -2403,7 +2404,7 @@ export default function ClientManagementPage() {
           <DialogHeader title={editingServiceId ? "Edit Service" : "Add Service"} />
           <div className="grid grid-cols-2 gap-3 mt-1">
             <FField label="Service Type" required span={2}>
-              <FSelect value={serviceForm.service_lov_id} options={lovServices}
+              <SearchSelect value={serviceForm.service_lov_id} options={lovServices}
                 onChange={v => setServiceForm(f => ({ ...f, service_lov_id: v }))}
                 placeholder="Select service" />
             </FField>
@@ -2437,7 +2438,7 @@ export default function ClientManagementPage() {
             <div className="grid grid-cols-2 gap-3 mt-1">
               {/* Address Type from LOV */}
               <FField label="Address Type" span={2}>
-                <FSelect value={addressForm.address_type_id} options={lovAddressType}
+                <SearchSelect value={addressForm.address_type_id} options={lovAddressType}
                   onChange={v => setAddressForm(f => ({ ...f, address_type_id: v }))}
                   placeholder="Select address type" />
               </FField>
@@ -2459,7 +2460,7 @@ export default function ClientManagementPage() {
               </FField>
               <FField label="State">
                 {addrPincodeResults.length > 0 ? (
-                  <FSelect
+                  <SearchSelect
                     value={addressForm.state}
                     options={[...new Set(addrPincodeResults.map(r => r.state))].map(s => ({ label: s, value: s }))}
                     onChange={v => setAddressForm(f => ({ ...f, state: v }))}
@@ -2474,7 +2475,7 @@ export default function ClientManagementPage() {
               {/* District / Taluk / Area */}
               <FField label="District">
                 {addrPincodeResults.length > 0 ? (
-                  <FSelect
+                  <SearchSelect
                     value={addressForm.district}
                     options={[...new Set(addrPincodeResults.map(r => r.district))].map(d => ({ label: d, value: d }))}
                     onChange={v => setAddressForm(f => ({ ...f, district: v }))}
@@ -2487,7 +2488,7 @@ export default function ClientManagementPage() {
               </FField>
               <FField label="Taluk / City">
                 {addrPincodeResults.length > 0 ? (
-                  <FSelect
+                  <SearchSelect
                     value={addressForm.taluk_city}
                     options={[...new Set(addrPincodeResults.map(r => r.taluk))].filter(Boolean).map(t => ({ label: t, value: t }))}
                     onChange={v => setAddressForm(f => ({ ...f, taluk_city: v }))}
@@ -2500,7 +2501,7 @@ export default function ClientManagementPage() {
               </FField>
               <FField label="Area / Locality">
                 {addrPincodeResults.length > 0 ? (
-                  <FSelect
+                  <SearchSelect
                     value={addressForm.area_locality}
                     options={[...new Set(addrPincodeResults.map(r => r.village_locality))].filter(Boolean).map(a => ({ label: a, value: a }))}
                     onChange={v => setAddressForm(f => ({ ...f, area_locality: v }))}
@@ -2632,7 +2633,7 @@ export default function ClientManagementPage() {
           <DialogHeader title={editingRegId ? "Edit Registration" : "Add Registration"} />
           <div className="grid grid-cols-2 gap-3 mt-1">
             <FField label="Registration Type *">
-              <FSelect value={regForm.reg_type_lov_id} options={lovRegType}
+              <SearchSelect value={regForm.reg_type_lov_id} options={lovRegType}
                 onChange={v => setRegForm(f => ({ ...f, reg_type_lov_id: v }))}
                 placeholder="Select type" />
             </FField>
@@ -2699,12 +2700,12 @@ export default function ClientManagementPage() {
           <DialogHeader title={editingNoticeId ? "Edit Notice" : "Add Notice"} />
           <div className="grid grid-cols-2 gap-3 mt-1">
             <FField label="Notice From">
-              <FSelect value={noticeForm.notice_from_id} options={lovNoticeFrom}
+              <SearchSelect value={noticeForm.notice_from_id} options={lovNoticeFrom}
                 onChange={v => setNoticeForm(f => ({ ...f, notice_from_id: v }))}
                 placeholder="Select notice from" />
             </FField>
             <FField label="Status">
-              <FSelect value={noticeForm.status_id} options={lovStatus}
+              <SearchSelect value={noticeForm.status_id} options={lovStatus}
                 onChange={v => setNoticeForm(f => ({ ...f, status_id: v }))}
                 placeholder="Select status" />
             </FField>
@@ -2829,13 +2830,13 @@ export default function ClientManagementPage() {
                           onChange={v => setKpForm(f => ({ ...f, dob: v }))} />
                       </FField>
                       <FField label="Gender">
-                        <FSelect value={kpForm.gender}
+                        <SearchSelect value={kpForm.gender}
                           options={[{ label: "Male", value: "Male" }, { label: "Female", value: "Female" }, { label: "Other", value: "Other" }]}
                           onChange={v => setKpForm(f => ({ ...f, gender: v }))}
                           placeholder="Select gender" />
                       </FField>
                       <FField label="Designation" span={2}>
-                        <FSelect value={kpForm.desiganation} options={lovKpDesig}
+                        <SearchSelect value={kpForm.desiganation} options={lovKpDesig}
                           onChange={v => setKpForm(f => ({ ...f, desiganation: v }))}
                           placeholder="Select designation"
                           readOnly={isIndividual} />
@@ -3065,7 +3066,7 @@ export default function ClientManagementPage() {
                       </FField>
                       <FField label="State">
                         {kpPincodeResults.length > 0 ? (
-                          <FSelect
+                          <SearchSelect
                             value={kpForm.state}
                             options={[...new Set(kpPincodeResults.map(r => r.state))].map(s => ({ label: s, value: s }))}
                             onChange={v => setKpForm(f => ({ ...f, state: v }))}
@@ -3081,7 +3082,7 @@ export default function ClientManagementPage() {
                     <div className="grid grid-cols-2 gap-3">
                       <FField label="District">
                         {kpPincodeResults.length > 0 ? (
-                          <FSelect
+                          <SearchSelect
                             value={kpForm.district}
                             options={[...new Set(kpPincodeResults.map(r => r.district))].map(d => ({ label: d, value: d }))}
                             onChange={v => setKpForm(f => ({ ...f, district: v }))}
@@ -3094,7 +3095,7 @@ export default function ClientManagementPage() {
                       </FField>
                       <FField label="Taluk / City">
                         {kpPincodeResults.length > 0 ? (
-                          <FSelect
+                          <SearchSelect
                             value={kpForm.taluk_city}
                             options={[...new Set(kpPincodeResults.map(r => r.taluk))].filter(Boolean).map(t => ({ label: t, value: t }))}
                             onChange={v => setKpForm(f => ({ ...f, taluk_city: v }))}
@@ -3107,7 +3108,7 @@ export default function ClientManagementPage() {
                       </FField>
                       <FField label="Area / Locality">
                         {kpPincodeResults.length > 0 ? (
-                          <FSelect
+                          <SearchSelect
                             value={kpForm.area_locality}
                             options={[...new Set(kpPincodeResults.map(r => r.village_locality))].filter(Boolean).map(a => ({ label: a, value: a }))}
                             onChange={v => setKpForm(f => ({ ...f, area_locality: v }))}
@@ -3226,7 +3227,7 @@ export default function ClientManagementPage() {
                     {kpAddAsContact && (
                       <div className="grid grid-cols-2 gap-4 pt-1">
                         <FField label="Contact Type" span={2}>
-                          <FSelect
+                          <SearchSelect
                             value={kpContactTypeId}
                             options={lovCtTypes}
                             placeholder="Select type"
@@ -3411,38 +3412,6 @@ function FInput({
           : `focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 ${hasError ? "border-red-400 bg-red-50" : "border-slate-200 bg-white"}`
         }`}
     />
-  );
-}
-
-function FSelect({
-  value, options, onChange, placeholder, hasError, readOnly,
-}: {
-  value: string;
-  options: { label: string; value: string }[];
-  onChange: (v: string) => void;
-  placeholder?: string;
-  hasError?: boolean;
-  readOnly?: boolean;
-}) {
-  if (readOnly) {
-    const display = options.find(o => o.value === value)?.label ?? (value || "—");
-    return (
-      <div className="w-full px-3 py-1.5 text-xs text-slate-800 border border-slate-100 rounded-lg bg-slate-50">
-        {display}
-      </div>
-    );
-  }
-  return (
-    <select
-      value={value ?? ""}
-      onChange={e => onChange(e.target.value)}
-      className={`w-full px-3 py-1.5 text-xs text-slate-800 border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition bg-white
-        ${hasError ? "border-red-400 bg-red-50" : "border-slate-200"}`}>
-      <option value="">{placeholder ?? "Select…"}</option>
-      {options.map(o => (
-        <option key={o.value} value={o.value}>{o.label}</option>
-      ))}
-    </select>
   );
 }
 

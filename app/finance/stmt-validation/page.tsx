@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
@@ -6,6 +6,7 @@ import { gql } from "@/app/lib/gql";
 import { formatDate } from "@/app/lib/utils";
 import { useRouter } from "next/navigation";
 import PageHeader from "../../components/PageHeader";
+import SearchSelect from "@/app/components/SearchSelect";
 import SmallSpinner from "@/app/components/SmallSpinner";
 import { encrypt, decrypt } from "@/app/lib/crypto";
 
@@ -71,6 +72,14 @@ const MUTATION_CALL_FN = `
   mutation call_fn($object: sysadmin_hasura_obj_exe_t_insert_input!) {
     action: insert_sysadmin_hasura_obj_exe_t(objects: [$object]) {
       returning { response }
+    }
+  }
+`;
+
+const MUTATION_INSERT_STMT_INT = `
+  mutation ins_stmt_int_t($object: fins_stmt_int_t_insert_input!) {
+    insert_fins_stmt_int_t_one(object: $object) {
+      int_id
     }
   }
 `;
@@ -194,25 +203,6 @@ function ValidationBadge({ value }: { value: string | number | null | undefined 
     <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-red-50 text-red-600 text-xs font-bold">
       {num > 0 ? "+" : ""}{Number(num).toFixed(2)}
     </span>
-  );
-}
-
-function FSelect({ value, options, onChange, placeholder, disabled, loading }: {
-  value: string;
-  options: { label: string; value: string | number }[];
-  onChange: (v: string) => void;
-  placeholder?: string;
-  disabled?: boolean;
-  loading?: boolean;
-}) {
-  return (
-    <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled || loading}
-      className="w-full px-2.5 py-1.5 text-xs text-slate-800 border border-slate-200 rounded-lg bg-white
-        focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition
-        disabled:bg-slate-50 disabled:text-slate-400">
-      <option value="">{loading ? "Loading…" : (placeholder ?? "Select…")}</option>
-      {options.map((o) => <option key={o.value} value={String(o.value)}>{o.label}</option>)}
-    </select>
   );
 }
 
@@ -617,20 +607,13 @@ export default function StmtValidationPage() {
         updated_at: now,
       };
 
-      const res = await gql(MUTATION_CALL_FN, {
-        object: {
-          user_id: userId,
-          obj_name: "fins.add_stmt_ln",
-          request: { row },
-        },
-      });
+      const res = await gql(MUTATION_INSERT_STMT_INT, { object: row });
 
-      const response = res?.action?.returning?.[0]?.response;
-      if (response?.ok === false) {
-        throw new Error(response.msg || "Add row failed.");
+      if (!res?.insert_fins_stmt_int_t_one?.int_id) {
+        throw new Error("Add row failed.");
       }
 
-      showToast("success", response?.msg || "Row added successfully.");
+      showToast("success", "Row added successfully.");
       setAddRowOpen(false);
       await loadStmtData(errorsOnly);
     } catch (e: any) {
@@ -786,7 +769,7 @@ export default function StmtValidationPage() {
         <div className="fixed inset-0 z-40 bg-black/40 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-sm font-bold text-slate-800">Add Statement Line (Tax Correction)</h3>
+              <h3 className="text-sm font-bold text-slate-800">Add Statement Line</h3>
               <button onClick={() => setAddRowOpen(false)} className="p-1 text-slate-400 hover:text-slate-600 rounded">
                 <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -809,7 +792,7 @@ export default function StmtValidationPage() {
               <div className="col-span-2">
                 <label className="block text-xs font-semibold text-slate-500 mb-1">Description *</label>
                 <textarea value={newRow.description ?? ""} onChange={(e) => setNewRow((p) => ({ ...p, description: e.target.value }))}
-                  rows={2} className="w-full px-1.5 py-1 text-xs border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-400 resize-none" />
+                  rows={2} className="w-full px-1.5 py-1 text-xs text-slate-800 border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-400 resize-none" />
               </div>
               {["deposit", "withdrawal", "balance"].map((key) => (
                 <div key={key}>
@@ -873,25 +856,25 @@ export default function StmtValidationPage() {
         <div className="flex flex-wrap items-end gap-3">
           <div className="w-36">
             <label className="block text-xs font-semibold text-slate-500 mb-1">Group <span className="text-red-500">*</span></label>
-            <FSelect value={filterGroup} options={groupOptions} loading={lovLoading}
+            <SearchSelect value={filterGroup} options={groupOptions} loading={lovLoading}
               onChange={(v) => { setFilterGroup(v); setFilterClient(""); setFilterAccount(""); setFilterDocId(""); }}
               placeholder="Select group" />
           </div>
           <div className="w-48">
             <label className="block text-xs font-semibold text-slate-500 mb-1">Client</label>
-            <FSelect value={filterClient} options={clientOptions}
+            <SearchSelect value={filterClient} options={clientOptions}
               onChange={(v) => { setFilterClient(v); setFilterAccount(""); setFilterDocId(""); }}
               disabled={!filterGroup} placeholder="All clients" />
           </div>
           <div className="w-48">
             <label className="block text-xs font-semibold text-slate-500 mb-1">Account</label>
-            <FSelect value={filterAccount} options={accountOptions}
+            <SearchSelect value={filterAccount} options={accountOptions}
               onChange={(v) => { setFilterAccount(v); setFilterDocId(""); }}
               disabled={!filterClient} placeholder="All accounts" />
           </div>
           <div className="w-56">
             <label className="block text-xs font-semibold text-slate-500 mb-1">Statement Period <span className="text-red-500">*</span></label>
-            <FSelect value={filterDocId} options={statementOptions}
+            <SearchSelect value={filterDocId} options={statementOptions}
               onChange={setFilterDocId}
               disabled={!filterGroup} placeholder="Select period" />
           </div>

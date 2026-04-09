@@ -6,6 +6,7 @@ import { gql } from "@/app/lib/gql";
 import { encrypt, decrypt } from "@/app/lib/crypto";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../../components/PageHeader";
+import SearchSelect from "@/app/components/SearchSelect";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -187,45 +188,6 @@ function LoadingCenter({ text = "Loading…" }: { text?: string }) {
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto mb-3" />
         <p className="text-slate-500 text-xs">{text}</p>
       </div>
-    </div>
-  );
-}
-
-function FSelect({
-  label,
-  value,
-  options,
-  onChange,
-  placeholder,
-  disabled,
-  loading,
-}: {
-  label: string;
-  value: string;
-  options: { label: string; value: string | number }[];
-  onChange: (v: string) => void;
-  placeholder?: string;
-  disabled?: boolean;
-  loading?: boolean;
-}) {
-  return (
-    <div className="flex flex-col gap-1">
-      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-        {label}
-      </label>
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        disabled={disabled || loading}
-        className="px-2.5 py-1.5 text-xs text-slate-800 border border-slate-200 rounded-lg bg-white
-          focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition
-          disabled:bg-slate-50 disabled:text-slate-400"
-      >
-        <option value="">{loading ? "Loading…" : (placeholder ?? `Select ${label}…`)}</option>
-        {options.map((o) => (
-          <option key={o.value} value={String(o.value)}>{o.label}</option>
-        ))}
-      </select>
     </div>
   );
 }
@@ -614,19 +576,19 @@ export default function CreditLedgerPage() {
       <PageHeader category="GST" title="Credit Ledger" sticky>
         <div className="flex items-end gap-3 flex-wrap">
           <div className="w-36">
-            <FSelect label="Group" value={fGroup} options={groupOptions}
+            <SearchSelect label="Group" value={fGroup} options={groupOptions}
               onChange={setFGroup} loading={lovLoading || clientsLoading} />
           </div>
           <div className="w-44">
-            <FSelect label="Client" value={fClient} options={clientOptions}
+            <SearchSelect label="Client" value={fClient} options={clientOptions}
               onChange={setFClient} disabled={!fGroup} loading={clientsLoading} />
           </div>
           <div className="w-44">
-            <FSelect label="GSTN" value={fGstn} options={gstnOptions}
+            <SearchSelect label="GSTN" value={fGstn} options={gstnOptions}
               onChange={setFGstn} disabled={!fClient} placeholder="Select GSTN…" />
           </div>
           <div className="w-28">
-            <FSelect label="GST Period" value={fPeriod} options={MONTH_OPTIONS}
+            <SearchSelect label="GST Period" value={fPeriod} options={MONTH_OPTIONS}
               onChange={setFPeriod} placeholder="Select…" />
           </div>
 

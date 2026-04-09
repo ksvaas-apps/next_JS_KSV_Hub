@@ -356,13 +356,14 @@ export default function FinAccountsPage() {
       await resetFormOnly();
     } catch (err: any) {
       setError(err.message || "Error processing account");
+    } finally {
       setLoading(false);
     }
   };
 
   const handleCreateAccount = async () => {
     const cleanAcctNo = normalizeAccount(accNum);
-    const userId = 1; // TODO: get from session
+    const userId = (session?.user as any)?.userId ?? null;
 
     const insertObj = {
       client_id: parseInt(client),
@@ -395,7 +396,7 @@ export default function FinAccountsPage() {
             }
           }
         }`,
-        { objects: insertObj }
+        { objects: [insertObj] }
       );
 
       if (data.insert_fins_account_t?.returning?.[0]) {
@@ -485,11 +486,10 @@ export default function FinAccountsPage() {
 
       if (Object.keys(updates).length === 0) {
         alert("No Changes to Update");
-        setLoading(false);
         return;
       }
 
-      updates.last_updated_by = 1;
+      updates.last_updated_by = (session?.user as any)?.userId ?? null;
       updates.last_updated_date = new Date().toISOString();
 
       const updateData = await gql(
@@ -645,6 +645,26 @@ export default function FinAccountsPage() {
 
   const handleConfirmContinue = async () => {
     setShowConfirmBox2(false);
+    const userId = (session?.user as any)?.userId ?? null;
+    try {
+      await gql(
+        `mutation LogWarning($objects: [sysadmin_warninglog_t_insert_input!]!) {
+          insert_sysadmin_warninglog_t(objects: $objects) { affected_rows }
+        }`,
+        {
+          objects: [{
+            ref_table:    "fins_account_t",
+            collide_id:   confirmId,
+            description:  confirmText2,
+            collide_with: confirmId,
+            approve_flag: true,
+            created_by:   userId,
+          }],
+        }
+      );
+    } catch (err: any) {
+      console.error("Warning log failed:", err.message);
+    }
     if (finAccId > 0) {
       await handleUpdateAccount();
     } else {

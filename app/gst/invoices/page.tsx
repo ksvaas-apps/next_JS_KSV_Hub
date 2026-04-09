@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
@@ -7,6 +7,7 @@ import { decrypt } from "@/app/lib/crypto";
 import { useLOV } from "@/app/hooks/useLOV";
 import LoadingCard from "@/app/components/LoadingCard";
 import PageHeader from "../../components/PageHeader";
+import SearchSelect from "@/app/components/SearchSelect";
 import SmallSpinner from "@/app/components/SmallSpinner";
 
 
@@ -21,6 +22,7 @@ const SPLIT_PAGES_OPTIONS = [
   { name: "3 Pages Per Invoice",  code: 3 },
   { name: "4 Pages Per Invoice",  code: 4 },
   { name: "5 Pages Per Invoice",  code: 5 },
+  { name: "Custom…",             code: -1 },
 ];
 
 const BILL_TYPES = [
@@ -34,7 +36,7 @@ function generateMonthOptions() {
   const now = new Date();
   for (let i = 0; i < 36; i++) {
     const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const label = `${months[d.getMonth()]}-${d.getFullYear()}`;
+    const label = `${months[d.getMonth()]}-${String(d.getFullYear()).slice(-2)}`;
     options.push({ label, value: label });
   }
   return options;
@@ -138,6 +140,14 @@ const MUTATION_UPDATE_TASK = `
   }
 `;
 
+const MUTATION_INSERT_WARNINGLOG = `
+  mutation insert_warninglog($objects: [sysadmin_warninglog_insert_input!]!) {
+    insert_sysadmin_warninglog(objects: $objects) {
+      affected_rows
+    }
+  }
+`;
+
 const CHECK_HASH_API = "/api/finance/check-invoice-upload";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -171,6 +181,9 @@ interface UploadFile {
 interface StagedFile {
   file: File;
   hash: string | null;
+  pdfPageCount?: number;
+  invoiceCount?: number;
+  originalInvoiceCount?: number;  // computed value before any manual edit
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -183,29 +196,25 @@ function nowISO(): string {
   return new Date().toISOString();
 }
 
+async function getPdfPageCount(file: File): Promise<number> {
+  try {
+    const buffer = await file.arrayBuffer();
+    const text = new TextDecoder("latin1").decode(buffer);
+    // Method 1: count individual /Type /Page entries (not /Pages parent nodes)
+    const pageTypeMatches = [...text.matchAll(/\/Type\s*\/Page(?!s)/g)];
+    if (pageTypeMatches.length > 0) return pageTypeMatches.length;
+    // Method 2: highest /Count value from the Pages tree dictionary
+    const countMatches = [...text.matchAll(/\/Count\s+(\d+)/g)];
+    if (countMatches.length > 0) return Math.max(...countMatches.map((m) => parseInt(m[1], 10)));
+    return 0;
+  } catch {
+    return 0;
+  }
+}
+
 // ─── Micro-components ─────────────────────────────────────────────────────────
 
 
-
-function FSelect({ value, options, onChange, placeholder, disabled, loading, className = "" }: {
-  value: string;
-  options: { label: string; value: string | number }[];
-  onChange: (v: string) => void;
-  placeholder?: string;
-  disabled?: boolean;
-  loading?: boolean;
-  className?: string;
-}) {
-  return (
-    <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled || loading}
-      className={`w-full px-2.5 py-1.5 text-xs text-slate-800 border border-slate-200 rounded-lg bg-white
-        focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition
-        disabled:bg-slate-50 disabled:text-slate-400 ${className}`}>
-      <option value="">{loading ? "Loading…" : (placeholder ?? "Select…")}</option>
-      {options.map((o) => <option key={o.value} value={String(o.value)}>{o.label}</option>)}
-    </select>
-  );
-}
 
 function Toggle({ on, onToggle, disabled }: { on: boolean; onToggle: () => void; disabled?: boolean }) {
   return (
@@ -248,6 +257,8 @@ function GstInvoicePage() {
   const [upCancelBill, setUpCancelBill] = useState(false);
   // staging: files being selected before queuing
   const [stageSplit, setStageSplit] = useState("0");
+  const [stageCustomSplit, setStageCustomSplit] = useState("");
+  const [editingInvCount, setEditingInvCount] = useState<{ bi: number; fi: number; val: string } | null>(null);
   const [stageFiles, setStageFiles] = useState<File[]>([]);
   const [stageDragging, setStageDragging] = useState(false);
   const stageFileInputRef = useRef<HTMLInputElement>(null);
@@ -404,8 +415,8 @@ function GstInvoicePage() {
       showToast("error", "Please select at least one file.");
       return;
     }
-    const splitNum = Number(stageSplit) || 0;
-    if (splitNum > 0 && stageFiles.length > 1) {
+    const splitPages = stageSplit === "-1" ? (Number(stageCustomSplit) || 0) : (Number(stageSplit) || 0);
+    if (splitPages > 0 && stageFiles.length > 1) {
       showToast("error", "Only one file allowed per batch when Split Pages is enabled.");
       return;
     }
@@ -414,8 +425,29 @@ function GstInvoicePage() {
     const uniqueFiles: StagedFile[] = [];
     const skippedNames: string[] = [];
 
+    // Build sets from files already sitting in the queue
+    const queuedNames = new Set<string>(
+      stagedBatches.flatMap((b) => b.files.map((sf) => sanitizeFilename(sf.file.name)))
+    );
+    const queuedHashes = new Set<string>(
+      stagedBatches.flatMap((b) =>
+        b.files.filter((sf) => sf.hash != null).map((sf) => sf.hash as string)
+      )
+    );
+    // Track names/hashes seen within the current selection to catch in-selection duplicates
+    const seenNamesThisBatch = new Set<string>();
+    const seenHashesThisBatch = new Set<string>();
+
     try {
       for (const file of stageFiles) {
+        const cleanName = sanitizeFilename(file.name);
+
+        // Check filename against queue and current selection
+        if (queuedNames.has(cleanName) || seenNamesThisBatch.has(cleanName)) {
+          skippedNames.push(file.name);
+          continue;
+        }
+
         try {
           const fd = new FormData();
           fd.append("file", file);
@@ -425,12 +457,22 @@ function GstInvoicePage() {
             : null;
 
           if (result?.status === false) {
+            // Duplicate confirmed by DB
             skippedNames.push(file.name);
           } else {
-            uniqueFiles.push({ file, hash: result?.sha256_hash ?? null });
+            const hash: string | null = result?.sha256_hash ?? null;
+            // Check hash against queue and current selection
+            if (hash && (queuedHashes.has(hash) || seenHashesThisBatch.has(hash))) {
+              skippedNames.push(file.name);
+            } else {
+              if (hash) { seenHashesThisBatch.add(hash); }
+              seenNamesThisBatch.add(cleanName);
+              uniqueFiles.push({ file, hash });
+            }
           }
         } catch {
           // Hash check failed — treat as unique (non-blocking)
+          seenNamesThisBatch.add(cleanName);
           uniqueFiles.push({ file, hash: null });
         }
       }
@@ -448,7 +490,40 @@ function GstInvoicePage() {
       return;
     }
 
-    addFilesToBatch(uniqueFiles, stageSplit);
+    // Read PDF page count and compute invoice count when split is enabled
+    const enhancedFiles: StagedFile[] = [];
+    const invalidFiles: { name: string; pages: number }[] = [];
+
+    await Promise.all(
+      uniqueFiles.map(async (sf) => {
+        if (splitPages > 0 && sf.file.name.toLowerCase().endsWith(".pdf")) {
+          const pdfPageCount = await getPdfPageCount(sf.file);
+          if (pdfPageCount > 0 && pdfPageCount % splitPages !== 0) {
+            invalidFiles.push({ name: sf.file.name, pages: pdfPageCount });
+          } else {
+            const invoiceCount = pdfPageCount > 0 ? Math.ceil(pdfPageCount / splitPages) : undefined;
+            enhancedFiles.push({ ...sf, pdfPageCount, invoiceCount, originalInvoiceCount: invoiceCount });
+          }
+        } else {
+          enhancedFiles.push(sf);
+        }
+      })
+    );
+
+    if (invalidFiles.length > 0) {
+      const details = invalidFiles
+        .map((f) => `"${f.name}" has ${f.pages} pages, which is not divisible by ${splitPages}`)
+        .join("; ");
+      showToast("error", `Split mismatch — ${details}. Please fix the pages per invoice or re-upload the correct file.`);
+      return;
+    }
+
+    if (enhancedFiles.length === 0) {
+      showToast("warning", "No valid files to add after validation.");
+      return;
+    }
+
+    addFilesToBatch(enhancedFiles, String(splitPages));
     setStageFiles([]);
     if (stageFileInputRef.current) stageFileInputRef.current.value = "";
     setRightTab("queue");
@@ -501,6 +576,7 @@ function GstInvoicePage() {
 
     const userId = (session?.user as any)?.userId ?? null;
     const recordsToInsert: any[] = [];
+    const stagedSfs: StagedFile[] = [];   // parallel to recordsToInsert — for warninglog
     const skipped: string[] = [];
 
     try {
@@ -559,11 +635,16 @@ function GstInvoicePage() {
           last_updated_by: userId,
         };
 
-        if (file.name.toLowerCase().endsWith(".pdf") && splitPagesNum > 0) {
-          record.inv_split_count = splitPagesNum;
+        if (file.name.toLowerCase().endsWith(".pdf") && splitPagesNum > 0 && sf.invoiceCount !== undefined) {
+          record.inv_split_count = sf.invoiceCount;
+        }
+
+        if (file.name.toLowerCase().endsWith(".pdf") && sf.pdfPageCount !== undefined && sf.pdfPageCount > 0) {
+          record.number_of_invoices = sf.pdfPageCount;
         }
 
         recordsToInsert.push(record);
+        stagedSfs.push(sf);
         setUploadProgress((p) => p.map((x) => x.file === progressKey ? { ...x, status: "done" } : x));
       }
 
@@ -573,7 +654,35 @@ function GstInvoicePage() {
       }
 
       // Insert all records
-      await gql(MUTATION_INSERT_UPLOADS, { objects: recordsToInsert });
+      const insertResult = await gql(MUTATION_INSERT_UPLOADS, { objects: recordsToInsert });
+      const returnedDocs: { doc_id: string; doc_name: string }[] =
+        insertResult?.insert_inv_processing_inv_up_doc_t?.returning ?? [];
+
+      // Write warninglog entries for any files whose invoice count was manually edited
+      const warnLogs: any[] = [];
+      stagedSfs.forEach((sf, idx) => {
+        if (
+          sf.originalInvoiceCount !== undefined &&
+          sf.invoiceCount !== undefined &&
+          sf.invoiceCount !== sf.originalInvoiceCount
+        ) {
+          const docId = returnedDocs[idx]?.doc_id ?? sf.file.name;
+          warnLogs.push({
+            ref_table: "inv_processing_inv_up_doc_t",
+            collide_id: String(docId),
+            description:
+              `Invoice count manually edited for "${sf.file.name}": ` +
+              `computed ${sf.originalInvoiceCount} (${sf.pdfPageCount} pages) → changed to ${sf.invoiceCount}`,
+            collide_with: String(sf.originalInvoiceCount),
+            created_by: userId ?? -1,
+          });
+        }
+      });
+      if (warnLogs.length > 0) {
+        try {
+          await gql(MUTATION_INSERT_WARNINGLOG, { objects: warnLogs });
+        } catch { /* warninglog failure is non-critical */ }
+      }
 
       // Update task if full doc
       if (upFullDoc) {
@@ -605,8 +714,9 @@ function GstInvoicePage() {
   function resetUploadForm() {
     setUpGroup(""); setUpClient(""); setUpGstnText(""); setUpGstnRegId(null);
     setUpBillType(""); setUpPeriod(""); setUpFullDoc(false); setUpCancelBill(false);
-    setStageSplit("0"); setStageFiles([]); setStagedBatches([]); setUploadProgress([]);
+    setStageSplit("0"); setStageCustomSplit(""); setStageFiles([]); setStagedBatches([]); setUploadProgress([]);
     setHashChecking(false);
+    setEditingInvCount(null);
     if (stageFileInputRef.current) stageFileInputRef.current.value = "";
     if (searchResults.length > 0) { setSearchResults([]); setSearched(false); }
   }
@@ -834,7 +944,7 @@ function GstInvoicePage() {
               <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                 Group <span className="text-red-400">*</span>
               </label>
-              <FSelect value={upGroup} options={groupOptions} loading={lovLoading}
+              <SearchSelect value={upGroup} options={groupOptions} loading={lovLoading}
                 onChange={(v) => { setUpGroup(v); setUpClient(""); setUpGstnText(""); setUpGstnRegId(null); }}
                 placeholder="Select group" />
             </div>
@@ -843,7 +953,7 @@ function GstInvoicePage() {
               <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                 Client <span className="text-red-400">*</span>
               </label>
-              <FSelect value={upClient} options={upClientOptions}
+              <SearchSelect value={upClient} options={upClientOptions}
                 onChange={(v) => { setUpClient(v); setUpGstnText(""); setUpGstnRegId(null); }}
                 disabled={!upGroup} placeholder="Select client" />
               {/* GSTN chips when client has multiple registrations */}
@@ -869,7 +979,7 @@ function GstInvoicePage() {
                 <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                   Period <span className="text-red-400">*</span>
                 </label>
-                <FSelect value={upPeriod} options={MONTH_OPTIONS}
+                <SearchSelect value={upPeriod} options={MONTH_OPTIONS}
                   onChange={setUpPeriod}
                   disabled={!upClient} placeholder="Select period" />
               </div>
@@ -877,7 +987,7 @@ function GstInvoicePage() {
                 <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                   Bill Type <span className="text-red-400">*</span>
                 </label>
-                <FSelect value={upBillType}
+                <SearchSelect value={upBillType}
                   options={BILL_TYPES}
                   onChange={setUpBillType}
                   disabled={!upClient} placeholder="Select type" />
@@ -902,11 +1012,27 @@ function GstInvoicePage() {
 
               <div>
                 <label className="block text-[10px] text-slate-400 mb-1">Split Pages <span className="text-slate-300">(PDF only)</span></label>
-                <FSelect
+                <SearchSelect
                   value={stageSplit}
                   options={SPLIT_PAGES_OPTIONS.map((o) => ({ label: o.name, value: String(o.code) }))}
-                  onChange={setStageSplit}
+                  onChange={(v) => { setStageSplit(v); if (v !== "-1") setStageCustomSplit(""); }}
                   placeholder="Select…" />
+                {stageSplit === "-1" && (
+                  <div className="mt-1.5">
+                    <input
+                      type="number"
+                      min="1"
+                      value={stageCustomSplit}
+                      onChange={(e) => setStageCustomSplit(e.target.value)}
+                      placeholder="Pages per invoice"
+                      className="w-full px-2.5 py-1.5 text-xs text-slate-800 border border-indigo-300 rounded-lg bg-white
+                        focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition
+                        placeholder:text-slate-400" />
+                    {stageCustomSplit && Number(stageCustomSplit) > 0 && (
+                      <p className="text-[10px] text-indigo-500 mt-0.5">{Number(stageCustomSplit)} pages per invoice</p>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div
@@ -947,7 +1073,8 @@ function GstInvoicePage() {
             </div>
 
             {/* Add to Queue — full-width solid button outside the Add Files box */}
-            <button type="button" onClick={() => { handleAddBatch(); }} disabled={stageFiles.length === 0 || hashChecking}
+            <button type="button" onClick={() => { handleAddBatch(); }}
+              disabled={stageFiles.length === 0 || hashChecking || (stageSplit === "-1" && (!stageCustomSplit || Number(stageCustomSplit) < 1))}
               className="w-full flex items-center justify-center gap-2 py-2 px-4 text-xs font-bold text-white
                          bg-indigo-500 hover:bg-indigo-600 disabled:bg-indigo-300 disabled:cursor-not-allowed
                          rounded-xl transition shadow-sm shadow-indigo-200">
@@ -981,9 +1108,23 @@ function GstInvoicePage() {
               {stagedBatches.length > 0 && (
                 <span className={`ml-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black
                   ${rightTab === "queue" ? "bg-white/25 text-white" : "bg-indigo-100 text-indigo-600"}`}>
-                  {stagedBatches.reduce((n, b) => n + b.files.length, 0)}
+                  {stagedBatches.reduce((n, b) => n + b.files.length, 0)} files
                 </span>
               )}
+              {stagedBatches.length > 0 && (() => {
+                const totalInv = stagedBatches.reduce((sum, b) => {
+                  const splitNum = Number(b.splitPages) || 0;
+                  return sum + (splitNum === 0
+                    ? b.files.length
+                    : b.files.reduce((s, sf) => s + (sf.invoiceCount ?? 0), 0));
+                }, 0);
+                return totalInv > 0 ? (
+                  <span className={`ml-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black
+                    ${rightTab === "queue" ? "bg-emerald-400/30 text-white" : "bg-emerald-100 text-emerald-700"}`}>
+                    {totalInv} inv
+                  </span>
+                ) : null;
+              })()}
             </button>
             <button
               onClick={() => setRightTab("browse")}
@@ -1046,11 +1187,16 @@ function GstInvoicePage() {
                 <div className="space-y-3">
                   {stagedBatches.map((batch, bi) => {
                     const splitNum = Number(batch.splitPages) || 0;
-                    const splitLabel = SPLIT_PAGES_OPTIONS.find((o) => String(o.code) === batch.splitPages)?.name ?? batch.splitPages;
-                    const invoiceCount = splitNum === 0 ? batch.files.length : batch.files.length; // 1 file per split batch
+                    const splitLabel = splitNum === 0
+                      ? "No Split"
+                      : (SPLIT_PAGES_OPTIONS.find((o) => o.code > 0 && String(o.code) === batch.splitPages)?.name
+                          ?? `${batch.splitPages} Pages Per Invoice`);
+                    const batchInvoiceTotal = splitNum === 0
+                      ? batch.files.length
+                      : batch.files.reduce((sum, sf) => sum + (sf.invoiceCount ?? 0), 0);
                     const invoiceLabel = splitNum === 0
-                      ? `${invoiceCount} invoice${invoiceCount !== 1 ? "s" : ""}`
-                      : `${batch.files.length} file${batch.files.length !== 1 ? "s" : ""} → split ${splitNum}p/inv`;
+                      ? `${batchInvoiceTotal} invoice${batchInvoiceTotal !== 1 ? "s" : ""}`
+                      : `${splitNum}p/inv → ${batchInvoiceTotal > 0 ? batchInvoiceTotal + " inv" : batch.files.length + " file(s)"}`;
                     return (
                       <div key={bi} className="rounded-xl border border-indigo-100 overflow-hidden">
                         <div className="flex items-center gap-2 px-4 py-2.5 bg-indigo-50">
@@ -1070,6 +1216,7 @@ function GstInvoicePage() {
                           {batch.files.map((sf, fi) => {
                             const key = `${bi}-${sanitizeFilename(sf.file.name)}`;
                             const prog = uploadProgress.find((p) => p.file === key);
+                            const isEditingThis = editingInvCount?.bi === bi && editingInvCount?.fi === fi;
                             return (
                               <div key={fi} className="flex items-center gap-3 px-4 py-2">
                                 <div className={`w-2 h-2 rounded-full shrink-0 ${
@@ -1079,7 +1226,65 @@ function GstInvoicePage() {
                                   : "bg-slate-300"}`} />
                                 <div className="flex-1 min-w-0">
                                   <p className="text-[11px] font-medium text-slate-700 truncate">{sf.file.name}</p>
-                                  <p className="text-[10px] text-slate-400">{(sf.file.size / 1024).toFixed(0)} KB</p>
+                                  <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                                    <span className="text-[10px] text-slate-400">{(sf.file.size / 1024).toFixed(0)} KB</span>
+                                    {sf.pdfPageCount !== undefined && sf.pdfPageCount > 0 && (
+                                      <>
+                                        <span className="text-slate-300">·</span>
+                                        <span className="text-[10px] text-slate-400">{sf.pdfPageCount} pages</span>
+                                      </>
+                                    )}
+                                    {splitNum > 0 && (
+                                      <>
+                                        <span className="text-slate-300">→</span>
+                                        {isEditingThis ? (
+                                          <input
+                                            type="number"
+                                            min="1"
+                                            autoFocus
+                                            value={editingInvCount!.val}
+                                            onChange={(e) => setEditingInvCount({ ...editingInvCount!, val: e.target.value })}
+                                            onBlur={() => {
+                                              const newCount = parseInt(editingInvCount!.val, 10);
+                                              if (newCount > 0) {
+                                                setStagedBatches((p) => p.map((b, i) => i !== bi ? b : {
+                                                  ...b,
+                                                  files: b.files.map((f, j) => j !== fi ? f : {
+                                                    ...f,
+                                                    invoiceCount: newCount,
+                                                    originalInvoiceCount: f.originalInvoiceCount ?? newCount,
+                                                  }),
+                                                }));
+                                              }
+                                              setEditingInvCount(null);
+                                            }}
+                                            onKeyDown={(e) => {
+                                              if (e.key === "Enter") { e.currentTarget.blur(); }
+                                              if (e.key === "Escape") { setEditingInvCount(null); }
+                                            }}
+                                            className="w-14 text-[10px] px-1.5 py-0.5 border border-indigo-400 rounded text-indigo-700 font-bold
+                                              focus:outline-none focus:ring-1 focus:ring-indigo-400" />
+                                        ) : (
+                                          <button type="button"
+                                            onClick={() => !uploading && setEditingInvCount({ bi, fi, val: sf.invoiceCount !== undefined ? String(sf.invoiceCount) : "" })}
+                                            title={sf.invoiceCount !== undefined ? "Click to edit invoice count" : "Page count unreadable — click to enter manually"}
+                                            className={`flex items-center gap-0.5 text-[10px] font-bold transition group/inv
+                                              ${sf.invoiceCount !== undefined
+                                                ? "text-indigo-600 hover:text-indigo-800"
+                                                : "text-amber-500 hover:text-amber-700 underline decoration-dashed"}`}>
+                                            {sf.invoiceCount !== undefined ? `${sf.invoiceCount} inv` : "? inv"}
+                                            {!uploading && (
+                                              <svg className="w-2.5 h-2.5 opacity-0 group-hover/inv:opacity-60 transition"
+                                                viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                                                <path strokeLinecap="round" strokeLinejoin="round"
+                                                  d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125" />
+                                              </svg>
+                                            )}
+                                          </button>
+                                        )}
+                                      </>
+                                    )}
+                                  </div>
                                 </div>
                                 {prog?.status === "done" && <span className="text-[10px] font-bold text-emerald-600">Done</span>}
                                 {prog?.status === "error" && <span className="text-[10px] font-bold text-red-500">Error</span>}
@@ -1116,30 +1321,30 @@ function GstInvoicePage() {
             <div className="flex flex-wrap items-end gap-3">
               <div className="w-36">
                 <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Group</label>
-                <FSelect value={srchGroup} options={groupOptions} loading={lovLoading}
+                <SearchSelect value={srchGroup} options={groupOptions} loading={lovLoading}
                   onChange={(v) => { setSrchGroup(v); setSrchClient(""); setSrchGstn(""); }}
                   placeholder="All groups" />
               </div>
               <div className="w-48">
                 <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Client</label>
-                <FSelect value={srchClient} options={srchClientOptions}
+                <SearchSelect value={srchClient} options={srchClientOptions}
                   onChange={(v) => { setSrchClient(v); setSrchGstn(""); }}
                   placeholder="All clients" />
               </div>
               <div className="w-40">
                 <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">GSTN</label>
-                <FSelect value={srchGstn} options={srchGstnOptions}
+                <SearchSelect value={srchGstn} options={srchGstnOptions}
                   onChange={setSrchGstn}
                   disabled={!srchClient} placeholder="All GSTNs" />
               </div>
               <div className="w-32">
                 <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Period</label>
-                <FSelect value={srchPeriod} options={MONTH_OPTIONS}
+                <SearchSelect value={srchPeriod} options={MONTH_OPTIONS}
                   onChange={setSrchPeriod} placeholder="All periods" />
               </div>
               <div className="w-28">
                 <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Bill Type</label>
-                <FSelect value={srchBillType}
+                <SearchSelect value={srchBillType}
                   options={BILL_TYPES}
                   onChange={setSrchBillType} placeholder="All types" />
               </div>

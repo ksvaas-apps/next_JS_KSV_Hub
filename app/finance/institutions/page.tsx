@@ -150,6 +150,7 @@ export default function FinInstitutionsPage() {
     if (Object.keys(errs).length) { setInsErrors(errs); return; }
     setInsErrors({});
     setInsSaving(true); setInsSaveErr(null);
+    const userId = (session?.user as any)?.userId ?? null;
     try {
       const obj = {
         ins_name:       insForm.ins_name,
@@ -165,7 +166,7 @@ export default function FinInstitutionsPage() {
               returning { ins_id ins_name ins_short_name ins_type_id stmt_email }
             }
           }`,
-          { objects: [obj] }
+          { objects: [{ ...obj, created_by: userId }] }
         );
         const saved: Institution = data.insert_fins_fin_ins_t.returning[0];
         setInsId(saved.ins_id);
@@ -179,7 +180,7 @@ export default function FinInstitutionsPage() {
               returning { ins_id ins_name ins_short_name ins_type_id stmt_email }
             }
           }`,
-          { InsId: insId, set: obj }
+          { InsId: insId, set: { ...obj, updated_by: userId, last_update_date: new Date().toISOString() } }
         );
         setSelectedInst(data.update_fins_fin_ins_t.returning[0]);
       }
@@ -223,6 +224,7 @@ export default function FinInstitutionsPage() {
     const code = ifscCode.trim().toUpperCase();
     if (!code || !branchName.trim()) { setIfscError("IFSC and Branch Name are required"); return; }
     setBranchSaving(true); setBranchSaveErr(null);
+    const userId = (session?.user as any)?.userId ?? null;
     try {
       await gql(
         `mutation($objects: [fins_fin_ins_branch_t_insert_input!]!) {
@@ -240,8 +242,8 @@ export default function FinInstitutionsPage() {
             ifsc_code:         code,
             branch_name:       branchName,
             address:           branchAddress,
-            created_by:        null,
-            last_updated_by:   null,
+            created_by:        userId,
+            last_updated_by:   userId,
             last_updated_date: new Date().toISOString(),
           }],
         }
