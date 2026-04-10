@@ -463,6 +463,12 @@ export default function FinAccountsPage() {
       const updates: Record<string, any> = {};
       const cleanAcctNo = normalizeAccount(accNum);
 
+      if (parseInt(finIns) !== original.ins_id) {
+        updates.ins_id = parseInt(finIns);
+      }
+      if (parseInt(client) !== original.client_id) {
+        updates.client_id = parseInt(client);
+      }
       if (parseInt(finBr) !== original.ins_branch_id) {
         updates.ins_branch_id = finBr ? parseInt(finBr) : null;
       }
