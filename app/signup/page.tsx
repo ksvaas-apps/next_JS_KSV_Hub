@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import PageHeader from "../components/PageHeader";
+import SearchSelect from "@/app/components/SearchSelect";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -550,21 +551,12 @@ function SInput({ value, onChange, type = "text", placeholder, onBlur, hasError 
 
 /* ─── SSelect ─────────────────────────────────────────────────────────────── */
 function SSelect({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: any[] }) {
-  return (
-    <select
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 transition"
-    >
-      <option value="">— Select —</option>
-      {options.map((opt: any) => {
-        const isObject = typeof opt === "object" && opt.label && opt.value;
-        const optValue = isObject ? opt.value : opt;
-        const optLabel = isObject ? opt.label : opt;
-        return <option key={optValue} value={optValue}>{optLabel}</option>;
-      })}
-    </select>
+  const normalised = options.map((opt: any) =>
+    typeof opt === "object" && opt.label && opt.value
+      ? { label: opt.label, value: String(opt.value) }
+      : { label: String(opt), value: String(opt) }
   );
+  return <SearchSelect value={value} options={normalised} onChange={onChange} />;
 }
 
 /* ─── PhotoUpload ─────────────────────────────────────────────────────────── */

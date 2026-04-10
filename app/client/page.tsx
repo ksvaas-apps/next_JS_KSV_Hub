@@ -4,6 +4,7 @@
 import { useState } from "react";
 import Image from "next/image";
 import SmallSpinner from "@/app/components/SmallSpinner";
+import SearchSelect from "@/app/components/SearchSelect";
 
 export default function ClientPage() {
   const [form, setForm] = useState({
@@ -83,16 +84,15 @@ export default function ClientPage() {
 
             <div>
               <label className="form-label">Organisation Type</label>
-              <select
-                name="orgType"
+              <SearchSelect
                 value={form.orgType}
-                onChange={handleChange}
-                className="form-input"
-              >
-                <option value="">Select option</option>
-                <option value="1">Proprietorship</option>
-                <option value="2">Partnership</option>
-              </select>
+                options={[
+                  { label: "Proprietorship", value: "1" },
+                  { label: "Partnership", value: "2" },
+                ]}
+                onChange={(v) => setForm({ ...form, orgType: v })}
+                placeholder="Select option"
+              />
             </div>
 
             <div>
@@ -121,16 +121,15 @@ export default function ClientPage() {
 
             <div>
               <label className="form-label">Group</label>
-              <select
-                name="group"
+              <SearchSelect
                 value={form.group}
-                onChange={handleChange}
-                className="form-input"
-              >
-                <option value="">Select option</option>
-                <option value="1">Group A</option>
-                <option value="2">Group B</option>
-              </select>
+                options={[
+                  { label: "Group A", value: "1" },
+                  { label: "Group B", value: "2" },
+                ]}
+                onChange={(v) => setForm({ ...form, group: v })}
+                placeholder="Select option"
+              />
             </div>
 
             <div>

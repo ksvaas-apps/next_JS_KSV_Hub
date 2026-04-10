@@ -63,3 +63,23 @@ export function formatINR(val: string | number | null | undefined): string {
     maximumFractionDigits: 2,
   }).format(n);
 }
+
+/**
+ * Returns the current date-time as a PostgreSQL-compatible timestamptz string
+ * in the local timezone, e.g. "2026-04-09 19:38:19.750000+05:30".
+ * Use this for fields like last_updated_date, last_update_date, updated_at,
+ * creation_date, created_at, etc.
+ */
+export function nowTimestamp(): string {
+  const d = new Date();
+  const pad = (n: number, len = 2) => String(n).padStart(len, "0");
+  const offset = -d.getTimezoneOffset();
+  const sign = offset >= 0 ? "+" : "-";
+  const oh = Math.floor(Math.abs(offset) / 60);
+  const om = Math.abs(offset) % 60;
+  return (
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ` +
+    `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.` +
+    `${String(d.getMilliseconds()).padStart(3, "0")}000${sign}${pad(oh)}:${pad(om)}`
+  );
+}

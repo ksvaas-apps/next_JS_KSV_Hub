@@ -6,6 +6,7 @@ import { gql } from "@/app/lib/gql";
 import { encrypt, decrypt } from "@/app/lib/crypto";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
+import { nowTimestamp } from "@/app/lib/utils";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -641,7 +642,7 @@ export default function GstReconciliationPage() {
           return;
         }
         changes.last_updated_by = (session?.user as any)?.id ?? 1;
-        changes.last_updated_at = new Date().toISOString();
+        changes.last_updated_at = nowTimestamp();
         await gql(MUTATION_UPDATE, { gst_rec_id: gstRecId, _set: changes });
         showToast("success", "GST Reconciliation record updated.");
       }

@@ -8,6 +8,8 @@ import { gql } from "@/app/lib/gql";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../../components/PageHeader";
 import SmallSpinner from "@/app/components/SmallSpinner";
+import SearchSelect from "@/app/components/SearchSelect";
+import { nowTimestamp } from "@/app/lib/utils";
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 export default function FinAccountsPage() {
@@ -50,6 +52,7 @@ export default function FinAccountsPage() {
   const [clientAccountsLoading, setClientAccountsLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [emailError, setEmailError] = useState<string | null>(null);
 
   // ===== Modal State =====
   const [showBrModal, setShowBrModal] = useState(false);
@@ -63,6 +66,7 @@ export default function FinAccountsPage() {
   // ===== Refs for event debouncing =====
   const accNumRef = useRef<NodeJS.Timeout | null>(null);
   const acctEmailRef = useRef<NodeJS.Timeout | null>(null);
+  const pendingFinBrRef = useRef<string>("");
 
   // ===== Fetch Clients for Group =====
   useEffect(() => {
@@ -141,7 +145,9 @@ export default function FinAccountsPage() {
         { insId: parseInt(finIns) }
       );
       setFinBrData(data?.fins_fin_ins_branch_t || []);
-      setFinBr("");
+      const brToSet = pendingFinBrRef.current;
+      pendingFinBrRef.current = "";
+      setFinBr(brToSet);
     } catch (err) {
       console.error("Error fetching branches:", err);
       setFinBrData([]);
@@ -298,6 +304,7 @@ export default function FinAccountsPage() {
   };
 
   const handleGetInClick = async () => {
+    if (!session?.user) { setError("Session not available. Please log in."); return; }
     setConfirmText2("");
     setMode("");
     setConfirmId("");
@@ -311,6 +318,11 @@ export default function FinAccountsPage() {
     const cleanAcctNo = normalizeAccount(accNum);
     if (!cleanAcctNo) {
       setError("Invalid Account Number");
+      return;
+    }
+
+    if (acctEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(acctEmail.trim())) {
+      setError("Statement Email is not a valid email address");
       return;
     }
 
@@ -330,9 +342,8 @@ export default function FinAccountsPage() {
             }
           }
         }`,
-        { NormAcctNo: cleanAcctNo, FinAccId: finAccId > 0 ? finAccId : null }
+        { NormAcctNo: cleanAcctNo, FinAccId: finAccId > 0 ? finAccId : -1 }
       );
-
       if (data?.fins_account_t?.length > 0) {
         // Show warning modal
         const acct = data.fins_account_t[0];
@@ -363,7 +374,7 @@ export default function FinAccountsPage() {
 
   const handleCreateAccount = async () => {
     const cleanAcctNo = normalizeAccount(accNum);
-    const userId = (session?.user as any)?.userId ?? null;
+    const userId = (session?.user as any)?.userId ?? -1;
 
     const insertObj = {
       client_id: parseInt(client),
@@ -382,9 +393,9 @@ export default function FinAccountsPage() {
       acct_email: acctEmail?.trim() || null,
       stmt_pwd: stmtPwd || null,
       created_by: userId,
-      creation_date: new Date().toISOString(),
+      creation_date: nowTimestamp(),
       last_updated_by: userId,
-      last_updated_date: new Date().toISOString(),
+      last_updated_date: nowTimestamp(),
     };
 
     try {
@@ -489,8 +500,8 @@ export default function FinAccountsPage() {
         return;
       }
 
-      updates.last_updated_by = (session?.user as any)?.userId ?? null;
-      updates.last_updated_date = new Date().toISOString();
+      updates.last_updated_by = (session?.user as any)?.userId ?? -1;
+      updates.last_updated_date = nowTimestamp();
 
       const updateData = await gql(
         `mutation UpdateAccount($AccountId: Int!, $set: fins_account_t_set_input) {
@@ -528,6 +539,7 @@ export default function FinAccountsPage() {
     setStmtEmailSub("");
     setSearchResults([]);
     setError(null);
+    setEmailError(null);
     if (client) await fetchClientAccounts();
   };
 
@@ -548,6 +560,7 @@ export default function FinAccountsPage() {
     setSearchResults([]);
     setClientAccounts([]);
     setError(null);
+    setEmailError(null);
     alert("All fields have been cleared.");
   };
 
@@ -595,6 +608,7 @@ export default function FinAccountsPage() {
   };
 
   const handleAddBranch = async () => {
+    if (!session?.user) { setError("Session not available. Please log in."); return; }
     if (!ifscCode || !branchName) {
       setError("IFSC Code and Branch Name are required");
       return;
@@ -645,21 +659,24 @@ export default function FinAccountsPage() {
 
   const handleConfirmContinue = async () => {
     setShowConfirmBox2(false);
-    const userId = (session?.user as any)?.userId ?? null;
+    if (!session?.user) return;
+    const userId = (session?.user as any)?.userId ?? -1;
+    const warnObj = {
+      ref_table:    "fins_account_t",
+      collide_id:   confirmId,
+      description:  confirmText2,
+      collide_with: confirmId,
+      approve_flag: false,
+      created_by:   userId,
+    };
     try {
       await gql(
-        `mutation LogWarning($objects: [sysadmin_warninglog_t_insert_input!]!) {
-          insert_sysadmin_warninglog_t(objects: $objects) { affected_rows }
+        `mutation LogWarning($objects: [sysadmin_warninglog_insert_input!]!) {
+          insert_sysadmin_warninglog(objects: $objects) { affected_rows }
         }`,
+
         {
-          objects: [{
-            ref_table:    "fins_account_t",
-            collide_id:   confirmId,
-            description:  confirmText2,
-            collide_with: confirmId,
-            approve_flag: true,
-            created_by:   userId,
-          }],
+          objects: [warnObj],
         }
       );
     } catch (err: any) {
@@ -776,8 +793,17 @@ export default function FinAccountsPage() {
 
               {/* Statement Email (if Bank) */}
               {showStmtEmail && (
-                <IField label="Statement Email">
-                  <IInput value={acctEmail} onChange={setAcctEmail} type="email" />
+                <IField label="Statement Email" error={emailError ?? undefined}>
+                  <IInput value={acctEmail} onChange={v => { setAcctEmail(v); if (emailError) setEmailError(null); }} type="email"
+                    hasError={!!emailError}
+                    onBlur={() => {
+                      if (acctEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(acctEmail.trim())) {
+                        setEmailError("Invalid email address");
+                      } else {
+                        setEmailError(null);
+                      }
+                    }}
+                  />
                 </IField>
               )}
 
@@ -875,8 +901,8 @@ export default function FinAccountsPage() {
                             onClick={() => {
                               setGroup(String(acc.client_t?.group_id || ""));
                               setClient(String(acc.client_id));
+                              pendingFinBrRef.current = String(acc.ins_branch_id || "");
                               setFinIns(String(acc.ins_id));
-                              setFinBr(String(acc.ins_branch_id || ""));
                               setAccType(String(acc.account_type_id));
                               setAccNum(acc.account_number);
                               setAcctEmail(acc.acct_email || "");
@@ -937,8 +963,8 @@ export default function FinAccountsPage() {
                           onClick={() => {
                             setGroup(String(result.client_t?.group_id || ""));
                             setClient(String(result.client_id));
+                            pendingFinBrRef.current = String(result.ins_branch_id || "");
                             setFinIns(String(result.ins_id));
-                            setFinBr(String(result.ins_branch_id || ""));
                             setAccType(String(result.account_type_id));
                             setAccNum(result.account_number);
                             setAcctEmail(result.acct_email || "");
@@ -1056,10 +1082,11 @@ function IField({ label, required, error, children }: {
 }
 
 // ─── IInput ───────────────────────────────────────────────────────────────────
-function IInput({ value, onChange, hasError, type = "text", disabled, placeholder, onKeyDown }: {
+function IInput({ value, onChange, hasError, type = "text", disabled, placeholder, onKeyDown, onBlur }: {
   value: string; onChange: (v: string) => void; hasError?: boolean;
   type?: string; disabled?: boolean; placeholder?: string;
   onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
+  onBlur?: () => void;
 }) {
   return (
     <input
@@ -1069,6 +1096,7 @@ function IInput({ value, onChange, hasError, type = "text", disabled, placeholde
       disabled={disabled}
       placeholder={placeholder}
       onKeyDown={onKeyDown}
+      onBlur={onBlur}
       className={`text-xs border rounded-lg px-2.5 py-1.5 w-full focus:outline-none focus:ring-2 focus:ring-indigo-400 transition
         ${disabled ? "bg-slate-50 text-slate-400 cursor-not-allowed" : "bg-white text-slate-800"}
         ${hasError ? "border-red-400" : "border-slate-200"}`}
@@ -1083,16 +1111,6 @@ function ISelect({ value, onChange, options, hasError, disabled }: {
   hasError?: boolean; disabled?: boolean;
 }) {
   return (
-    <select
-      value={value}
-      onChange={e => onChange(e.target.value)}
-      disabled={disabled}
-      className={`text-xs border rounded-lg px-2.5 py-1.5 w-full focus:outline-none focus:ring-2 focus:ring-indigo-400 transition
-        ${disabled ? "bg-slate-50 text-slate-400 cursor-not-allowed" : "bg-white text-slate-800"}
-        ${hasError ? "border-red-400" : "border-slate-200"}`}
-    >
-      <option value="" />
-      {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-    </select>
+    <SearchSelect value={value} options={options} onChange={onChange} hasError={hasError} disabled={disabled} />
   );
 }

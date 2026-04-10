@@ -6,7 +6,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { decrypt } from "@/app/lib/crypto";
-import { formatDate } from "@/app/lib/utils";
+import { formatDate, nowTimestamp } from "@/app/lib/utils";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
@@ -341,6 +341,8 @@ export default function StmtImportPage() {
   const [editingIdx, setEditingIdx] = useState<number>(-1);
   const [editOpBal, setEditOpBal] = useState("");
   const [editClBal, setEditClBal] = useState("");
+  const [editDebitTotal, setEditDebitTotal] = useState("");
+  const [editCreditTotal, setEditCreditTotal] = useState("");
   const [editSaving, setEditSaving] = useState(false);
   const [selectedRowIdx, setSelectedRowIdx] = useState<number>(-1);
   const [rowXlUploading, setRowXlUploading] = useState(false);
@@ -932,6 +934,7 @@ export default function StmtImportPage() {
               collide_id: docId,
               description: warningDescription,
               created_by: currentUserId,
+              approve_flag: false,
             }],
           }
         );
@@ -988,6 +991,7 @@ export default function StmtImportPage() {
             input_pdf_path
             input_xl_path
             client_id
+            loaded_to_interface
             ${GQL.acctRel} {
               account_number
               fin_ins_t { ins_short_name }
@@ -1024,7 +1028,7 @@ export default function StmtImportPage() {
         document_type: r[GQL.lovRel]?.value ?? "",
         stmt_frm: r.stmt_frm,
         stmt_to: r.stmt_to,
-        processed: !!r.pdf_processed,
+        processed: !!r.loaded_to_interface,
         approved_flag: !!r.approved_flag,
         op_bal: r.op_bal,
         cl_bal: r.cl_bal,
@@ -1053,12 +1057,16 @@ export default function StmtImportPage() {
     setEditingIdx(idx);
     setEditOpBal(row.op_bal?.toString() ?? "");
     setEditClBal(row.cl_bal?.toString() ?? "");
+    setEditDebitTotal(row.debit_total?.toString() ?? "");
+    setEditCreditTotal(row.credit_total?.toString() ?? "");
   };
 
   const discardEdit = () => {
     setEditingIdx(-1);
     setEditOpBal("");
     setEditClBal("");
+    setEditDebitTotal("");
+    setEditCreditTotal("");
   };
 
   const saveEdit = async (idx: number) => {
@@ -1077,14 +1085,22 @@ export default function StmtImportPage() {
           _set: {
             op_bal: editOpBal ? parseFloat(editOpBal) : null,
             cl_bal: editClBal ? parseFloat(editClBal) : null,
+            debit_total: editDebitTotal ? parseFloat(editDebitTotal) : null,
+            credit_total: editCreditTotal ? parseFloat(editCreditTotal) : null,
             last_updated_by:   currentUserId,
-            last_updated_date: new Date().toISOString(),
+            last_updated_date: nowTimestamp(),
           },
         }
       );
       const updated = stmtList.map((r, i) =>
         i === idx
-          ? { ...r, op_bal: editOpBal ? parseFloat(editOpBal) : null, cl_bal: editClBal ? parseFloat(editClBal) : null }
+          ? {
+              ...r,
+              op_bal: editOpBal ? parseFloat(editOpBal) : null,
+              cl_bal: editClBal ? parseFloat(editClBal) : null,
+              debit_total: editDebitTotal ? parseFloat(editDebitTotal) : null,
+              credit_total: editCreditTotal ? parseFloat(editCreditTotal) : null,
+            }
           : r
       );
       setStmtList(updated);
@@ -1112,8 +1128,34 @@ export default function StmtImportPage() {
         const xlCheckResult: any = xlCheckRes.ok
           ? await xlCheckRes.text().then(async (t) => JSON.parse(await decrypt(t))).catch(() => null)
           : null;
+
+        if (xlCheckResult?.status === false) {
+          const dupDocId = xlCheckResult?.statements?.[0]?.doc_id;
+          // Allow if the duplicate is the same document (re-uploading same file to same record)
+          if (!dupDocId || dupDocId !== row.doc_id) {
+            if (dupDocId) {
+              const dupData = await gql(
+                `query DupXl($doc_id: uuid!) {
+                  file_file_upload_t_by_pk(doc_id: $doc_id) {
+                    client_t { legal_name }
+                    account_t { account_number }
+                  }
+                }`,
+                { doc_id: dupDocId }
+              );
+              const clientName = dupData?.file_file_upload_t_by_pk?.client_t?.legal_name ?? "Unknown Client";
+              const acctNo = dupData?.file_file_upload_t_by_pk?.account_t?.account_number ?? "Unknown Account";
+              throw new Error(`Excel already uploaded for client "${clientName}", account ${acctNo}. Please check Doc ID: ${dupDocId}`);
+            }
+            throw new Error("This Excel file has already been uploaded (duplicate detected).");
+          }
+        }
+
         xlHash = xlCheckResult?.sha256_hash ?? null;
-      } catch {
+      } catch (err) {
+        if ((err as Error).message?.includes("already uploaded") || (err as Error).message?.includes("duplicate")) {
+          throw err;
+        }
         // hash failure is non-blocking — proceed without hash
       }
 
@@ -1546,19 +1588,37 @@ export default function StmtImportPage() {
                                   type="number"
                                   value={editOpBal}
                                   onChange={(e) => setEditOpBal(e.target.value)}
-                                  className="w-24 rounded-lg border border-indigo-300 px-2 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-200"
+                                  className="w-24 rounded-lg border border-indigo-300 px-2 py-1 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-200"
                                 />
                               ) : (
                                 <span className="font-medium text-slate-800">{formatINR(row.op_bal)}</span>
                               )}
                             </td>
                             {/* Total Debit */}
-                            <td className="px-4 py-3 whitespace-nowrap">
-                              <span className="font-medium text-red-700">{formatINR(row.debit_total)}</span>
+                            <td className="px-4 py-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                              {isEditing ? (
+                                <input
+                                  type="number"
+                                  value={editDebitTotal}
+                                  onChange={(e) => setEditDebitTotal(e.target.value)}
+                                  className="w-24 rounded-lg border border-indigo-300 px-2 py-1 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+                                />
+                              ) : (
+                                <span className="font-medium text-red-700">{formatINR(row.debit_total)}</span>
+                              )}
                             </td>
                             {/* Total Credit */}
-                            <td className="px-4 py-3 whitespace-nowrap">
-                              <span className="font-medium text-emerald-700">{formatINR(row.credit_total)}</span>
+                            <td className="px-4 py-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                              {isEditing ? (
+                                <input
+                                  type="number"
+                                  value={editCreditTotal}
+                                  onChange={(e) => setEditCreditTotal(e.target.value)}
+                                  className="w-24 rounded-lg border border-indigo-300 px-2 py-1 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+                                />
+                              ) : (
+                                <span className="font-medium text-emerald-700">{formatINR(row.credit_total)}</span>
+                              )}
                             </td>
                             {/* Closing Balance */}
                             <td className="px-4 py-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
@@ -1567,7 +1627,7 @@ export default function StmtImportPage() {
                                   type="number"
                                   value={editClBal}
                                   onChange={(e) => setEditClBal(e.target.value)}
-                                  className="w-24 rounded-lg border border-indigo-300 px-2 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-200"
+                                  className="w-24 rounded-lg border border-indigo-300 px-2 py-1 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-200"
                                 />
                               ) : (
                                 <span className="font-medium text-slate-800">{formatINR(row.cl_bal)}</span>

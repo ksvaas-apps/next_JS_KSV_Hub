@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect, useMemo } from 'react';
 import { useSecureSession as useSession } from '@/app/hooks/useSecureSession';
 import { gql } from '@/app/lib/gql';import PageHeader from '../components/PageHeader';
+import SearchSelect from '@/app/components/SearchSelect';
 // Modernized Metric Card with gradient and hover effects
 const MetricCard = ({ label, value, subtext, trend, icon }: any) => {
   const trendColor = trend > 0 ? 'from-emerald-500 to-teal-500' : 'from-orange-500 to-red-500';
@@ -44,18 +45,11 @@ const MetricCard = ({ label, value, subtext, trend, icon }: any) => {
 const FilterInput = ({ label, value, onChange, options, type = 'select' }: any) => (
   <div className="relative">
     {type === 'select' ? (
-      <select
+      <SearchSelect
         value={value}
-        onChange={onChange}
-        className="w-full px-4 py-2.5 rounded-xl border border-gray-200 bg-white text-gray-800 text-sm font-medium hover:border-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all"
-      >
-        <option value="">All {label}s</option>
-        {options.map((opt: any) => (
-          <option key={opt.value} value={opt.value}>
-            {opt.label}
-          </option>
-        ))}
-      </select>
+        options={[{ label: `All ${label}s`, value: '' }, ...options]}
+        onChange={v => onChange({ target: { value: v } })}
+      />
     ) : (
       <input
         type="text"

@@ -1,20 +1,20 @@
-"use client";
+﻿"use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { encrypt, decrypt } from "@/app/lib/crypto";
-import { formatDate } from "@/app/lib/utils";
+import { formatDate, nowTimestamp } from "@/app/lib/utils";
 import { useSearchParams } from "next/navigation";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
 
-// ─── Constants ────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Constants â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 const PDF_API = "/api/finance/extract-pdf-page-aspdf";
 
 
-// ─── Queries & Mutations ──────────────────────────────────────────────────────
+// â”€â”€â”€ Queries & Mutations â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 const QUERY_LOV = `
   query rpmt_error_lov {
@@ -103,7 +103,7 @@ const MUTATION_UPDATE_RPMT = `
   }
 `;
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Types â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 interface RpmtLovEntry {
   account_id: number;
@@ -129,7 +129,7 @@ interface ErrorRow {
   attachment_t: { attach_bkt: string | null; attach_path: string | null } | null;
 }
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 function normalizeDate(value: string | null | undefined): string | null {
@@ -141,9 +141,9 @@ function normalizeDate(value: string | null | undefined): string | null {
 }
 
 function formatINR(val: string | number | null | undefined): string {
-  if (val === null || val === undefined || val === "" || val === "NA") return "—";
+  if (val === null || val === undefined || val === "" || val === "NA") return "â€”";
   const n = parseFloat(String(val).replace(/,/g, ""));
-  if (isNaN(n)) return "—";
+  if (isNaN(n)) return "â€”";
   return new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(n);
 }
 
@@ -163,11 +163,9 @@ function toISODate(val: string | null | undefined): string {
   return val.substring(0, 10);
 }
 
-function nowISO(): string {
-  return new Date().toISOString();
-}
 
-// ─── Micro-components ─────────────────────────────────────────────────────────
+
+// â”€â”€â”€ Micro-components â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function Spinner({ text = "Loading..." }: { text?: string }) {
   return (
@@ -206,7 +204,7 @@ function FInput({ value, onChange, placeholder, type = "text", readOnly }: {
   );
 }
 
-// ─── Main Page ────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Main Page â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function RpmtErrorMgtPage() {
   const { data: session } = useSession();
@@ -261,7 +259,7 @@ function RpmtErrorMgtPage() {
     setTimeout(() => setToast(null), 3500);
   }, []);
 
-  // ── Derived LOV options ───────────────────────────────────────────
+  // â”€â”€ Derived LOV options â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const groupOptions = useMemo(() => {
     const seen = new Map<number, string>();
     lovList.forEach((s) => { if (!seen.has(s.group_id)) seen.set(s.group_id, s.group_name); });
@@ -308,7 +306,7 @@ function RpmtErrorMgtPage() {
     );
   }, [activeRows, filterText]);
 
-  // ── Effects ───────────────────────────────────────────────────────
+  // â”€â”€ Effects â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   useEffect(() => {
     fetchLov();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -348,7 +346,7 @@ function RpmtErrorMgtPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openingRow]);
 
-  // ── Fetchers ──────────────────────────────────────────────────────
+  // â”€â”€ Fetchers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   async function fetchLov() {
     setLovLoading(true);
     try {
@@ -356,11 +354,11 @@ function RpmtErrorMgtPage() {
       const raw = (data?.fins_account_t ?? []) as any[];
       const entries: RpmtLovEntry[] = raw.map((r) => ({
         account_id: r.account_id,
-        account_number: r.account_number ?? "—",
+        account_number: r.account_number ?? "â€”",
         group_id: r.client_t?.lov_t?.lov_id ?? 0,
-        group_name: r.client_t?.lov_t?.value ?? "—",
+        group_name: r.client_t?.lov_t?.value ?? "â€”",
         client_id: r.client_t?.client_id ?? 0,
-        client_name: r.client_t?.legal_name ?? "—",
+        client_name: r.client_t?.legal_name ?? "â€”",
       }));
       setLovList(entries);
     } catch (e: any) {
@@ -399,7 +397,7 @@ function RpmtErrorMgtPage() {
     }
   }
 
-  // ── PDF loading ───────────────────────────────────────────────────
+  // â”€â”€ PDF loading â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   async function loadPdfPage(row: ErrorRow) {
     if (blobUrlRef.current) { URL.revokeObjectURL(blobUrlRef.current); blobUrlRef.current = null; }
     setPdfUrl(null);
@@ -439,7 +437,7 @@ function RpmtErrorMgtPage() {
     }
   }
 
-  // ── Edit panel ────────────────────────────────────────────────────
+  // â”€â”€ Edit panel â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   function openEditPanel(row: ErrorRow, rowIndex: number) {
     setEditRow(row);
     setCurrentRowIndex(rowIndex);
@@ -462,13 +460,23 @@ function RpmtErrorMgtPage() {
     setPdfError(null);
   }
 
-  // ── Save ──────────────────────────────────────────────────────────
+  // â”€â”€ Save â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   async function handleSave(mode: "close" | "next") {
     if (!editRow) return;
+
+    // Mandatory field validation (skip when deleting)
+    if (!editDeleteFlag) {
+      if (!editDueDate) { showToast("error", "Due Date is required."); return; }
+      if (editPrincipal === "" || editPrincipal === null) { showToast("error", "Principal Amount is required."); return; }
+      if (editInterest === "" || editInterest === null) { showToast("error", "Interest Amount is required."); return; }
+      if (editInstallment === "" || editInstallment === null) { showToast("error", "Installment Amount is required."); return; }
+      if (editOutstanding === "" || editOutstanding === null) { showToast("error", "Outstanding Principal is required."); return; }
+    }
+
     setEditSaving(true);
     try {
       const userId = (session?.user as any)?.userId ?? null;
-      const now = nowISO();
+      const now = nowTimestamp();
 
       const errSet: Record<string, unknown> = { updated_by: userId, updated_at: now };
 
@@ -526,7 +534,7 @@ function RpmtErrorMgtPage() {
           try {
             await gql(MUTATION_INSERT_RPMT, { object: schedulePayload });
           } catch {
-            // Row may already exist — try update instead
+            // Row may already exist â€” try update instead
             await gql(MUTATION_UPDATE_RPMT, {
               int_id: updatedRow.int_id,
               _set: {
@@ -585,7 +593,7 @@ function RpmtErrorMgtPage() {
     closeEditPanel();
   }
 
-  // ─── Render ───────────────────────────────────────────────────────
+  // â”€â”€â”€ Render â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   const toastColors: Record<string, string> = {
     success: "bg-emerald-500 text-white",
@@ -597,7 +605,7 @@ function RpmtErrorMgtPage() {
   return (
     <div className="h-full flex flex-col overflow-hidden bg-slate-50">
 
-      {/* ── Toast ── */}
+      {/* â”€â”€ Toast â”€â”€ */}
       {toast && (
         <div className={`fixed top-4 right-4 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium ${toastColors[toast.type]}`}>
           {toast.message}
@@ -605,10 +613,10 @@ function RpmtErrorMgtPage() {
         </div>
       )}
 
-      {/* ── Header ── */}
+      {/* â”€â”€ Header â”€â”€ */}
       <PageHeader category="Finance" title="Repayment Schedule Error Management" />
 
-      {/* ── SEARCH / TABLE VIEW ── */}
+      {/* â”€â”€ SEARCH / TABLE VIEW â”€â”€ */}
       {viewMode === "search" && (
         <div className="flex flex-col flex-1 overflow-hidden">
 
@@ -656,7 +664,7 @@ function RpmtErrorMgtPage() {
                   <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5" />
                   </svg>
-                  {lovLoading ? "…" : "Refresh"}
+                  {lovLoading ? "..." : "Refresh"}
                 </button>
               </div>
 
@@ -688,9 +696,9 @@ function RpmtErrorMgtPage() {
                   <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 21h16.5M4.5 3h15M5.25 3v18m13.5-18v18M9 6.75h1.5m-1.5 3h1.5m-1.5 3h1.5m3-6H15m-1.5 3H15m-1.5 3H15M9 21v-3.375c0-.621.504-1.125 1.125-1.125h3.75c.621 0 1.125.504 1.125 1.125V21" />
                 </svg>
                 <span className="text-[11px] text-violet-700 font-semibold">{selectedAccount.client_name}</span>
-                <span className="text-slate-300">·</span>
+                <span className="text-slate-300">Â·</span>
                 <span className="text-[11px] text-violet-600">{selectedAccount.account_number}</span>
-                <span className="text-slate-300">·</span>
+                <span className="text-slate-300">Â·</span>
                 <span className="text-[11px] text-violet-500">{selectedAccount.group_name}</span>
               </div>
             )}
@@ -728,7 +736,7 @@ function RpmtErrorMgtPage() {
                       <circle cx="11" cy="11" r="8" /><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35" />
                     </svg>
                     <input type="text" value={filterText} onChange={(e) => setFilterText(e.target.value)}
-                      placeholder="Filter records…"
+                      placeholder="Filter recordsâ€¦"
                       className="pl-6 pr-6 py-1 text-[11px] border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-violet-400 focus:border-violet-400 w-44 text-slate-700 placeholder-slate-400" />
                     {filterText && (
                       <button onClick={() => setFilterText("")} className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-300 hover:text-slate-500">
@@ -800,14 +808,14 @@ function RpmtErrorMgtPage() {
                               : isBlocked ? "opacity-50 cursor-not-allowed"
                               : "cursor-pointer " + (idx % 2 === 0 ? "bg-white hover:bg-violet-50/40" : "bg-slate-50/50 hover:bg-violet-50/40")}`}>
                           <td className="px-3 py-2 text-slate-400 font-mono">{row.schedule_line_no ?? idx + 1}</td>
-                          <td className="px-3 py-2 text-slate-400 font-mono">{row.page_no ?? "—"}</td>
+                          <td className="px-3 py-2 text-slate-400 font-mono">{row.page_no ?? "â€”"}</td>
                           <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{formatDate(row.due_date)}</td>
                           <td className="px-3 py-2 text-right text-slate-700 font-mono whitespace-nowrap">{formatINR(row.principal_amount)}</td>
                           <td className="px-3 py-2 text-right text-slate-700 font-mono whitespace-nowrap">{formatINR(row.interest_amount)}</td>
                           <td className="px-3 py-2 text-right text-indigo-600 font-mono whitespace-nowrap font-medium">{formatINR(row.installment_amount)}</td>
                           <td className="px-3 py-2 text-right text-slate-700 font-mono whitespace-nowrap">{formatINR(row.outstanding_principal)}</td>
                           <td className="px-3 py-2 text-red-500 max-w-[220px] truncate text-[10px]" title={row.issue ?? ""}>
-                            {row.issue ?? "—"}
+                            {row.issue ?? "â€”"}
                           </td>
                           <td className="px-2 py-2">
                             {isOpening ? (
@@ -837,11 +845,11 @@ function RpmtErrorMgtPage() {
         </div>
       )}
 
-      {/* ── EDIT / PDF SPLIT VIEW ── */}
+      {/* â”€â”€ EDIT / PDF SPLIT VIEW â”€â”€ */}
       {viewMode === "edit" && editRow && (
         <div className="flex flex-1 overflow-hidden min-h-0">
 
-          {/* ── Left pane: Edit form ── */}
+          {/* â”€â”€ Left pane: Edit form â”€â”€ */}
           <div className="w-[420px] shrink-0 flex flex-col bg-white border-r border-slate-200 overflow-hidden">
 
             {/* Pane header */}
@@ -859,8 +867,8 @@ function RpmtErrorMgtPage() {
                   <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                 </svg>
                 <p className="text-xs font-bold text-slate-700 truncate">
-                  Line {editRow.schedule_line_no ?? "—"}
-                  <span className="text-slate-400 font-normal ml-1">· Page {editRow.page_no ?? "—"}</span>
+                  Line {editRow.schedule_line_no ?? "â€”"}
+                  <span className="text-slate-400 font-normal ml-1">Â· Page {editRow.page_no ?? "â€”"}</span>
                 </p>
               </div>
               {activeRows.length > 0 && (
@@ -903,16 +911,16 @@ function RpmtErrorMgtPage() {
                     <FInput value={editDueDate} onChange={setEditDueDate} placeholder="YYYY-MM-DD" type="date" />
                   </FField>
                   <div className="grid grid-cols-2 gap-3">
-                    <FField label="Principal Amount">
+                    <FField label="Principal Amount" required>
                       <FInput value={editPrincipal} onChange={setEditPrincipal} placeholder="0.00" />
                     </FField>
-                    <FField label="Interest Amount">
+                    <FField label="Interest Amount" required>
                       <FInput value={editInterest} onChange={setEditInterest} placeholder="0.00" />
                     </FField>
-                    <FField label="Installment Amount">
+                    <FField label="Installment Amount" required>
                       <FInput value={editInstallment} onChange={setEditInstallment} placeholder="0.00" />
                     </FField>
-                    <FField label="Outstanding Principal">
+                    <FField label="Outstanding Principal" required>
                       <FInput value={editOutstanding} onChange={setEditOutstanding} placeholder="0.00" />
                     </FField>
                   </div>
@@ -969,16 +977,16 @@ function RpmtErrorMgtPage() {
               </button>
               <button onClick={() => handleSave("close")} disabled={editSaving}
                 className="flex-1 px-3 py-1.5 text-xs font-semibold text-white bg-violet-500 hover:bg-violet-600 disabled:opacity-50 rounded-lg transition">
-                {editSaving ? "Saving…" : "Update & Close"}
+                {editSaving ? "Saving..." : "Update & Close"}
               </button>
               <button onClick={() => handleSave("next")} disabled={editSaving}
                 className="flex-1 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 rounded-lg transition">
-                {editSaving ? "…" : "Update & Next"}
+                {editSaving ? "Saving..." : "Update & Next"}
               </button>
             </div>
           </div>
 
-          {/* ── Right pane: PDF viewer ── */}
+          {/* â”€â”€ Right pane: PDF viewer â”€â”€ */}
           <div className="flex-1 flex flex-col overflow-hidden bg-slate-100">
 
             {/* PDF toolbar */}
@@ -988,11 +996,11 @@ function RpmtErrorMgtPage() {
                   <path strokeLinecap="round" strokeLinejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
                 </svg>
                 <span className="font-medium">Repayment Schedule Document</span>
-                <span className="text-slate-400">·</span>
-                <span className="font-bold text-white">Page {editRow.page_no ?? "—"}</span>
+                <span className="text-slate-400">Â·</span>
+                <span className="font-bold text-white">Page {editRow.page_no ?? "â€”"}</span>
                 {editRow.attachment_t?.attach_path && (
                   <>
-                    <span className="text-slate-400">·</span>
+                    <span className="text-slate-400">Â·</span>
                     {editRow.attachment_t.attach_bkt && (
                       <span className="text-sky-400 text-[10px] font-semibold">{editRow.attachment_t.attach_bkt}</span>
                     )}
@@ -1017,7 +1025,7 @@ function RpmtErrorMgtPage() {
               {pdfLoading && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-100 z-10 gap-3">
                   <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600" />
-                  <p className="text-sm text-slate-500 font-medium">Loading page {editRow.page_no}…</p>
+                  <p className="text-sm text-slate-500 font-medium">Loading page {editRow.page_no}â€¦</p>
                 </div>
               )}
               {!pdfLoading && pdfError && (
@@ -1058,3 +1066,5 @@ export default function RpmtErrorsPage() {
     </Suspense>
   );
 }
+
+

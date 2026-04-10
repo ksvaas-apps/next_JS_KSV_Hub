@@ -1,0 +1,1960 @@
+table_schema,table_name,column_name,data_type,character_maximum_length,is_nullable
+common,attachment_t,attachment_id,integer,,NO
+common,attachment_t,ref_table,character varying,,YES
+common,attachment_t,ref_id,integer,,YES
+common,attachment_t,attachment_type_id,integer,,YES
+common,attachment_t,attach_path,character varying,,YES
+common,attachment_t,attach_bkt,character varying,,YES
+common,attachment_t,attach_url,character varying,,YES
+common,attachment_t,removed_flag,boolean,,YES
+common,attachment_t,added_by,integer,,YES
+common,attachment_t,added_at,timestamp with time zone,,YES
+common,attachment_t,removed_by,integer,,YES
+common,attachment_t,removed_at,timestamp with time zone,,YES
+common,attachment_t,last_updated_by,integer,,YES
+common,attachment_t,last_updated_date,timestamp with time zone,,YES
+common,attachment_t,processed_count,integer,,YES
+common,attachment_t,processed,boolean,,YES
+common,attachment_t,is_processing,boolean,,YES
+common,attachment_t,processing_started_at,timestamp with time zone,,YES
+common,attachment_t,doc_hash,character varying,,YES
+common,attachment_t,approved_flag,boolean,,YES
+common,attachment_t,approved_by,integer,,YES
+common,attachment_t,approved_at,timestamp with time zone,,YES
+common,attachment_t_clone,attachment_id,integer,,NO
+common,attachment_t_clone,ref_table,character varying,,YES
+common,attachment_t_clone,ref_id,integer,,YES
+common,attachment_t_clone,attachment_type_id,integer,,YES
+common,attachment_t_clone,attach_path,character varying,,YES
+common,attachment_t_clone,attach_bkt,character varying,,YES
+common,attachment_t_clone,attach_url,character varying,,YES
+common,attachment_t_clone,removed_flag,boolean,,YES
+common,attachment_t_clone,added_by,integer,,YES
+common,attachment_t_clone,added_at,timestamp with time zone,,YES
+common,attachment_t_clone,removed_by,integer,,YES
+common,attachment_t_clone,removed_at,timestamp with time zone,,YES
+common,attachment_t_clone,last_updated_by,integer,,YES
+common,attachment_t_clone,last_updated_date,timestamp with time zone,,YES
+common,attachment_t_clone,processed_count,integer,,YES
+common,attachment_t_clone,processed,boolean,,YES
+common,attachment_t_clone,is_processing,boolean,,YES
+common,attachment_t_clone,processing_started_at,timestamp with time zone,,YES
+common,attachment_t_clone,doc_hash,character varying,,YES
+common,batch_job_t,batch_job_id,integer,,NO
+common,batch_job_t,gemini_name,character varying,,NO
+common,batch_job_t,status,character varying,20,YES
+common,batch_job_t,created_at,timestamp without time zone,,YES
+common,batch_job_t,completed_at,timestamp without time zone,,YES
+common,batch_job_t,job_for,character varying,,YES
+common,contact_t,ct_id,integer,,NO
+common,contact_t,ref_table,character varying,,YES
+common,contact_t,ref_id,integer,,YES
+common,contact_t,ct_type_id,integer,,YES
+common,contact_t,ct_person,character varying,,YES
+common,contact_t,ct_number,character varying,,YES
+common,contact_t,ct_email,character varying,,YES
+common,contact_t,primary_flag,boolean,,YES
+common,contact_t,start_date,date,,YES
+common,contact_t,end_date,date,,YES
+common,contact_t,active_flag,boolean,,YES
+common,contact_t,last_updated_date,timestamp with time zone,,YES
+common,contact_t,last_updated_by,integer,,YES
+common,contact_t,creation_date,timestamp with time zone,,YES
+common,contact_t,created_by,integer,,YES
+common,location_t,address_id,integer,,NO
+common,location_t,ref_table,character varying,,YES
+common,location_t,ref_id,integer,,YES
+common,location_t,address_type_id,integer,,YES
+common,location_t,country,character varying,,YES
+common,location_t,pincode,integer,,YES
+common,location_t,district,character varying,,YES
+common,location_t,taluk_city,character varying,,YES
+common,location_t,post,character varying,,YES
+common,location_t,street,character varying,,YES
+common,location_t,address_line_2,character varying,,YES
+common,location_t,address_line_1,character varying,,YES
+common,location_t,door_no,character varying,,YES
+common,location_t,gps_coordinates,character varying,,YES
+common,location_t,active_flag,boolean,,YES
+common,location_t,start_date,date,,YES
+common,location_t,end_date,date,,YES
+common,location_t,created_by,integer,,YES
+common,location_t,creation_date,timestamp with time zone,,YES
+common,location_t,last_updated_by,integer,,YES
+common,location_t,last_updated_date,timestamp with time zone,,YES
+common,location_t,state,character varying,,YES
+common,location_t,area_locality,character varying,,YES
+common,location_t,name,character varying,,YES
+common,location_t,aadhar_no,character varying,,YES
+common,location_t,rent_start_date,date,,YES
+common,location_t,advance_amount,numeric,,YES
+common,location_t,rent_amount,numeric,,YES
+common,location_t,address_of_the_property,character varying,,YES
+common,lov_t,lov_id,integer,,NO
+common,lov_t,field_name,character varying,,YES
+common,lov_t,value,character varying,,YES
+common,lov_t,value_desc,character varying,,YES
+common,lov_t,start_date,date,,YES
+common,lov_t,end_date,date,,YES
+common,lov_t,active_flag,boolean,,YES
+common,lov_t,created_by,integer,,YES
+common,lov_t,creation_date,timestamp with time zone,,YES
+common,lov_t,last_updated_by,integer,,YES
+common,lov_t,last_updated_date,timestamp with time zone,,YES
+common,lov_t,addl_value1,character varying,,YES
+common,missing_attachment_t,missing_id,bigint,,NO
+common,missing_attachment_t,client_id,bigint,,NO
+common,missing_attachment_t,ref_table,character varying,100,YES
+common,missing_attachment_t,ref_id,bigint,,YES
+common,missing_attachment_t,doc_typ_id,bigint,,YES
+common,missing_attachment_t,reason_id,bigint,,YES
+common,missing_attachment_t,attribute1,character varying,255,YES
+common,missing_attachment_t,attribute2,character varying,255,YES
+common,missing_attachment_t,attribute3,character varying,255,YES
+common,missing_attachment_t,attribute4,character varying,255,YES
+common,missing_attachment_t,attribute5,character varying,255,YES
+common,missing_attachment_t,active_flag,boolean,,YES
+common,missing_attachment_t,created_by,bigint,,NO
+common,missing_attachment_t,created_at,timestamp without time zone,,YES
+common,missing_attachment_t,last_updated_by,bigint,,YES
+common,missing_attachment_t,last_update_at,timestamp without time zone,,YES
+common,notice_attachment_v,attachment_id,integer,,YES
+common,notice_attachment_v,ref_table,character varying,,YES
+common,notice_attachment_v,ref_id,integer,,YES
+common,notice_attachment_v,attachment_type_id,integer,,YES
+common,notice_attachment_v,attach_path,character varying,,YES
+common,notice_attachment_v,attach_bkt,character varying,,YES
+common,notice_attachment_v,attach_url,character varying,,YES
+common,notice_attachment_v,removed_flag,boolean,,YES
+common,notice_attachment_v,added_by,integer,,YES
+common,notice_attachment_v,added_at,timestamp with time zone,,YES
+common,notice_attachment_v,removed_by,integer,,YES
+common,notice_attachment_v,removed_at,timestamp with time zone,,YES
+common,notice_attachment_v,last_updated_by,integer,,YES
+common,notice_attachment_v,last_updated_date,timestamp with time zone,,YES
+common,notice_attachment_v,processed_count,integer,,YES
+common,notice_attachment_v,processed,boolean,,YES
+common,notice_attachment_v,is_processing,boolean,,YES
+common,notice_attachment_v,processing_started_at,timestamp with time zone,,YES
+common,notice_attachment_v,doc_hash,character varying,,YES
+common,notice_attachment_v,approved_flag,boolean,,YES
+common,notice_attachment_v,approved_by,integer,,YES
+common,notice_attachment_v,approved_at,timestamp with time zone,,YES
+common,notice_t,notice_id,bigint,,NO
+common,notice_t,client_id,bigint,,YES
+common,notice_t,notice_from_id,bigint,,YES
+common,notice_t,status_id,bigint,,YES
+common,notice_t,active_flag,boolean,,NO
+common,notice_t,created_by,bigint,,YES
+common,notice_t,creation_at,timestamp without time zone,,NO
+common,notice_t,last_updated_by,bigint,,YES
+common,notice_t,last_updated_at,timestamp without time zone,,YES
+common,notice_t,description,character varying,,YES
+common,postal_pin_det_t,pin_id,integer,,NO
+common,postal_pin_det_t,pincode,integer,,YES
+common,postal_pin_det_t,state,character varying,,YES
+common,postal_pin_det_t,district,character varying,,YES
+common,postal_pin_det_t,taluk,character varying,,YES
+common,postal_pin_det_t,post,character varying,,YES
+common,postal_pin_det_t,village_locality,character varying,,YES
+common,trnx_classification_t,cls_id,integer,,NO
+common,trnx_classification_t,trnx_classification,character varying,,NO
+common,trnx_classification_t,remove_flag,boolean,,YES
+common,trnx_classification_t,created_by,integer,,NO
+common,trnx_classification_t,created_at,timestamp with time zone,,YES
+common,trnx_classification_t,last_updated_by,integer,,NO
+common,trnx_classification_t,last_updated_at,timestamp with time zone,,YES
+common,v_account_attachment,attachment_id,integer,,YES
+common,v_account_attachment,ref_table,character varying,,YES
+common,v_account_attachment,ref_id,integer,,YES
+common,v_account_attachment,attachment_type_id,integer,,YES
+common,v_account_attachment,attach_path,character varying,,YES
+common,v_account_attachment,attach_bkt,character varying,,YES
+common,v_account_attachment,attach_url,character varying,,YES
+common,v_account_attachment,removed_flag,boolean,,YES
+common,v_account_attachment,added_by,integer,,YES
+common,v_account_attachment,added_at,timestamp with time zone,,YES
+common,v_account_attachment,removed_by,integer,,YES
+common,v_account_attachment,removed_at,timestamp with time zone,,YES
+common,v_account_attachment,last_updated_by,integer,,YES
+common,v_account_attachment,last_updated_date,timestamp with time zone,,YES
+common,v_account_attachment,processed_count,integer,,YES
+common,v_account_attachment,processed,boolean,,YES
+common,v_account_attachment,is_processing,boolean,,YES
+common,v_account_attachment,processing_started_at,timestamp with time zone,,YES
+common,v_account_attachment,doc_hash,character varying,,YES
+common,v_account_attachment,approved_flag,boolean,,YES
+common,v_account_attachment,approved_by,integer,,YES
+common,v_account_attachment,approved_at,timestamp with time zone,,YES
+common,v_client_contacts,ct_id,integer,,YES
+common,v_client_contacts,client_id,integer,,YES
+common,v_client_contacts,ct_type_id,integer,,YES
+common,v_client_contacts,ct_person,character varying,,YES
+common,v_client_contacts,ct_number,character varying,,YES
+common,v_client_contacts,ct_email,character varying,,YES
+common,v_client_contacts,primary_flag,boolean,,YES
+common,v_client_contacts,start_date,date,,YES
+common,v_client_contacts,end_date,date,,YES
+common,v_client_contacts,active_flag,boolean,,YES
+common,v_client_contacts,creation_date,timestamp with time zone,,YES
+common,v_client_contacts,created_by,integer,,YES
+common,v_client_contacts,last_updated_date,timestamp with time zone,,YES
+common,v_client_contacts,last_updated_by,integer,,YES
+comms,call_logs_t,call_id,integer,,NO
+comms,call_logs_t,call_org_id,integer,,YES
+comms,call_logs_t,frm_num,character varying,,YES
+comms,call_logs_t,to_num,character varying,,YES
+comms,call_logs_t,type,integer,,YES
+comms,call_logs_t,time_stamp,timestamp with time zone,,YES
+comms,call_logs_t,duration_sec,integer,,YES
+comms,call_logs_t,ct_name,character varying,,YES
+comms,call_logs_t,ct_no_type,character varying,,YES
+comms,call_logs_t,ct_no_label,character varying,,YES
+comms,call_logs_t,call_type,character varying,,YES
+comms,call_logs_t,assigned_to,integer,,YES
+comms,call_logs_t,status_id,integer,,YES
+comms,call_logs_t,junk,boolean,,YES
+comms,call_logs_t,attribute1,character varying,,YES
+comms,call_logs_t,attribute2,character varying,,YES
+comms,call_logs_t,attribute3,character varying,,YES
+comms,call_logs_t,attribute4,character varying,,YES
+comms,call_logs_t,attribute5,character varying,,YES
+comms,call_logs_t,attribute6,character varying,,YES
+comms,call_logs_t,attribute7,character varying,,YES
+comms,call_logs_t,attribute8,character varying,,YES
+comms,call_logs_t,attribute9,character varying,,YES
+comms,call_logs_t,created_by,integer,,YES
+comms,call_logs_t,creation_date,timestamp with time zone,,YES
+comms,call_logs_t,updated_by,integer,,YES
+comms,call_logs_t,last_updated_date,timestamp with time zone,,YES
+comms,call_upts_t,call_upt_id,uuid,,NO
+comms,call_upts_t,call_id,integer,,YES
+comms,call_upts_t,body_preview,character varying,,YES
+comms,call_upts_t,body_html,character varying,,YES
+comms,call_upts_t,attribute1,character varying,,YES
+comms,call_upts_t,attribute2,character varying,,YES
+comms,call_upts_t,attribute3,character varying,,YES
+comms,call_upts_t,attribute4,character varying,,YES
+comms,call_upts_t,attribute5,character varying,,YES
+comms,call_upts_t,attribute6,character varying,,YES
+comms,call_upts_t,created_by,integer,,YES
+comms,call_upts_t,creation_date,timestamp with time zone,,YES
+comms,email_repy_upts_t,mail_upt_id,uuid,,NO
+comms,email_repy_upts_t,mail_id,integer,,YES
+comms,email_repy_upts_t,conversation_id,character varying,,YES
+comms,email_repy_upts_t,message_id,character varying,,YES
+comms,email_repy_upts_t,body_preview,character varying,,YES
+comms,email_repy_upts_t,body_html,character varying,,YES
+comms,email_repy_upts_t,has_attachments,boolean,,YES
+comms,email_repy_upts_t,sender,character varying,,YES
+comms,email_repy_upts_t,recipients,character varying,,YES
+comms,email_repy_upts_t,received_at,timestamp with time zone,,YES
+comms,email_repy_upts_t,attribute1,character varying,,YES
+comms,email_repy_upts_t,attribute2,character varying,,YES
+comms,email_repy_upts_t,attribute3,character varying,,YES
+comms,email_repy_upts_t,attribute4,character varying,,YES
+comms,email_repy_upts_t,attribute5,character varying,,YES
+comms,email_repy_upts_t,attribute6,character varying,,YES
+comms,email_repy_upts_t,created_by,integer,,YES
+comms,email_repy_upts_t,creation_date,timestamp with time zone,,YES
+comms,emails_t,id,integer,,NO
+comms,emails_t,message_id,character varying,,YES
+comms,emails_t,conversation_id,character varying,,NO
+comms,emails_t,subject,character varying,,YES
+comms,emails_t,body_preview,character varying,,YES
+comms,emails_t,body_html,character varying,,YES
+comms,emails_t,sender,character varying,,YES
+comms,emails_t,recipients,character varying,,YES
+comms,emails_t,has_attachments,boolean,,YES
+comms,emails_t,received_at,timestamp with time zone,,YES
+comms,emails_t,assigned_to,integer,,YES
+comms,emails_t,status_id,integer,,YES
+comms,emails_t,junk,boolean,,YES
+comms,emails_t,reason,character varying,,YES
+comms,emails_t,created_by,integer,,YES
+comms,emails_t,created_at,timestamp with time zone,,YES
+comms,emails_t,updated_by,integer,,YES
+comms,emails_t,updated_at,timestamp with time zone,,YES
+comms,message_info,id,uuid,,NO
+comms,message_info,client_id,integer,,YES
+comms,message_info,recipient,character varying,,YES
+comms,message_info,message,text,,YES
+comms,message_info,document_bucket,character varying,,YES
+comms,message_info,document_path,character varying,,YES
+comms,message_info,added_by,character varying,,YES
+comms,message_info,added_at,timestamp without time zone,,YES
+comms,message_info,message_type,character varying,,YES
+comms,message_info,proccesed_count,integer,,YES
+comms,message_info,is_sent,boolean,,YES
+comms,message_info,sent_at,timestamp without time zone,,YES
+comms,message_template,id,uuid,,NO
+comms,message_template,service_type,integer,,YES
+comms,message_template,service_subtype,character varying,,YES
+comms,message_template,message_template,text,,YES
+comms,message_template,variable_names,jsonb,,YES
+comms,message_template,language,character varying,,YES
+comms,sent_emails,mail_sent_id,uuid,,NO
+comms,sent_emails,to_mail,character varying,,YES
+comms,sent_emails,subject,character varying,,YES
+comms,sent_emails,body,character varying,,YES
+comms,sent_emails,attachments,character varying,,YES
+comms,sent_emails,sent_at,timestamp with time zone,,YES
+comms,website_query,id,integer,,NO
+comms,website_query,name,character varying,100,NO
+comms,website_query,email,character varying,120,NO
+comms,website_query,subject,character varying,200,NO
+comms,website_query,message,text,,NO
+comms,website_query,submitted_at,timestamp without time zone,,YES
+comms,what_docs_v,attachment_id,integer,,YES
+comms,what_docs_v,ref_table,character varying,,YES
+comms,what_docs_v,ref_id,integer,,YES
+comms,what_docs_v,attachment_type_id,integer,,YES
+comms,what_docs_v,attach_path,character varying,,YES
+comms,what_docs_v,attach_bkt,character varying,,YES
+comms,what_docs_v,attach_url,character varying,,YES
+comms,what_docs_v,removed_flag,boolean,,YES
+comms,what_docs_v,added_by,integer,,YES
+comms,what_docs_v,added_at,timestamp with time zone,,YES
+comms,what_docs_v,removed_by,integer,,YES
+comms,what_docs_v,removed_at,timestamp with time zone,,YES
+comms,what_docs_v,last_updated_by,integer,,YES
+comms,what_docs_v,last_updated_date,timestamp with time zone,,YES
+comms,whatsapp_messages_t,message_id,bigint,,NO
+comms,whatsapp_messages_t,client_id,integer,,YES
+comms,whatsapp_messages_t,number,character varying,20,NO
+comms,whatsapp_messages_t,message_date,timestamp without time zone,,NO
+comms,whatsapp_messages_t,message,text,,YES
+comms,whatsapp_messages_t,group_id,integer,,YES
+comms,whatsapp_messages_t,status_id,integer,,YES
+comms,whatsapp_messages_t,attribute3,text,,YES
+comms,whatsapp_messages_t,attribute4,text,,YES
+comms,whatsapp_messages_t,attribute5,text,,YES
+comms,whatsapp_messages_t,attribute6,text,,YES
+comms,whatsapp_messages_t,attribute7,text,,YES
+comms,whatsapp_messages_t,created_by,integer,,YES
+comms,whatsapp_messages_t,created_at,timestamp without time zone,,YES
+comms,whatsapp_messages_t,last_updated_by,integer,,YES
+comms,whatsapp_messages_t,last_updated_at,timestamp without time zone,,YES
+file,doc_line_t,doc_id,integer,,NO
+file,doc_line_t,rec_id,integer,,NO
+file,doc_line_t,doc_type,integer,,NO
+file,doc_line_t,doc_name,text,,NO
+file,doc_line_t,attribute1,text,,YES
+file,doc_line_t,attribute2,text,,YES
+file,doc_line_t,active_flag,boolean,,YES
+file,doc_line_t,created_by,integer,,YES
+file,doc_line_t,created_at,timestamp without time zone,,YES
+file,doc_line_t,last_updated_by,integer,,YES
+file,doc_line_t,last_updated_at,timestamp without time zone,,YES
+file,doc_record_t,rec_id,integer,,NO
+file,doc_record_t,client_id,integer,,NO
+file,doc_record_t,delivery_date,date,,NO
+file,doc_record_t,mode_id,integer,,NO
+file,doc_record_t,mode_details,text,,YES
+file,doc_record_t,handled_by,integer,,YES
+file,doc_record_t,delivery_status_id,integer,,YES
+file,doc_record_t,remarks,text,,YES
+file,doc_record_t,created_by,integer,,YES
+file,doc_record_t,created_at,timestamp without time zone,,YES
+file,doc_record_t,last_updated_by,integer,,YES
+file,doc_record_t,last_updated_at,timestamp without time zone,,YES
+file,doc_record_t,group_id,integer,,NO
+file,file_upload_t,doc_id,uuid,,NO
+file,file_upload_t,client_id,integer,,YES
+file,file_upload_t,ins_id,integer,,YES
+file,file_upload_t,stmt_typ_id,integer,,YES
+file,file_upload_t,document_typ_id,integer,,YES
+file,file_upload_t,account_id,integer,,YES
+file,file_upload_t,fin_year,character varying,,YES
+file,file_upload_t,stmt_frm,date,,YES
+file,file_upload_t,stmt_to,date,,YES
+file,file_upload_t,input_bucket,character varying,,YES
+file,file_upload_t,input_pdf_path,character varying,,YES
+file,file_upload_t,input_xl_path,character varying,,YES
+file,file_upload_t,op_bal,numeric,,YES
+file,file_upload_t,debit_total,numeric,,YES
+file,file_upload_t,credit_total,numeric,,YES
+file,file_upload_t,cl_bal,numeric,,YES
+file,file_upload_t,dr_count,integer,,YES
+file,file_upload_t,cr_count,integer,,YES
+file,file_upload_t,sort_order,character varying,,YES
+file,file_upload_t,interface_processed,boolean,,YES
+file,file_upload_t,loaded_to_interface,boolean,,YES
+file,file_upload_t,processed_count,integer,,YES
+file,file_upload_t,created_by,integer,,YES
+file,file_upload_t,creation_date,timestamp with time zone,,YES
+file,file_upload_t,last_updated_by,integer,,YES
+file,file_upload_t,last_updated_date,timestamp with time zone,,YES
+file,file_upload_t,pdf_processed,boolean,,YES
+file,file_upload_t,approved_flag,boolean,,YES
+file,file_upload_t,approved_by,integer,,YES
+file,file_upload_t,approved_at,timestamp with time zone,,YES
+file,file_upload_t,pdf_hash,character varying,,YES
+file,file_upload_t,xl_hash,character varying,,YES
+file,file_upload_t,processing_status,character varying,,YES
+file,file_upload_t,batch_job_id,integer,,YES
+file,file_upload_t,number_of_pages,integer,,YES
+file,file_upload_t,processing_error,text,,YES
+file,file_upload_t,instant_processing,boolean,,YES
+fins,account_t,account_id,integer,,NO
+fins,account_t,client_id,integer,,YES
+fins,account_t,ins_id,integer,,YES
+fins,account_t,ins_branch_id,integer,,YES
+fins,account_t,account_type_id,integer,,YES
+fins,account_t,account_number,character varying,,YES
+fins,account_t,acct_email,character varying,,YES
+fins,account_t,stmt_pwd,character varying,,YES
+fins,account_t,start_date,date,,YES
+fins,account_t,end_date,date,,YES
+fins,account_t,active_flag,boolean,,YES
+fins,account_t,created_by,integer,,YES
+fins,account_t,creation_date,timestamp with time zone,,YES
+fins,account_t,last_updated_by,integer,,YES
+fins,account_t,last_updated_date,timestamp with time zone,,YES
+fins,account_t,cv_loan_typ,integer,,YES
+fins,account_t,vehicle_id,character varying,,YES
+fins,account_t,od_cc_limit,numeric,,YES
+fins,account_t,stmt_mail_sub,character varying,,YES
+fins,account_t,normalized_account_number,character varying,,YES
+fins,account_t_bkp161225,account_id,integer,,YES
+fins,account_t_bkp161225,client_id,integer,,YES
+fins,account_t_bkp161225,ins_id,integer,,YES
+fins,account_t_bkp161225,ins_branch_id,integer,,YES
+fins,account_t_bkp161225,account_type_id,integer,,YES
+fins,account_t_bkp161225,account_number,character varying,,YES
+fins,account_t_bkp161225,acct_email,character varying,,YES
+fins,account_t_bkp161225,stmt_pwd,character varying,,YES
+fins,account_t_bkp161225,start_date,date,,YES
+fins,account_t_bkp161225,end_date,date,,YES
+fins,account_t_bkp161225,active_flag,boolean,,YES
+fins,account_t_bkp161225,created_by,integer,,YES
+fins,account_t_bkp161225,creation_date,timestamp with time zone,,YES
+fins,account_t_bkp161225,last_updated_by,integer,,YES
+fins,account_t_bkp161225,last_updated_date,timestamp with time zone,,YES
+fins,account_t_bkp161225,cv_loan_typ,integer,,YES
+fins,account_t_bkp161225,vehicle_id,character varying,,YES
+fins,account_t_bkp161225,od_cc_limit,numeric,,YES
+fins,account_t_bkp161225,stmt_mail_sub,character varying,,YES
+fins,bank_stmt_analysiis,ins_short_name,character varying,,YES
+fins,bank_stmt_analysiis,description,character varying,,YES
+fins,bank_stmt_analysiis,type,text,,YES
+fins,complex_rules_t,rule_id,uuid,,NO
+fins,complex_rules_t,category,character varying,100,YES
+fins,complex_rules_t,function_name,character varying,255,NO
+fins,complex_rules_t,description,text,,YES
+fins,complex_rules_t,params,jsonb,,YES
+fins,complex_rules_t,remove_flag,boolean,,NO
+fins,complex_rules_t,created_by,integer,,YES
+fins,complex_rules_t,created_at,timestamp without time zone,,YES
+fins,complex_rules_t,last_updated_by,integer,,YES
+fins,complex_rules_t,last_updated_at,timestamp without time zone,,YES
+fins,fin_ins_branch_t,ins_branch_id,integer,,NO
+fins,fin_ins_branch_t,ins_id,integer,,YES
+fins,fin_ins_branch_t,branch_name,character varying,,YES
+fins,fin_ins_branch_t,ifsc_code,character varying,,YES
+fins,fin_ins_branch_t,address,character varying,,YES
+fins,fin_ins_branch_t,start_date,date,,YES
+fins,fin_ins_branch_t,end_date,date,,YES
+fins,fin_ins_branch_t,active_flag,boolean,,YES
+fins,fin_ins_branch_t,created_by,integer,,YES
+fins,fin_ins_branch_t,creation_date,timestamp with time zone,,YES
+fins,fin_ins_branch_t,last_updated_by,integer,,YES
+fins,fin_ins_branch_t,last_updated_date,timestamp with time zone,,YES
+fins,fin_ins_t,ins_id,integer,,NO
+fins,fin_ins_t,ins_name,character varying,,YES
+fins,fin_ins_t,ins_type_id,integer,,YES
+fins,fin_ins_t,stmt_email,character varying,,YES
+fins,fin_ins_t,start_date,date,,YES
+fins,fin_ins_t,end_date,date,,YES
+fins,fin_ins_t,active_flag,boolean,,YES
+fins,fin_ins_t,created_by,integer,,YES
+fins,fin_ins_t,creation_date,timestamp with time zone,,YES
+fins,fin_ins_t,last_updated_by,integer,,YES
+fins,fin_ins_t,last_updated_date,timestamp with time zone,,YES
+fins,fin_ins_t,ins_short_name,character varying,,YES
+fins,loan_collateral_t,map_id,integer,,NO
+fins,loan_collateral_t,account_id,integer,,NO
+fins,loan_collateral_t,asset_id,integer,,NO
+fins,loan_collateral_t,attribute1,character varying,255,YES
+fins,loan_collateral_t,attribute2,character varying,255,YES
+fins,loan_collateral_t,attribute3,character varying,255,YES
+fins,loan_collateral_t,attribute4,character varying,255,YES
+fins,loan_collateral_t,attribute5,character varying,255,YES
+fins,loan_collateral_t,active_flag,boolean,,NO
+fins,loan_collateral_t,created_by,integer,,YES
+fins,loan_collateral_t,created_at,timestamp without time zone,,NO
+fins,loan_collateral_t,last_updated_by,integer,,YES
+fins,loan_collateral_t,last_updated_at,timestamp without time zone,,YES
+fins,loan_stmt_error_t,int_id,uuid,,NO
+fins,loan_stmt_error_t,doc_id,uuid,,YES
+fins,loan_stmt_error_t,page_no,integer,,YES
+fins,loan_stmt_error_t,stmt_line_no,integer,,YES
+fins,loan_stmt_error_t,trx_date,character varying,,YES
+fins,loan_stmt_error_t,value_date,character varying,,YES
+fins,loan_stmt_error_t,description,character varying,,YES
+fins,loan_stmt_error_t,ref_no_org,character varying,,YES
+fins,loan_stmt_error_t,deposit,character varying,,YES
+fins,loan_stmt_error_t,withdrawal,character varying,,YES
+fins,loan_stmt_error_t,balance,character varying,,YES
+fins,loan_stmt_error_t,corrected_flag,boolean,,YES
+fins,loan_stmt_error_t,created_by,integer,,YES
+fins,loan_stmt_error_t,created_at,timestamp without time zone,,YES
+fins,loan_stmt_error_t,updated_by,integer,,YES
+fins,loan_stmt_error_t,updated_at,timestamp without time zone,,YES
+fins,loan_stmt_int_t,int_id,uuid,,NO
+fins,loan_stmt_int_t,doc_id,uuid,,YES
+fins,loan_stmt_int_t,page_no,integer,,YES
+fins,loan_stmt_int_t,stmt_line_no,integer,,YES
+fins,loan_stmt_int_t,trx_date,character varying,,YES
+fins,loan_stmt_int_t,value_date,character varying,,YES
+fins,loan_stmt_int_t,description,character varying,,YES
+fins,loan_stmt_int_t,ref_no_org,character varying,,YES
+fins,loan_stmt_int_t,deposit,double precision,,YES
+fins,loan_stmt_int_t,withdrawal,double precision,,YES
+fins,loan_stmt_int_t,balance,double precision,,YES
+fins,loan_stmt_int_t,created_by,integer,,YES
+fins,loan_stmt_int_t,created_at,timestamp without time zone,,YES
+fins,loan_stmt_int_t,updated_by,integer,,YES
+fins,loan_stmt_int_t,updated_at,timestamp without time zone,,YES
+fins,pattern_identifier_t,pattern_id,uuid,,NO
+fins,pattern_identifier_t,order,integer,,NO
+fins,pattern_identifier_t,bank_name,character varying,100,YES
+fins,pattern_identifier_t,payment_type,character varying,50,YES
+fins,pattern_identifier_t,begins_with,text,,YES
+fins,pattern_identifier_t,ends_with,text,,YES
+fins,pattern_identifier_t,contains,text,,YES
+fins,pattern_identifier_t,does_not_contain,text,,YES
+fins,pattern_identifier_t,less_than_value,integer,,YES
+fins,pattern_identifier_t,parsing_required,boolean,,YES
+fins,pattern_identifier_t,remarks,text,,YES
+fins,pattern_identifier_t,classification,character varying,,YES
+fins,pattern_identifier_t,attribute_1,text,,YES
+fins,pattern_identifier_t,attribute_2,text,,YES
+fins,pattern_identifier_t,remove_flag,boolean,,NO
+fins,pattern_identifier_t,created_by,integer,,YES
+fins,pattern_identifier_t,created_at,timestamp without time zone,,YES
+fins,pattern_identifier_t,last_updated_by,integer,,YES
+fins,pattern_identifier_t,last_updated_at,timestamp without time zone,,YES
+fins,rpmt_schedule_error_t,int_id,uuid,,NO
+fins,rpmt_schedule_error_t,attachment_id,integer,,YES
+fins,rpmt_schedule_error_t,page_no,integer,,YES
+fins,rpmt_schedule_error_t,schedule_line_no,integer,,YES
+fins,rpmt_schedule_error_t,due_date,character varying,,YES
+fins,rpmt_schedule_error_t,installment_amount,character varying,,YES
+fins,rpmt_schedule_error_t,principal_amount,character varying,,YES
+fins,rpmt_schedule_error_t,interest_amount,character varying,,YES
+fins,rpmt_schedule_error_t,outstanding_principal,character varying,,YES
+fins,rpmt_schedule_error_t,issue,character varying,,YES
+fins,rpmt_schedule_error_t,corrected_flag,boolean,,YES
+fins,rpmt_schedule_error_t,created_by,integer,,YES
+fins,rpmt_schedule_error_t,created_at,timestamp without time zone,,YES
+fins,rpmt_schedule_error_t,updated_by,integer,,YES
+fins,rpmt_schedule_error_t,updated_at,timestamp without time zone,,YES
+fins,rpmt_schedule_error_t,delete_flag,boolean,,YES
+fins,rpmt_schedule_t,int_id,uuid,,NO
+fins,rpmt_schedule_t,attachment_id,integer,,YES
+fins,rpmt_schedule_t,page_no,integer,,YES
+fins,rpmt_schedule_t,schedule_line_no,integer,,YES
+fins,rpmt_schedule_t,due_date,date,,YES
+fins,rpmt_schedule_t,installment_amount,double precision,,YES
+fins,rpmt_schedule_t,principal_amount,double precision,,YES
+fins,rpmt_schedule_t,interest_amount,double precision,,YES
+fins,rpmt_schedule_t,outstanding_principal,double precision,,YES
+fins,rpmt_schedule_t,created_by,integer,,YES
+fins,rpmt_schedule_t,created_at,timestamp without time zone,,YES
+fins,rpmt_schedule_t,updated_by,integer,,YES
+fins,rpmt_schedule_t,updated_at,timestamp without time zone,,YES
+fins,rpmt_schedule_t,delete_flag,boolean,,YES
+fins,rpmt_schedule_val_v,int_id,uuid,,YES
+fins,rpmt_schedule_val_v,attachment_id,integer,,YES
+fins,rpmt_schedule_val_v,page_no,integer,,YES
+fins,rpmt_schedule_val_v,schedule_line_no,integer,,YES
+fins,rpmt_schedule_val_v,due_date,date,,YES
+fins,rpmt_schedule_val_v,installment_amount,double precision,,YES
+fins,rpmt_schedule_val_v,principal_amount,double precision,,YES
+fins,rpmt_schedule_val_v,interest_amount,double precision,,YES
+fins,rpmt_schedule_val_v,outstanding_principal,double precision,,YES
+fins,rpmt_schedule_val_v,delete_flag,boolean,,YES
+fins,rpmt_schedule_val_v,installment_validation,double precision,,YES
+fins,rpmt_schedule_val_v,outstanding_validation,double precision,,YES
+fins,rpmt_schedule_val_v,sequence_gap,integer,,YES
+fins,rules_values_t,value_id,uuid,,NO
+fins,rules_values_t,field_name,text,,YES
+fins,rules_values_t,delimiter1,text,,YES
+fins,rules_values_t,delimiter2,text,,YES
+fins,rules_values_t,start_delimiter1_index,text,,YES
+fins,rules_values_t,end_delimiter1_index,text,,YES
+fins,rules_values_t,start_delimiter2_index,text,,YES
+fins,rules_values_t,end_delimiter2_index,text,,YES
+fins,rules_values_t,description,text,,YES
+fins,rules_values_t,complex_rule_id,uuid,,YES
+fins,rules_values_t,pattern_id,uuid,,NO
+fins,rules_values_t,attribute_2,text,,YES
+fins,rules_values_t,remove_flag,boolean,,NO
+fins,rules_values_t,created_by,integer,,YES
+fins,rules_values_t,created_at,timestamp without time zone,,YES
+fins,rules_values_t,last_updated_by,integer,,YES
+fins,rules_values_t,last_updated_at,timestamp without time zone,,YES
+fins,statements_t,stmt_id,uuid,,NO
+fins,statements_t,account_id,integer,,YES
+fins,statements_t,fin_year,character varying,,YES
+fins,statements_t,stmt_frm,date,,YES
+fins,statements_t,stmt_to,date,,YES
+fins,statements_t,op_bal,numeric,,YES
+fins,statements_t,total_debit,numeric,,YES
+fins,statements_t,total_credit,numeric,,YES
+fins,statements_t,cl_bal,numeric,,YES
+fins,statements_t,dr_count,integer,,YES
+fins,statements_t,cr_count,integer,,YES
+fins,statements_t,processed_flag,boolean,,YES
+fins,statements_t,file_doc_id,uuid,,YES
+fins,statements_t,attribute1,ARRAY,,YES
+fins,statements_t,ins_short_name,character varying,,YES
+fins,statements_t,attribute3,character varying,,YES
+fins,statements_t,attribute4,character varying,,YES
+fins,statements_t,attribute5,character varying,,YES
+fins,statements_t,attribute6,character varying,,YES
+fins,statements_t,attribute7,character varying,,YES
+fins,statements_t,attribute8,character varying,,YES
+fins,statements_t,attribute9,character varying,,YES
+fins,statements_t,created_by,integer,,YES
+fins,statements_t,creation_date,timestamp with time zone,,YES
+fins,statements_t,last_updated_by,integer,,YES
+fins,statements_t,last_updated_date,timestamp with time zone,,YES
+fins,statements_t,narration_processed,boolean,,YES
+fins,stmt_conver_err_t_jsr,int_id,uuid,,YES
+fins,stmt_conver_err_t_jsr,doc_id,uuid,,YES
+fins,stmt_conver_err_t_jsr,page_no,integer,,YES
+fins,stmt_conver_err_t_jsr,stmt_line_no,integer,,YES
+fins,stmt_conver_err_t_jsr,trx_date,character varying,,YES
+fins,stmt_conver_err_t_jsr,value_date,character varying,,YES
+fins,stmt_conver_err_t_jsr,description,character varying,,YES
+fins,stmt_conver_err_t_jsr,ref_no_org,character varying,,YES
+fins,stmt_conver_err_t_jsr,deposit,character varying,,YES
+fins,stmt_conver_err_t_jsr,withdrawal,character varying,,YES
+fins,stmt_conver_err_t_jsr,balance,character varying,,YES
+fins,stmt_conver_err_t_jsr,created_by,integer,,YES
+fins,stmt_conver_err_t_jsr,created_at,timestamp without time zone,,YES
+fins,stmt_conver_err_t_jsr,updated_by,integer,,YES
+fins,stmt_conver_err_t_jsr,updated_at,timestamp without time zone,,YES
+fins,stmt_conver_err_t_jsr,corrected_flag,boolean,,YES
+fins,stmt_conver_err_t_jsr,deleted_flag,boolean,,YES
+fins,stmt_conversion_error_t,int_id,uuid,,NO
+fins,stmt_conversion_error_t,doc_id,uuid,,YES
+fins,stmt_conversion_error_t,page_no,integer,,YES
+fins,stmt_conversion_error_t,stmt_line_no,integer,,YES
+fins,stmt_conversion_error_t,trx_date,character varying,,YES
+fins,stmt_conversion_error_t,value_date,character varying,,YES
+fins,stmt_conversion_error_t,description,character varying,,YES
+fins,stmt_conversion_error_t,ref_no_org,character varying,,YES
+fins,stmt_conversion_error_t,deposit,character varying,,YES
+fins,stmt_conversion_error_t,withdrawal,character varying,,YES
+fins,stmt_conversion_error_t,balance,character varying,,YES
+fins,stmt_conversion_error_t,created_by,integer,,YES
+fins,stmt_conversion_error_t,created_at,timestamp without time zone,,YES
+fins,stmt_conversion_error_t,updated_by,integer,,YES
+fins,stmt_conversion_error_t,updated_at,timestamp without time zone,,YES
+fins,stmt_conversion_error_t,corrected_flag,boolean,,YES
+fins,stmt_conversion_error_t,deleted_flag,boolean,,YES
+fins,stmt_int_bkp,int_id,uuid,,YES
+fins,stmt_int_bkp,doc_id,uuid,,YES
+fins,stmt_int_bkp,page_no,integer,,YES
+fins,stmt_int_bkp,stmt_line_no,integer,,YES
+fins,stmt_int_bkp,trx_date,character varying,,YES
+fins,stmt_int_bkp,value_date,character varying,,YES
+fins,stmt_int_bkp,description,character varying,,YES
+fins,stmt_int_bkp,ref_no_org,character varying,,YES
+fins,stmt_int_bkp,deposit,numeric,,YES
+fins,stmt_int_bkp,withdrawal,numeric,,YES
+fins,stmt_int_bkp,balance,numeric,,YES
+fins,stmt_int_bkp,created_by,character varying,,YES
+fins,stmt_int_bkp,created_at,timestamp without time zone,,YES
+fins,stmt_int_bkp,updated_by,character varying,,YES
+fins,stmt_int_bkp,updated_at,timestamp without time zone,,YES
+fins,stmt_int_bkp,deleted_flag,boolean,,YES
+fins,stmt_int_t,int_id,uuid,,NO
+fins,stmt_int_t,doc_id,uuid,,YES
+fins,stmt_int_t,page_no,integer,,YES
+fins,stmt_int_t,stmt_line_no,integer,,YES
+fins,stmt_int_t,trx_date,date,,YES
+fins,stmt_int_t,value_date,date,,YES
+fins,stmt_int_t,description,character varying,,YES
+fins,stmt_int_t,ref_no_org,character varying,,YES
+fins,stmt_int_t,deposit,numeric,,YES
+fins,stmt_int_t,withdrawal,numeric,,YES
+fins,stmt_int_t,balance,numeric,,YES
+fins,stmt_int_t,created_by,integer,,YES
+fins,stmt_int_t,created_at,timestamp without time zone,,YES
+fins,stmt_int_t,updated_by,integer,,YES
+fins,stmt_int_t,updated_at,timestamp without time zone,,YES
+fins,stmt_int_t,deleted_flag,boolean,,YES
+fins,stmt_int_t_bkp_dt_upt,int_id,uuid,,YES
+fins,stmt_int_t_bkp_dt_upt,doc_id,uuid,,YES
+fins,stmt_int_t_bkp_dt_upt,page_no,integer,,YES
+fins,stmt_int_t_bkp_dt_upt,stmt_line_no,integer,,YES
+fins,stmt_int_t_bkp_dt_upt,trx_date,date,,YES
+fins,stmt_int_t_bkp_dt_upt,value_date,date,,YES
+fins,stmt_int_t_bkp_dt_upt,description,character varying,,YES
+fins,stmt_int_t_bkp_dt_upt,ref_no_org,character varying,,YES
+fins,stmt_int_t_bkp_dt_upt,deposit,numeric,,YES
+fins,stmt_int_t_bkp_dt_upt,withdrawal,numeric,,YES
+fins,stmt_int_t_bkp_dt_upt,balance,numeric,,YES
+fins,stmt_int_t_bkp_dt_upt,created_by,integer,,YES
+fins,stmt_int_t_bkp_dt_upt,created_at,timestamp without time zone,,YES
+fins,stmt_int_t_bkp_dt_upt,updated_by,integer,,YES
+fins,stmt_int_t_bkp_dt_upt,updated_at,timestamp without time zone,,YES
+fins,stmt_int_t_bkp_dt_upt,deleted_flag,boolean,,YES
+fins,stmt_int_t_jsr,int_id,uuid,,YES
+fins,stmt_int_t_jsr,doc_id,uuid,,YES
+fins,stmt_int_t_jsr,page_no,integer,,YES
+fins,stmt_int_t_jsr,stmt_line_no,integer,,YES
+fins,stmt_int_t_jsr,trx_date,date,,YES
+fins,stmt_int_t_jsr,value_date,date,,YES
+fins,stmt_int_t_jsr,description,character varying,,YES
+fins,stmt_int_t_jsr,ref_no_org,character varying,,YES
+fins,stmt_int_t_jsr,deposit,numeric,,YES
+fins,stmt_int_t_jsr,withdrawal,numeric,,YES
+fins,stmt_int_t_jsr,balance,numeric,,YES
+fins,stmt_int_t_jsr,created_by,integer,,YES
+fins,stmt_int_t_jsr,created_at,timestamp without time zone,,YES
+fins,stmt_int_t_jsr,updated_by,integer,,YES
+fins,stmt_int_t_jsr,updated_at,timestamp without time zone,,YES
+fins,stmt_int_t_jsr,deleted_flag,boolean,,YES
+fins,stmt_int_val_v,int_id,uuid,,YES
+fins,stmt_int_val_v,doc_id,uuid,,YES
+fins,stmt_int_val_v,page_no,integer,,YES
+fins,stmt_int_val_v,stmt_line_no,integer,,YES
+fins,stmt_int_val_v,trx_date,date,,YES
+fins,stmt_int_val_v,value_date,date,,YES
+fins,stmt_int_val_v,description,character varying,,YES
+fins,stmt_int_val_v,ref_no_org,character varying,,YES
+fins,stmt_int_val_v,deposit,numeric,,YES
+fins,stmt_int_val_v,withdrawal,numeric,,YES
+fins,stmt_int_val_v,balance,numeric,,YES
+fins,stmt_int_val_v,validation,numeric,,YES
+fins,stmt_int_val_v,deleted_flag,boolean,,YES
+fins,stmt_int_val_v,input_bucket,character varying,,YES
+fins,stmt_int_val_v,input_pdf_path,character varying,,YES
+fins,stmt_int_val_v,input_xl_path,character varying,,YES
+fins,stmt_lines_t,stmt_line_id,uuid,,NO
+fins,stmt_lines_t,stmt_id,uuid,,YES
+fins,stmt_lines_t,account_id,integer,,YES
+fins,stmt_lines_t,trx_type,character varying,,YES
+fins,stmt_lines_t,trx_date,date,,YES
+fins,stmt_lines_t,value_date,date,,YES
+fins,stmt_lines_t,description,character varying,,YES
+fins,stmt_lines_t,ref_no_org,character varying,,YES
+fins,stmt_lines_t,deposit,numeric,,YES
+fins,stmt_lines_t,withdrawal,numeric,,YES
+fins,stmt_lines_t,balance,numeric,,YES
+fins,stmt_lines_t,int_id,uuid,,YES
+fins,stmt_lines_t,ref_no,character varying,,YES
+fins,stmt_lines_t,account_no,character varying,,YES
+fins,stmt_lines_t,person_name,character varying,,YES
+fins,stmt_lines_t,ifsc_code,character varying,,YES
+fins,stmt_lines_t,nature_of_exp,character varying,,YES
+fins,stmt_lines_t,possible_classification,character varying,,YES
+fins,stmt_lines_t,final_classification,character varying,,YES
+fins,stmt_lines_t,ledger,character varying,,YES
+fins,stmt_lines_t,upi_id,character varying,,YES
+fins,stmt_lines_t,user_remarks,character varying,,YES
+fins,stmt_lines_t,mobile_no,character varying,,YES
+fins,stmt_lines_t,key_word,character varying,,YES
+fins,stmt_lines_t,fastag_account,character varying,,YES
+fins,stmt_lines_t,location,character varying,,YES
+fins,stmt_lines_t,attribute7,character varying,,YES
+fins,stmt_lines_t,attribute8,character varying,,YES
+fins,stmt_lines_t,attribute9,character varying,,YES
+fins,stmt_lines_t,attribute10,character varying,,YES
+fins,stmt_lines_t,attribute11,character varying,,YES
+fins,stmt_lines_t,attribute12,character varying,,YES
+fins,stmt_lines_t,attribute13,character varying,,YES
+fins,stmt_lines_t,attribute14,character varying,,YES
+fins,stmt_lines_t,attribute15,character varying,,YES
+fins,stmt_lines_t,created_by,integer,,YES
+fins,stmt_lines_t,creation_date,timestamp with time zone,,YES
+fins,stmt_lines_t,last_updated_by,integer,,YES
+fins,stmt_lines_t,last_updated_date,timestamp with time zone,,YES
+fins,stmt_lines_t,keywords,ARRAY,,YES
+fins,stmt_lines_t,entities_extracted,boolean,,YES
+fins_bkp,file_upload_t,doc_id,uuid,,YES
+fins_bkp,file_upload_t,client_id,integer,,YES
+fins_bkp,file_upload_t,ins_id,integer,,YES
+fins_bkp,file_upload_t,stmt_typ_id,integer,,YES
+fins_bkp,file_upload_t,document_typ_id,integer,,YES
+fins_bkp,file_upload_t,account_id,integer,,YES
+fins_bkp,file_upload_t,fin_year,character varying,,YES
+fins_bkp,file_upload_t,stmt_frm,date,,YES
+fins_bkp,file_upload_t,stmt_to,date,,YES
+fins_bkp,file_upload_t,input_bucket,character varying,,YES
+fins_bkp,file_upload_t,input_pdf_path,character varying,,YES
+fins_bkp,file_upload_t,input_xl_path,character varying,,YES
+fins_bkp,file_upload_t,op_bal,numeric,,YES
+fins_bkp,file_upload_t,debit_total,numeric,,YES
+fins_bkp,file_upload_t,credit_total,numeric,,YES
+fins_bkp,file_upload_t,cl_bal,numeric,,YES
+fins_bkp,file_upload_t,dr_count,integer,,YES
+fins_bkp,file_upload_t,cr_count,integer,,YES
+fins_bkp,file_upload_t,sort_order,character varying,,YES
+fins_bkp,file_upload_t,interface_processed,boolean,,YES
+fins_bkp,file_upload_t,loaded_to_interface,boolean,,YES
+fins_bkp,file_upload_t,processed_count,integer,,YES
+fins_bkp,file_upload_t,created_by,integer,,YES
+fins_bkp,file_upload_t,creation_date,timestamp with time zone,,YES
+fins_bkp,file_upload_t,last_updated_by,integer,,YES
+fins_bkp,file_upload_t,last_updated_date,timestamp with time zone,,YES
+fins_bkp,file_upload_t,pdf_processed,boolean,,YES
+fins_bkp,file_upload_t,approved_flag,boolean,,YES
+fins_bkp,file_upload_t,approved_by,integer,,YES
+fins_bkp,file_upload_t,approved_at,timestamp with time zone,,YES
+fins_bkp,file_upload_t,pdf_hash,character varying,,YES
+fins_bkp,file_upload_t,xl_hash,character varying,,YES
+fins_bkp,statements_t,stmt_id,uuid,,YES
+fins_bkp,statements_t,account_id,integer,,YES
+fins_bkp,statements_t,fin_year,character varying,,YES
+fins_bkp,statements_t,stmt_frm,date,,YES
+fins_bkp,statements_t,stmt_to,date,,YES
+fins_bkp,statements_t,op_bal,numeric,,YES
+fins_bkp,statements_t,total_debit,numeric,,YES
+fins_bkp,statements_t,total_credit,numeric,,YES
+fins_bkp,statements_t,cl_bal,numeric,,YES
+fins_bkp,statements_t,dr_count,integer,,YES
+fins_bkp,statements_t,cr_count,integer,,YES
+fins_bkp,statements_t,processed_flag,boolean,,YES
+fins_bkp,statements_t,file_doc_id,uuid,,YES
+fins_bkp,statements_t,attribute1,ARRAY,,YES
+fins_bkp,statements_t,ins_short_name,character varying,,YES
+fins_bkp,statements_t,attribute3,character varying,,YES
+fins_bkp,statements_t,attribute4,character varying,,YES
+fins_bkp,statements_t,attribute5,character varying,,YES
+fins_bkp,statements_t,attribute6,character varying,,YES
+fins_bkp,statements_t,attribute7,character varying,,YES
+fins_bkp,statements_t,attribute8,character varying,,YES
+fins_bkp,statements_t,attribute9,character varying,,YES
+fins_bkp,statements_t,created_by,integer,,YES
+fins_bkp,statements_t,creation_date,timestamp with time zone,,YES
+fins_bkp,statements_t,last_updated_by,integer,,YES
+fins_bkp,statements_t,last_updated_date,timestamp with time zone,,YES
+fins_bkp,statements_t,narration_processed,boolean,,YES
+fins_bkp,stmt_conversion_error_t,int_id,uuid,,YES
+fins_bkp,stmt_conversion_error_t,doc_id,uuid,,YES
+fins_bkp,stmt_conversion_error_t,page_no,integer,,YES
+fins_bkp,stmt_conversion_error_t,stmt_line_no,integer,,YES
+fins_bkp,stmt_conversion_error_t,trx_date,character varying,,YES
+fins_bkp,stmt_conversion_error_t,value_date,character varying,,YES
+fins_bkp,stmt_conversion_error_t,description,character varying,,YES
+fins_bkp,stmt_conversion_error_t,ref_no_org,character varying,,YES
+fins_bkp,stmt_conversion_error_t,deposit,character varying,,YES
+fins_bkp,stmt_conversion_error_t,withdrawal,character varying,,YES
+fins_bkp,stmt_conversion_error_t,balance,character varying,,YES
+fins_bkp,stmt_conversion_error_t,created_by,integer,,YES
+fins_bkp,stmt_conversion_error_t,created_at,timestamp without time zone,,YES
+fins_bkp,stmt_conversion_error_t,updated_by,integer,,YES
+fins_bkp,stmt_conversion_error_t,updated_at,timestamp without time zone,,YES
+fins_bkp,stmt_conversion_error_t,corrected_flag,boolean,,YES
+fins_bkp,stmt_int_t,int_id,uuid,,YES
+fins_bkp,stmt_int_t,doc_id,uuid,,YES
+fins_bkp,stmt_int_t,page_no,integer,,YES
+fins_bkp,stmt_int_t,stmt_line_no,integer,,YES
+fins_bkp,stmt_int_t,trx_date,date,,YES
+fins_bkp,stmt_int_t,value_date,date,,YES
+fins_bkp,stmt_int_t,description,character varying,,YES
+fins_bkp,stmt_int_t,ref_no_org,character varying,,YES
+fins_bkp,stmt_int_t,deposit,numeric,,YES
+fins_bkp,stmt_int_t,withdrawal,numeric,,YES
+fins_bkp,stmt_int_t,balance,numeric,,YES
+fins_bkp,stmt_int_t,created_by,integer,,YES
+fins_bkp,stmt_int_t,created_at,timestamp without time zone,,YES
+fins_bkp,stmt_int_t,updated_by,integer,,YES
+fins_bkp,stmt_int_t,updated_at,timestamp without time zone,,YES
+fins_bkp,stmt_int_t,deleted_flag,boolean,,YES
+fins_bkp,stmt_lines_t,stmt_line_id,uuid,,YES
+fins_bkp,stmt_lines_t,stmt_id,uuid,,YES
+fins_bkp,stmt_lines_t,account_id,integer,,YES
+fins_bkp,stmt_lines_t,trx_type,character varying,,YES
+fins_bkp,stmt_lines_t,trx_date,date,,YES
+fins_bkp,stmt_lines_t,value_date,date,,YES
+fins_bkp,stmt_lines_t,description,character varying,,YES
+fins_bkp,stmt_lines_t,ref_no_org,character varying,,YES
+fins_bkp,stmt_lines_t,deposit,numeric,,YES
+fins_bkp,stmt_lines_t,withdrawal,numeric,,YES
+fins_bkp,stmt_lines_t,balance,numeric,,YES
+fins_bkp,stmt_lines_t,int_id,uuid,,YES
+fins_bkp,stmt_lines_t,ref_no,character varying,,YES
+fins_bkp,stmt_lines_t,account_no,character varying,,YES
+fins_bkp,stmt_lines_t,person_name,character varying,,YES
+fins_bkp,stmt_lines_t,ifsc_code,character varying,,YES
+fins_bkp,stmt_lines_t,nature_of_exp,character varying,,YES
+fins_bkp,stmt_lines_t,possible_classification,character varying,,YES
+fins_bkp,stmt_lines_t,final_classification,character varying,,YES
+fins_bkp,stmt_lines_t,ledger,character varying,,YES
+fins_bkp,stmt_lines_t,upi_id,character varying,,YES
+fins_bkp,stmt_lines_t,user_remarks,character varying,,YES
+fins_bkp,stmt_lines_t,mobile_no,character varying,,YES
+fins_bkp,stmt_lines_t,key_word,character varying,,YES
+fins_bkp,stmt_lines_t,fastag_account,character varying,,YES
+fins_bkp,stmt_lines_t,location,character varying,,YES
+fins_bkp,stmt_lines_t,attribute7,character varying,,YES
+fins_bkp,stmt_lines_t,attribute8,character varying,,YES
+fins_bkp,stmt_lines_t,attribute9,character varying,,YES
+fins_bkp,stmt_lines_t,attribute10,character varying,,YES
+fins_bkp,stmt_lines_t,attribute11,character varying,,YES
+fins_bkp,stmt_lines_t,attribute12,character varying,,YES
+fins_bkp,stmt_lines_t,attribute13,character varying,,YES
+fins_bkp,stmt_lines_t,attribute14,character varying,,YES
+fins_bkp,stmt_lines_t,attribute15,character varying,,YES
+fins_bkp,stmt_lines_t,created_by,integer,,YES
+fins_bkp,stmt_lines_t,creation_date,timestamp with time zone,,YES
+fins_bkp,stmt_lines_t,last_updated_by,integer,,YES
+fins_bkp,stmt_lines_t,last_updated_date,timestamp with time zone,,YES
+fins_bkp,stmt_lines_t,keywords,ARRAY,,YES
+fins_bkp,stmt_lines_t,entities_extracted,boolean,,YES
+hr,emp_appl_t,int_id,integer,,NO
+hr,emp_appl_t,first_name,character varying,,YES
+hr,emp_appl_t,middle_name,character varying,,YES
+hr,emp_appl_t,last_name,character varying,,YES
+hr,emp_appl_t,date_of_birth,date,,YES
+hr,emp_appl_t,sex,character varying,,YES
+hr,emp_appl_t,blood_type,integer,,YES
+hr,emp_appl_t,marital_status,integer,,YES
+hr,emp_appl_t,ct_number,bigint,,YES
+hr,emp_appl_t,ct_email,character varying,,YES
+hr,emp_appl_t,pan,character varying,,YES
+hr,emp_appl_t,status,character varying,,YES
+hr,emp_appl_t,employee_id,integer,,YES
+hr,emp_docs_v,attachment_id,integer,,YES
+hr,emp_docs_v,ref_table,character varying,,YES
+hr,emp_docs_v,ref_id,integer,,YES
+hr,emp_docs_v,attachment_type_id,integer,,YES
+hr,emp_docs_v,attach_path,character varying,,YES
+hr,emp_docs_v,attach_bkt,character varying,,YES
+hr,emp_docs_v,attach_url,character varying,,YES
+hr,emp_docs_v,removed_flag,boolean,,YES
+hr,emp_docs_v,added_by,integer,,YES
+hr,emp_docs_v,added_at,timestamp with time zone,,YES
+hr,emp_docs_v,removed_by,integer,,YES
+hr,emp_docs_v,removed_at,timestamp with time zone,,YES
+hr,emp_docs_v,last_updated_by,integer,,YES
+hr,emp_docs_v,last_updated_date,timestamp with time zone,,YES
+hr,emp_int_docs_v,attachment_id,integer,,YES
+hr,emp_int_docs_v,ref_table,character varying,,YES
+hr,emp_int_docs_v,ref_id,integer,,YES
+hr,emp_int_docs_v,attachment_type_id,integer,,YES
+hr,emp_int_docs_v,attach_path,character varying,,YES
+hr,emp_int_docs_v,attach_bkt,character varying,,YES
+hr,emp_int_docs_v,attach_url,character varying,,YES
+hr,emp_int_docs_v,removed_flag,boolean,,YES
+hr,emp_int_docs_v,added_by,integer,,YES
+hr,emp_int_docs_v,added_at,timestamp with time zone,,YES
+hr,emp_int_docs_v,removed_by,integer,,YES
+hr,emp_int_docs_v,removed_at,timestamp with time zone,,YES
+hr,emp_int_docs_v,last_updated_by,integer,,YES
+hr,emp_int_docs_v,last_updated_date,timestamp with time zone,,YES
+hr,emp_leave_req_t,leave_id,integer,,NO
+hr,emp_leave_req_t,emp_id,integer,,YES
+hr,emp_leave_req_t,leave_type_id,integer,,YES
+hr,emp_leave_req_t,leave_from,date,,YES
+hr,emp_leave_req_t,leave_to,date,,YES
+hr,emp_leave_req_t,no_of_days,integer,,YES
+hr,emp_leave_req_t,reason,character varying,,YES
+hr,emp_leave_req_t,approved_flag,boolean,,YES
+hr,emp_leave_req_t,remarks,character varying,,YES
+hr,emp_leave_req_t,approved_by,integer,,YES
+hr,emp_leave_req_t,approved_date,timestamp with time zone,,YES
+hr,emp_leave_req_t,created_by,integer,,YES
+hr,emp_leave_req_t,creation_date,timestamp with time zone,,YES
+hr,emp_leave_req_t,last_updated_by,integer,,YES
+hr,emp_leave_req_t,last_updated_date,timestamp with time zone,,YES
+hr,emp_qualification_t,qualification_id,integer,,NO
+hr,emp_qualification_t,emp_id,integer,,YES
+hr,emp_qualification_t,qualification,character varying,,YES
+hr,emp_qualification_t,university_board,character varying,,YES
+hr,emp_qualification_t,institution,character varying,,YES
+hr,emp_qualification_t,percentage,numeric,,YES
+hr,emp_qualification_t,grade,character varying,,YES
+hr,emp_qualification_t,month_year_passing,character varying,,YES
+hr,emp_qualification_t,created_by,integer,,YES
+hr,emp_qualification_t,creation_date,timestamp with time zone,,YES
+hr,emp_qualification_t,last_updated_by,integer,,YES
+hr,emp_qualification_t,last_updated_date,timestamp with time zone,,YES
+hr,emp_role_map_t,role_map_id,integer,,NO
+hr,emp_role_map_t,emp_id,integer,,YES
+hr,emp_role_map_t,role_id,integer,,YES
+hr,emp_role_map_t,start_date,date,,YES
+hr,emp_role_map_t,end_date,date,,YES
+hr,emp_role_map_t,active_flag,boolean,,YES
+hr,emp_role_map_t,created_by,integer,,YES
+hr,emp_role_map_t,creation_date,timestamp with time zone,,YES
+hr,emp_role_map_t,last_updated_by,integer,,YES
+hr,emp_role_map_t,last_updated_date,timestamp with time zone,,YES
+hr,employee_t,employee_id,integer,,NO
+hr,employee_t,first_name,character varying,,YES
+hr,employee_t,middle_name,character varying,,YES
+hr,employee_t,last_name,character varying,,YES
+hr,employee_t,date_of_birth,date,,YES
+hr,employee_t,date_of_birth_org,date,,YES
+hr,employee_t,start_date,date,,YES
+hr,employee_t,end_date,date,,YES
+hr,employee_t,emp_number,character varying,,YES
+hr,employee_t,emp_type_id,integer,,YES
+hr,employee_t,sex,character varying,,YES
+hr,employee_t,blood_type,integer,,YES
+hr,employee_t,marital_status,integer,,YES
+hr,employee_t,ct_number,bigint,,YES
+hr,employee_t,ct_email,character varying,,YES
+hr,employee_t,pan,character varying,,YES
+hr,employee_t,active_flag,boolean,,YES
+hr,employee_t,terminated_flag,boolean,,YES
+hr,employee_t,created_by,integer,,YES
+hr,employee_t,creation_date,timestamp with time zone,,YES
+hr,employee_t,last_updated_by,integer,,YES
+hr,employee_t,last_updated_date,timestamp with time zone,,YES
+hr,employee_t,report_to,integer,,YES
+inv_processing,batch_job_t,batch_job_id,integer,,NO
+inv_processing,batch_job_t,gemini_name,character varying,,NO
+inv_processing,batch_job_t,status,character varying,20,YES
+inv_processing,batch_job_t,created_at,timestamp without time zone,,YES
+inv_processing,batch_job_t,completed_at,timestamp without time zone,,YES
+inv_processing,batch_job_t,job_for,character varying,,YES
+inv_processing,challan_t,id,integer,,NO
+inv_processing,challan_t,client_id,integer,,NO
+inv_processing,challan_t,gst_no,character varying,50,YES
+inv_processing,challan_t,gst_period,character varying,20,YES
+inv_processing,challan_t,challan,character varying,100,YES
+inv_processing,challan_t,arn,character varying,100,YES
+inv_processing,challan_t,txn_date,date,,YES
+inv_processing,challan_t,tax_type,character varying,30,YES
+inv_processing,challan_t,cgst_amt,numeric,,YES
+inv_processing,challan_t,sgst_amt,numeric,,YES
+inv_processing,challan_t,igst_amt,numeric,,YES
+inv_processing,challan_t,purpose,text,,YES
+inv_processing,challan_t,attachment_bucket,character varying,255,YES
+inv_processing,challan_t,attachment_path,character varying,500,YES
+inv_processing,challan_t,gst_rec_id,integer,,YES
+inv_processing,challan_t,processed_state,character varying,50,YES
+inv_processing,challan_t,activeflag,boolean,,YES
+inv_processing,challan_t,optional1,character varying,255,YES
+inv_processing,challan_t,optional2,character varying,255,YES
+inv_processing,challan_t,optional3,character varying,255,YES
+inv_processing,challan_t,optional4,character varying,255,YES
+inv_processing,challan_t,created_by,integer,,YES
+inv_processing,challan_t,created_at,timestamp without time zone,,YES
+inv_processing,challan_t,last_updated_by,integer,,YES
+inv_processing,challan_t,last_updated_at,timestamp without time zone,,YES
+inv_processing,eway_data_t,eway_bil_id,integer,,NO
+inv_processing,eway_data_t,eway_bill_no,text,,YES
+inv_processing,eway_data_t,eway_bill_date,timestamp without time zone,,YES
+inv_processing,eway_data_t,valid_from,timestamp without time zone,,YES
+inv_processing,eway_data_t,valid_until,timestamp without time zone,,YES
+inv_processing,eway_data_t,generated_by,text,,YES
+inv_processing,eway_data_t,gstin_supplier,text,,YES
+inv_processing,eway_data_t,supplier_name,text,,YES
+inv_processing,eway_data_t,place_dispatch,text,,YES
+inv_processing,eway_data_t,gstin_recipient,text,,YES
+inv_processing,eway_data_t,recipient_name,text,,YES
+inv_processing,eway_data_t,place_delivery,text,,YES
+inv_processing,eway_data_t,document_no,text,,YES
+inv_processing,eway_data_t,document_date,timestamp without time zone,,YES
+inv_processing,eway_data_t,transaction_type,text,,YES
+inv_processing,eway_data_t,value_goods,numeric,,YES
+inv_processing,eway_data_t,hsn_code,text,,YES
+inv_processing,eway_data_t,transport_reason,text,,YES
+inv_processing,eway_data_t,transporter,text,,YES
+inv_processing,eway_data_t,mode,text,,YES
+inv_processing,eway_data_t,vehicle_no,text,,YES
+inv_processing,eway_data_t,trans_doc_no,text,,YES
+inv_processing,eway_data_t,trans_date,timestamp without time zone,,YES
+inv_processing,eway_data_t,from_location,text,,YES
+inv_processing,eway_data_t,entered_by,text,,YES
+inv_processing,eway_data_t,entered_date,timestamp without time zone,,YES
+inv_processing,eway_data_t,cewb_no,text,,YES
+inv_processing,eway_data_t,multi_veh_info,text,,YES
+inv_processing,eway_data_t,attribute_1,text,,YES
+inv_processing,eway_data_t,attribute_2,text,,YES
+inv_processing,eway_data_t,attribute_3,text,,YES
+inv_processing,eway_data_t,attribute_4,text,,YES
+inv_processing,eway_data_t,attribute_5,text,,YES
+inv_processing,eway_data_t,attribute_6,text,,YES
+inv_processing,eway_data_t,attribute_7,text,,YES
+inv_processing,eway_data_t,attribute_8,text,,YES
+inv_processing,eway_data_t,attribute_9,text,,YES
+inv_processing,eway_data_t,attribute_10,text,,YES
+inv_processing,eway_data_t,attribute_11,text,,YES
+inv_processing,eway_data_t,attribute_12,text,,YES
+inv_processing,eway_data_t,attribute_13,text,,YES
+inv_processing,eway_data_t,attribute_14,text,,YES
+inv_processing,eway_data_t,attribute_15,text,,YES
+inv_processing,eway_data_t,remove_flag,boolean,,YES
+inv_processing,eway_data_t,created_by,bigint,,YES
+inv_processing,eway_data_t,created_at,timestamp without time zone,,YES
+inv_processing,eway_data_t,last_updated_by,bigint,,YES
+inv_processing,eway_data_t,last_updated_at,timestamp without time zone,,YES
+inv_processing,gst_2a_inv_t,invoice_id,character varying,,NO
+inv_processing,gst_2a_inv_t,party_id,character varying,,YES
+inv_processing,gst_2a_inv_t,inv_number,character varying,,YES
+inv_processing,gst_2a_inv_t,inv_date,date,,YES
+inv_processing,gst_2a_inv_t,txval,double precision,,YES
+inv_processing,gst_2a_inv_t,val,double precision,,YES
+inv_processing,gst_2a_inv_t,cess,double precision,,YES
+inv_processing,gst_2a_inv_t,sgst,double precision,,YES
+inv_processing,gst_2a_inv_t,cgst,double precision,,YES
+inv_processing,gst_2a_inv_t,igst,double precision,,YES
+inv_processing,gst_2a_inv_t,irn,character varying,,YES
+inv_processing,gst_2a_inv_t,irngendate,date,,YES
+inv_processing,gst_2a_inv_t,inv_typ,character varying,,YES
+inv_processing,gst_2a_inv_t,pos,character varying,,YES
+inv_processing,gst_2a_inv_t,srctyp,character varying,,YES
+inv_processing,gst_2a_inv_t,rev,character varying,,YES
+inv_processing,gst_2a_inv_t,chksum,character varying,,YES
+inv_processing,gst_2a_inv_t,supfildt,date,,YES
+inv_processing,gst_2a_inv_t,supprd,character varying,10,YES
+inv_processing,gst_2a_item_t,item_id,character varying,,NO
+inv_processing,gst_2a_item_t,invoice_id,character varying,,YES
+inv_processing,gst_2a_item_t,num,character varying,,YES
+inv_processing,gst_2a_item_t,txval,double precision,,YES
+inv_processing,gst_2a_item_t,cess,double precision,,YES
+inv_processing,gst_2a_item_t,sgst,double precision,,YES
+inv_processing,gst_2a_item_t,cgst,double precision,,YES
+inv_processing,gst_2a_item_t,igst,double precision,,YES
+inv_processing,gst_2b_inv_t,invoice_id,character varying,,NO
+inv_processing,gst_2b_inv_t,party_id,character varying,,YES
+inv_processing,gst_2b_inv_t,inv_number,character varying,50,YES
+inv_processing,gst_2b_inv_t,inv_date,date,,YES
+inv_processing,gst_2b_inv_t,txval,numeric,,YES
+inv_processing,gst_2b_inv_t,val,numeric,,YES
+inv_processing,gst_2b_inv_t,sgst,numeric,,YES
+inv_processing,gst_2b_inv_t,cgst,numeric,,YES
+inv_processing,gst_2b_inv_t,igst,numeric,,YES
+inv_processing,gst_2b_inv_t,cess,numeric,,YES
+inv_processing,gst_2b_inv_t,itcavl,character varying,1,YES
+inv_processing,gst_2b_inv_t,rev,character varying,1,YES
+inv_processing,gst_2b_inv_t,irn,character varying,100,YES
+inv_processing,gst_2b_inv_t,irngendate,date,,YES
+inv_processing,gst_2b_inv_t,pos,integer,,YES
+inv_processing,gst_2b_inv_t,srctyp,character varying,50,YES
+inv_processing,gst_2b_inv_t,typ,character varying,1,YES
+inv_processing,gst_2b_inv_t,rsn,character varying,255,YES
+inv_processing,gst_2b_inv_t,supfildt,date,,YES
+inv_processing,gst_2b_inv_t,supprd,character varying,10,YES
+inv_processing,gst_recon_invoice_t,id,uuid,,NO
+inv_processing,gst_recon_invoice_t,supplier_gstin,character varying,15,NO
+inv_processing,gst_recon_invoice_t,buyer_gstin,character varying,15,YES
+inv_processing,gst_recon_invoice_t,gst_rec_id,integer,,YES
+inv_processing,gst_recon_invoice_t,invoice_type,character varying,15,NO
+inv_processing,gst_recon_invoice_t,invoice_no,character varying,50,NO
+inv_processing,gst_recon_invoice_t,invoice_date,date,,NO
+inv_processing,gst_recon_invoice_t,invoice_value,numeric,,YES
+inv_processing,gst_recon_invoice_t,imported_from,character varying,50,YES
+inv_processing,gst_recon_invoice_t,import_id,character varying,,YES
+inv_processing,gst_recon_invoice_t,physical_available,boolean,,YES
+inv_processing,gst_recon_invoice_t,physical_id,character varying,,YES
+inv_processing,gst_recon_invoice_t,gstr1_available,boolean,,YES
+inv_processing,gst_recon_invoice_t,gstr1_id,uuid,,YES
+inv_processing,gst_recon_invoice_t,gstr2a_available,boolean,,YES
+inv_processing,gst_recon_invoice_t,gstr2a_id,uuid,,YES
+inv_processing,gst_recon_invoice_t,gstr2b_available,boolean,,YES
+inv_processing,gst_recon_invoice_t,gstr2b_id,uuid,,YES
+inv_processing,gst_recon_invoice_t,created_by,integer,,YES
+inv_processing,gst_recon_invoice_t,created_at,timestamp without time zone,,YES
+inv_processing,gst_recon_invoice_t,last_updated_by,integer,,YES
+inv_processing,gst_recon_invoice_t,last_updated_at,timestamp without time zone,,YES
+inv_processing,gst_reconciliation_t,gst_rec_id,integer,,NO
+inv_processing,gst_reconciliation_t,client_id,integer,,NO
+inv_processing,gst_reconciliation_t,gst_no,character varying,,NO
+inv_processing,gst_reconciliation_t,month,character varying,,NO
+inv_processing,gst_reconciliation_t,financial_year,character varying,,NO
+inv_processing,gst_reconciliation_t,bucket_name,character varying,,YES
+inv_processing,gst_reconciliation_t,gstr1_path,text,,YES
+inv_processing,gst_reconciliation_t,gstr2a_path,text,,YES
+inv_processing,gst_reconciliation_t,gstr2b_path,text,,YES
+inv_processing,gst_reconciliation_t,gstr3b_path,text,,YES
+inv_processing,gst_reconciliation_t,gstr1_extracted_gstin,text,,YES
+inv_processing,gst_reconciliation_t,gstr1_extracted_fp,text,,YES
+inv_processing,gst_reconciliation_t,gstr2b_extracted_gstin,text,,YES
+inv_processing,gst_reconciliation_t,gstr3b_extracted_gstin,text,,YES
+inv_processing,gst_reconciliation_t,gstr3b_extracted_period,text,,YES
+inv_processing,gst_reconciliation_t,gstr3b_extracted_year,text,,YES
+inv_processing,gst_reconciliation_t,active_flag,boolean,,YES
+inv_processing,gst_reconciliation_t,created_by,integer,,YES
+inv_processing,gst_reconciliation_t,created_at,timestamp without time zone,,YES
+inv_processing,gst_reconciliation_t,last_updated_by,integer,,YES
+inv_processing,gst_reconciliation_t,last_updated_at,timestamp without time zone,,YES
+inv_processing,gst_reconciliation_t,gstr1_processed,boolean,,YES
+inv_processing,gst_reconciliation_t,gstr2b_extracted_dt,date,,YES
+inv_processing,gst_reconciliation_t,gstr2b_processed,boolean,,YES
+inv_processing,gst_reconciliation_t,gstr3b_processed,boolean,,YES
+inv_processing,gst_reconciliation_t,gstr3b_os_txbl_val,numeric,,YES
+inv_processing,gst_reconciliation_t,gstr3b_os_igst,numeric,,YES
+inv_processing,gst_reconciliation_t,gstr3b_os_cgst,numeric,,YES
+inv_processing,gst_reconciliation_t,gstr3b_os_sgst,numeric,,YES
+inv_processing,gst_reconciliation_t,gstr3b_os_cess,numeric,,YES
+inv_processing,gst_reconciliation_t,gstr3b_aoi_igst,numeric,,YES
+inv_processing,gst_reconciliation_t,gstr3b_aoi_cgst,numeric,,YES
+inv_processing,gst_reconciliation_t,gstr3b_aoi_sgst,numeric,,YES
+inv_processing,gst_reconciliation_t,gstr3b_aoi_cess,numeric,,YES
+inv_processing,gst_reconciliation_t,gstr2a_extracted_gstin,text,,YES
+inv_processing,gst_reconciliation_t,gstr2a_extracted_fy,text,,YES
+inv_processing,gst_reconciliation_t,gstr2a_processed,boolean,,YES
+inv_processing,gst_reconciliation_t,gstr1_pdf_path,text,,YES
+inv_processing,gst_reconciliation_t,gstr1_hash,character varying,,YES
+inv_processing,gst_reconciliation_t,gstr1_pdf_hash,character varying,,YES
+inv_processing,gst_reconciliation_t,gstr2a_hash,character varying,,YES
+inv_processing,gst_reconciliation_t,gstr2b_hash,character varying,,YES
+inv_processing,gst_reconciliation_t,gstr3b_hash,character varying,,YES
+inv_processing,gstr1_invoice_item_t,id,uuid,,NO
+inv_processing,gstr1_invoice_item_t,invoice_id,uuid,,YES
+inv_processing,gstr1_invoice_item_t,num,integer,,YES
+inv_processing,gstr1_invoice_item_t,txval,numeric,,YES
+inv_processing,gstr1_invoice_item_t,rt,numeric,,YES
+inv_processing,gstr1_invoice_item_t,camt,numeric,,YES
+inv_processing,gstr1_invoice_item_t,samt,numeric,,YES
+inv_processing,gstr1_invoice_item_t,csamt,numeric,,YES
+inv_processing,gstr1_invoice_item_t,iamt,numeric,,YES
+inv_processing,gstr1_invoice_t,id,uuid,,NO
+inv_processing,gstr1_invoice_t,gst_rec_id,integer,,YES
+inv_processing,gstr1_invoice_t,ctin,character varying,20,NO
+inv_processing,gstr1_invoice_t,cfs,character varying,5,YES
+inv_processing,gstr1_invoice_t,inum,character varying,50,NO
+inv_processing,gstr1_invoice_t,idt,date,,YES
+inv_processing,gstr1_invoice_t,val,numeric,,YES
+inv_processing,gstr1_invoice_t,pos,character varying,5,YES
+inv_processing,gstr1_invoice_t,inv_typ,character varying,5,YES
+inv_processing,gstr1_invoice_t,flag,character varying,5,YES
+inv_processing,gstr1_invoice_t,rchrg,character varying,5,YES
+inv_processing,gstr1_invoice_t,cflag,character varying,5,YES
+inv_processing,gstr1_invoice_t,updby,character varying,5,YES
+inv_processing,gstr1_invoice_t,chksum,text,,YES
+inv_processing,gstr2a_invoice_items_t,item_id,integer,,NO
+inv_processing,gstr2a_invoice_items_t,invoice_id,uuid,,YES
+inv_processing,gstr2a_invoice_items_t,hsn_code,character varying,20,YES
+inv_processing,gstr2a_invoice_items_t,description,text,,YES
+inv_processing,gstr2a_invoice_items_t,taxable_value,numeric,,NO
+inv_processing,gstr2a_invoice_items_t,tax_rate,numeric,,NO
+inv_processing,gstr2a_invoice_items_t,igst,numeric,,YES
+inv_processing,gstr2a_invoice_items_t,cgst,numeric,,YES
+inv_processing,gstr2a_invoice_items_t,sgst,numeric,,YES
+inv_processing,gstr2a_invoice_items_t,cess,numeric,,YES
+inv_processing,gstr2a_invoice_t,id,uuid,,NO
+inv_processing,gstr2a_invoice_t,gst_rec_id,integer,,YES
+inv_processing,gstr2a_invoice_t,supplier_name,character varying,150,NO
+inv_processing,gstr2a_invoice_t,supplier_gstin,character varying,15,NO
+inv_processing,gstr2a_invoice_t,state,character varying,50,NO
+inv_processing,gstr2a_invoice_t,pos,character varying,50,NO
+inv_processing,gstr2a_invoice_t,get_in_period,character varying,15,NO
+inv_processing,gstr2a_invoice_t,reconcile_period,character varying,15,NO
+inv_processing,gstr2a_invoice_t,invoice_no,character varying,50,NO
+inv_processing,gstr2a_invoice_t,invoice_date,date,,NO
+inv_processing,gstr2a_invoice_t,invoice_value,numeric,,YES
+inv_processing,gstr2a_invoice_t,r1_date,date,,YES
+inv_processing,gstr2a_invoice_t,status,character varying,20,YES
+inv_processing,gstr2a_invoice_t,rc,character varying,20,YES
+inv_processing,gstr2a_invoice_t,remarks,text,,YES
+inv_processing,gstr2a_invoice_t,type,character varying,20,YES
+inv_processing,gstr2b_invoice_t,id,uuid,,NO
+inv_processing,gstr2b_invoice_t,gst_rec_id,integer,,NO
+inv_processing,gstr2b_invoice_t,supplier_gstin,character varying,15,YES
+inv_processing,gstr2b_invoice_t,supplier_name,character varying,255,YES
+inv_processing,gstr2b_invoice_t,pos,character varying,5,YES
+inv_processing,gstr2b_invoice_t,inv_num,character varying,50,NO
+inv_processing,gstr2b_invoice_t,inv_date,date,,NO
+inv_processing,gstr2b_invoice_t,inv_value,double precision,,NO
+inv_processing,gstr2b_invoice_t,inv_type,character varying,50,YES
+inv_processing,gstr2b_invoice_t,taxable_value,double precision,,YES
+inv_processing,gstr2b_invoice_t,igst_amount,double precision,,YES
+inv_processing,gstr2b_invoice_t,cgst_amount,double precision,,YES
+inv_processing,gstr2b_invoice_t,sgst_amount,double precision,,YES
+inv_processing,gstr2b_invoice_t,cess_amount,double precision,,YES
+inv_processing,gstr2b_invoice_t,status,character varying,50,YES
+inv_processing,gstr2b_invoice_t,remarks,text,,YES
+inv_processing,hist_gst_2b_inv_t,invoice_id,character varying,,NO
+inv_processing,hist_gst_2b_inv_t,party_id,character varying,,YES
+inv_processing,hist_gst_2b_inv_t,inv_number,character varying,50,YES
+inv_processing,hist_gst_2b_inv_t,inv_date,date,,YES
+inv_processing,hist_gst_2b_inv_t,txval,numeric,,YES
+inv_processing,hist_gst_2b_inv_t,val,numeric,,YES
+inv_processing,hist_gst_2b_inv_t,sgst,numeric,,YES
+inv_processing,hist_gst_2b_inv_t,cgst,numeric,,YES
+inv_processing,hist_gst_2b_inv_t,igst,numeric,,YES
+inv_processing,hist_gst_2b_inv_t,cess,numeric,,YES
+inv_processing,hist_gst_2b_inv_t,itcavl,character varying,1,YES
+inv_processing,hist_gst_2b_inv_t,rev,character varying,1,YES
+inv_processing,hist_gst_2b_inv_t,irn,character varying,100,YES
+inv_processing,hist_gst_2b_inv_t,irngendate,date,,YES
+inv_processing,hist_gst_2b_inv_t,pos,integer,,YES
+inv_processing,hist_gst_2b_inv_t,srctyp,character varying,50,YES
+inv_processing,hist_gst_2b_inv_t,typ,character varying,1,YES
+inv_processing,hist_gst_2b_inv_t,rsn,character varying,255,YES
+inv_processing,hist_gst_2b_inv_t,supfildt,date,,YES
+inv_processing,hist_gst_2b_inv_t,supprd,character varying,10,YES
+inv_processing,inv_group_t,id,integer,,NO
+inv_processing,inv_group_t,gstn_reg_id,integer,,NO
+inv_processing,inv_group_t,period,character varying,,NO
+inv_processing,inv_group_t,task_id,integer,,YES
+inv_processing,inv_group_t,expected_docs,integer,,NO
+inv_processing,inv_group_t,actual_docs,integer,,YES
+inv_processing,inv_group_t,sent_actual_docs,integer,,YES
+inv_processing,inv_group_t,created_by,integer,,YES
+inv_processing,inv_group_t,created_at,timestamp without time zone,,YES
+inv_processing,inv_group_t,processed_at,timestamp without time zone,,YES
+inv_processing,inv_group_t,processed_count,integer,,YES
+inv_processing,inv_group_t,resubmission_count,integer,,YES
+inv_processing,inv_group_t,state,character varying,30,YES
+inv_processing,inv_group_t,full_doc_up,boolean,,YES
+inv_processing,inv_group_t,bill_type,character varying,,NO
+inv_processing,inv_up_doc_t,doc_id,integer,,NO
+inv_processing,inv_up_doc_t,client_id,integer,,YES
+inv_processing,inv_up_doc_t,doc_bucket,character varying,,YES
+inv_processing,inv_up_doc_t,doc_path,character varying,,YES
+inv_processing,inv_up_doc_t,doc_name,character varying,,YES
+inv_processing,inv_up_doc_t,processed,boolean,,YES
+inv_processing,inv_up_doc_t,created_by,integer,,YES
+inv_processing,inv_up_doc_t,creation_date,timestamp with time zone,,YES
+inv_processing,inv_up_doc_t,last_updated_by,integer,,YES
+inv_processing,inv_up_doc_t,last_updated_date,timestamp with time zone,,YES
+inv_processing,inv_up_doc_t,raw_json,jsonb,,YES
+inv_processing,inv_up_doc_t,doc_url,character varying,,YES
+inv_processing,inv_up_doc_t,gst_bill,character varying,,YES
+inv_processing,inv_up_doc_t,period,character varying,,YES
+inv_processing,inv_up_doc_t,processed_count,integer,,YES
+inv_processing,inv_up_doc_t,gstn_reg_id,integer,,YES
+inv_processing,inv_up_doc_t,inv_split_count,integer,,YES
+inv_processing,inv_up_doc_t,doc_hash,character varying,,YES
+inv_processing,inv_up_doc_t,full_doc_up,boolean,,YES
+inv_processing,inv_up_doc_t,cancelled_bill_flag,boolean,,YES
+inv_processing,inv_up_doc_t,processing_status,character varying,,YES
+inv_processing,inv_up_doc_t,batch_job_id,integer,,YES
+inv_processing,inv_up_doc_t,number_of_invoices,integer,,YES
+inv_processing,inv_up_doc_t,processing_error,text,,YES
+inv_processing,inv_up_doc_t,instant_processing,boolean,,YES
+inv_processing,invoice_item_t,item_id,character varying,,NO
+inv_processing,invoice_item_t,invoice_id,character varying,,NO
+inv_processing,invoice_item_t,sno_in_invoice,integer,,YES
+inv_processing,invoice_item_t,description,character varying,,YES
+inv_processing,invoice_item_t,hsn_code,character varying,,YES
+inv_processing,invoice_item_t,quantity,character varying,,YES
+inv_processing,invoice_item_t,rate,character varying,,YES
+inv_processing,invoice_item_t,tax_rate,character varying,,YES
+inv_processing,invoice_item_t,taxable_value,character varying,,YES
+inv_processing,invoice_item_t,igst,character varying,,YES
+inv_processing,invoice_item_t,cgst,character varying,,YES
+inv_processing,invoice_item_t,sgst,character varying,,YES
+inv_processing,invoice_item_t,created_by,character varying,,YES
+inv_processing,invoice_item_t,created_at,timestamp without time zone,,YES
+inv_processing,invoice_item_t,updated_by,character varying,,YES
+inv_processing,invoice_item_t,updated_at,timestamp without time zone,,YES
+inv_processing,invoice_t,invoice_id,character varying,,NO
+inv_processing,invoice_t,bill_type,character varying,,YES
+inv_processing,invoice_t,doc_id,integer,,YES
+inv_processing,invoice_t,supplier_party_id,character varying,,YES
+inv_processing,invoice_t,receiver_party_id,character varying,,YES
+inv_processing,invoice_t,invoice_no,character varying,,YES
+inv_processing,invoice_t,invoice_date,timestamp without time zone,,YES
+inv_processing,invoice_t,ref_invoice_no,character varying,,YES
+inv_processing,invoice_t,ref_invoice_date,timestamp without time zone,,YES
+inv_processing,invoice_t,total_value,double precision,,YES
+inv_processing,invoice_t,raw_json,text,,YES
+inv_processing,invoice_t,is_processed,boolean,,YES
+inv_processing,invoice_t,file_name,character varying,,YES
+inv_processing,invoice_t,created_by,character varying,,YES
+inv_processing,invoice_t,created_at,timestamp without time zone,,YES
+inv_processing,invoice_t,updated_by,character varying,,YES
+inv_processing,invoice_t,updated_at,timestamp without time zone,,YES
+inv_processing,invoice_t,errors,character varying,,YES
+inv_processing,invoice_t,supplier_gstin_entered,character varying,,YES
+inv_processing,invoice_t,supplier_gstin_extracted,character varying,,YES
+inv_processing,invoice_t,buyer_gstin_entered,character varying,,YES
+inv_processing,invoice_t,buyer_gstin_extracted,character varying,,YES
+inv_processing,invoice_t,supplier_name_extracted,character varying,,YES
+inv_processing,invoice_t,supplier_state,character varying,,YES
+inv_processing,invoice_t,supplier_address,text,,YES
+inv_processing,invoice_t,buyer_name_extracted,character varying,,YES
+inv_processing,invoice_t,buyer_state,character varying,,YES
+inv_processing,invoice_t,buyer_address,text,,YES
+inv_processing,invoice_t,invoice_chunk_no,integer,,YES
+inv_processing,invoice_t,bucket_name,character varying,,YES
+inv_processing,invoice_t,is_first_processed,boolean,,YES
+inv_processing,invoice_t,is_first_process_by,integer,,YES
+inv_processing,invoice_t,change,boolean,,YES
+inv_processing,ledger_history_t,ledger_id,integer,,NO
+inv_processing,ledger_history_t,gst_rec_id,integer,,NO
+inv_processing,ledger_history_t,period,character varying,,NO
+inv_processing,ledger_history_t,opening_credit_igst,numeric,,YES
+inv_processing,ledger_history_t,opening_credit_cgst,numeric,,YES
+inv_processing,ledger_history_t,opening_credit_sgst,numeric,,YES
+inv_processing,ledger_history_t,opening_cash_credit_igst,numeric,,YES
+inv_processing,ledger_history_t,opening_cash_credit_cgst,numeric,,YES
+inv_processing,ledger_history_t,opening_cash_credit_sgst,numeric,,YES
+inv_processing,ledger_history_t,credit_ledger,jsonb,,YES
+inv_processing,ledger_history_t,closing_credit_igst,numeric,,YES
+inv_processing,ledger_history_t,closing_credit_cgst,numeric,,YES
+inv_processing,ledger_history_t,closing_credit_sgst,numeric,,YES
+inv_processing,ledger_history_t,closing_cash_credit_igst,numeric,,YES
+inv_processing,ledger_history_t,closing_cash_credit_cgst,numeric,,YES
+inv_processing,ledger_history_t,closing_cash_credit_sgst,numeric,,YES
+inv_processing,ledger_history_t,disable_flag,boolean,,NO
+inv_processing,ledger_history_t,manual_validation,boolean,,YES
+inv_processing,ledger_history_t,optional2,text,,YES
+inv_processing,ledger_history_t,created_by,integer,,YES
+inv_processing,ledger_history_t,created_at,timestamp without time zone,,YES
+inv_processing,ledger_history_t,last_updated_by,integer,,YES
+inv_processing,ledger_history_t,last_updated_at,timestamp without time zone,,YES
+inv_processing,ledger_history_t,optional1,text,,YES
+inv_processing,party_t,party_id,character varying,,NO
+inv_processing,party_t,gstin,character varying,,YES
+inv_processing,party_t,name,character varying,,YES
+inv_processing,party_t,state,character varying,,YES
+inv_processing,party_t,address,text,,YES
+inv_processing,party_t,created_by,character varying,,YES
+inv_processing,party_t,created_at,timestamp without time zone,,YES
+inv_processing,party_t,updated_by,character varying,,YES
+inv_processing,party_t,updated_at,timestamp without time zone,,YES
+next_auth,accounts,id,text,,NO
+next_auth,accounts,userId,text,,NO
+next_auth,accounts,type,character varying,255,NO
+next_auth,accounts,provider,character varying,255,NO
+next_auth,accounts,providerAccountId,character varying,255,NO
+next_auth,accounts,refresh_token,text,,YES
+next_auth,accounts,access_token,text,,YES
+next_auth,accounts,expires_at,bigint,,YES
+next_auth,accounts,token_type,character varying,255,YES
+next_auth,accounts,scope,character varying,255,YES
+next_auth,accounts,id_token,text,,YES
+next_auth,accounts,session_state,character varying,255,YES
+next_auth,sessions,id,text,,NO
+next_auth,sessions,userId,text,,NO
+next_auth,sessions,expires,timestamp with time zone,,NO
+next_auth,sessions,sessionToken,text,,NO
+next_auth,users,id,text,,NO
+next_auth,users,name,character varying,255,YES
+next_auth,users,email,character varying,255,YES
+next_auth,users,emailVerified,timestamp with time zone,,YES
+next_auth,users,image,text,,YES
+next_auth,verification_tokens,identifier,text,,NO
+next_auth,verification_tokens,token,text,,NO
+next_auth,verification_tokens,expires,timestamp with time zone,,NO
+party,asset_payment_t,payment_id,integer,,NO
+party,asset_payment_t,asset_id,integer,,NO
+party,asset_payment_t,payment_date,date,,NO
+party,asset_payment_t,payment_mode_id,integer,,NO
+party,asset_payment_t,ins_id,integer,,YES
+party,asset_payment_t,ins_branch_id,integer,,YES
+party,asset_payment_t,account_no,character varying,100,YES
+party,asset_payment_t,ref_no,character varying,100,YES
+party,asset_payment_t,amount,numeric,,NO
+party,asset_payment_t,created_at,timestamp without time zone,,YES
+party,asset_payment_t,created_by,integer,,YES
+party,asset_payment_t,updated_by,integer,,YES
+party,asset_payment_t,updated_at,timestamp without time zone,,YES
+party,asset_payment_t,active_flag,boolean,,YES
+party,business_t,busisness_id,integer,,NO
+party,business_t,client_id,integer,,NO
+party,business_t,busisness_lov_id,integer,,NO
+party,business_t,start_date,date,,YES
+party,business_t,end_date,date,,YES
+party,business_t,active_flag,boolean,,YES
+party,business_t,created_by,integer,,YES
+party,business_t,creation_date,timestamp without time zone,,YES
+party,business_t,last_updated_by,integer,,YES
+party,business_t,last_updated_date,timestamp without time zone,,YES
+party,client_asset_t,asset_id,integer,,NO
+party,client_asset_t,client_id,integer,,NO
+party,client_asset_t,purchase_date,date,,NO
+party,client_asset_t,asset_type_id,integer,,NO
+party,client_asset_t,asset_name,text,,NO
+party,client_asset_t,sold_date,date,,YES
+party,client_asset_t,created_by,integer,,YES
+party,client_asset_t,created_at,timestamp without time zone,,YES
+party,client_asset_t,updated_by,integer,,YES
+party,client_asset_t,updated_at,timestamp without time zone,,YES
+party,client_asset_t,normalized_asset_name,character varying,,YES
+party,client_asset_t,active_flag,boolean,,YES
+party,client_asset_t,purchase_from,character varying,50,YES
+party,client_asset_t,gstn,character varying,15,YES
+party,client_ct_v,ct_id,integer,,YES
+party,client_ct_v,client_id,integer,,YES
+party,client_ct_v,ct_type_id,integer,,YES
+party,client_ct_v,ct_person,character varying,,YES
+party,client_ct_v,ct_number,character varying,,YES
+party,client_ct_v,ct_email,character varying,,YES
+party,client_ct_v,primary_flag,boolean,,YES
+party,client_ct_v,start_date,date,,YES
+party,client_ct_v,end_date,date,,YES
+party,client_ct_v,active_flag,boolean,,YES
+party,client_ct_v,last_updated_date,timestamp with time zone,,YES
+party,client_ct_v,last_updated_by,integer,,YES
+party,client_ct_v,creation_date,timestamp with time zone,,YES
+party,client_ct_v,created_by,integer,,YES
+party,client_investment_t,investment_id,integer,,NO
+party,client_investment_t,client_id,integer,,NO
+party,client_investment_t,start_date,date,,YES
+party,client_investment_t,invst_name,character varying,100,YES
+party,client_investment_t,invst_pan,character varying,20,YES
+party,client_investment_t,investment_type_id,integer,,NO
+party,client_investment_t,bank_name_id,integer,,YES
+party,client_investment_t,branch_name_id,integer,,YES
+party,client_investment_t,account_no,character varying,50,YES
+party,client_investment_t,amount,numeric,,NO
+party,client_investment_t,end_date,date,,YES
+party,client_investment_t,active_flag,boolean,,YES
+party,client_investment_t,created_by,integer,,YES
+party,client_investment_t,created_at,timestamp without time zone,,NO
+party,client_investment_t,updated_by,integer,,YES
+party,client_investment_t,updated_at,timestamp without time zone,,YES
+party,client_party_ledger_t,balance_id,integer,,NO
+party,client_party_ledger_t,client_id,integer,,NO
+party,client_party_ledger_t,party_id,integer,,NO
+party,client_party_ledger_t,detail_id,integer,,NO
+party,client_party_ledger_t,amount,numeric,,NO
+party,client_party_ledger_t,balance_date,date,,NO
+party,client_party_ledger_t,created_by,integer,,YES
+party,client_party_ledger_t,created_at,timestamp without time zone,,NO
+party,client_party_ledger_t,updated_by,integer,,YES
+party,client_party_ledger_t,updated_at,timestamp without time zone,,YES
+party,client_party_ledger_t,active_flag,boolean,,YES
+party,client_party_t,party_id,integer,,NO
+party,client_party_t,client_id,integer,,YES
+party,client_party_t,start_date,date,,YES
+party,client_party_t,end_date,date,,YES
+party,client_party_t,name,character varying,100,NO
+party,client_party_t,pan_no,character varying,20,YES
+party,client_party_t,gst_no,character varying,20,YES
+party,client_party_t,active_flag,boolean,,YES
+party,client_party_t,created_by,integer,,YES
+party,client_party_t,created_at,timestamp without time zone,,YES
+party,client_party_t,updated_by,integer,,YES
+party,client_party_t,updated_at,timestamp without time zone,,YES
+party,client_t,client_id,integer,,NO
+party,client_t,org_type_id,integer,,YES
+party,client_t,legal_name,character varying,,YES
+party,client_t,trade_name,character varying,,YES
+party,client_t,group_id,integer,,YES
+party,client_t,date_of_birth,date,,YES
+party,client_t,contact_no,character varying,,YES
+party,client_t,computax_code,character varying,,YES
+party,client_t,start_date,date,,YES
+party,client_t,end_date,date,,YES
+party,client_t,active_flag,boolean,,YES
+party,client_t,created_by,integer,,YES
+party,client_t,creation_date,timestamp with time zone,,YES
+party,client_t,last_updated_by,integer,,YES
+party,client_t,last_updated_date,timestamp with time zone,,YES
+party,client_t,is_register,boolean,,YES
+party,doc_business_t,id,integer,,NO
+party,doc_business_t,doc_id,integer,,NO
+party,doc_business_t,b_id,integer,,NO
+party,doc_business_t,active_flag,boolean,,YES
+party,doc_business_t,created_by,integer,,YES
+party,doc_business_t,updated_by,integer,,YES
+party,doc_business_t,created_at,timestamp without time zone,,YES
+party,doc_business_t,updated_at,timestamp without time zone,,YES
+party,key_per_address_v,address_id,integer,,YES
+party,key_per_address_v,ref_table,character varying,,YES
+party,key_per_address_v,ref_id,integer,,YES
+party,key_per_address_v,address_type_id,integer,,YES
+party,key_per_address_v,country,character varying,,YES
+party,key_per_address_v,pincode,integer,,YES
+party,key_per_address_v,district,character varying,,YES
+party,key_per_address_v,taluk_city,character varying,,YES
+party,key_per_address_v,post,character varying,,YES
+party,key_per_address_v,street,character varying,,YES
+party,key_per_address_v,address_line_2,character varying,,YES
+party,key_per_address_v,address_line_1,character varying,,YES
+party,key_per_address_v,door_no,character varying,,YES
+party,key_per_address_v,gps_coordinates,character varying,,YES
+party,key_per_address_v,active_flag,boolean,,YES
+party,key_per_address_v,start_date,date,,YES
+party,key_per_address_v,end_date,date,,YES
+party,key_per_address_v,created_by,integer,,YES
+party,key_per_address_v,creation_date,timestamp with time zone,,YES
+party,key_per_address_v,last_updated_by,integer,,YES
+party,key_per_address_v,last_updated_date,timestamp with time zone,,YES
+party,key_per_address_v,state,character varying,,YES
+party,key_per_address_v,area_locality,character varying,,YES
+party,key_person_docs_v,attachment_id,integer,,YES
+party,key_person_docs_v,ref_table,character varying,,YES
+party,key_person_docs_v,ref_id,integer,,YES
+party,key_person_docs_v,attachment_type_id,integer,,YES
+party,key_person_docs_v,attach_path,character varying,,YES
+party,key_person_docs_v,attach_bkt,character varying,,YES
+party,key_person_docs_v,attach_url,character varying,,YES
+party,key_person_docs_v,removed_flag,boolean,,YES
+party,key_person_docs_v,added_by,integer,,YES
+party,key_person_docs_v,added_at,timestamp with time zone,,YES
+party,key_person_docs_v,removed_by,integer,,YES
+party,key_person_docs_v,removed_at,timestamp with time zone,,YES
+party,key_person_docs_v,last_updated_by,integer,,YES
+party,key_person_docs_v,last_updated_date,timestamp with time zone,,YES
+party,key_person_t,key_per_id,integer,,NO
+party,key_person_t,name,character varying,,YES
+party,key_person_t,father_name,character varying,,YES
+party,key_person_t,pan,character varying,,YES
+party,key_person_t,pan_name,character varying,,YES
+party,key_person_t,aadhar,bigint,,YES
+party,key_person_t,dob,date,,YES
+party,key_person_t,gender,character varying,,YES
+party,key_person_t,ct_no,character varying,,YES
+party,key_person_t,ct_email,character varying,,YES
+party,key_person_t,sharing_ratio,numeric,,YES
+party,key_person_t,capital_contribution,integer,,YES
+party,key_person_t,desiganation,integer,,YES
+party,key_person_t,bank_authorization,boolean,,YES
+party,key_person_t,client_id,integer,,YES
+party,key_person_t,created_by,integer,,YES
+party,key_person_t,creation_date,timestamp with time zone,,YES
+party,key_person_t,last_updated_by,integer,,YES
+party,key_person_t,last_updated_date,timestamp with time zone,,YES
+party,other_document_t,od_id,integer,,NO
+party,other_document_t,client_id,integer,,NO
+party,other_document_t,doc_type_id,integer,,NO
+party,other_document_t,doc_name,text,,YES
+party,other_document_t,attribute_2,text,,YES
+party,other_document_t,attribute_3,text,,YES
+party,other_document_t,attribute_4,text,,YES
+party,other_document_t,attribute_5,text,,YES
+party,other_document_t,attribute_6,text,,YES
+party,other_document_t,attribute_7,text,,YES
+party,other_document_t,attribute_8,text,,YES
+party,other_document_t,attribute_9,text,,YES
+party,other_document_t,attribute_10,text,,YES
+party,other_document_t,active_flag,boolean,,NO
+party,other_document_t,created_by,integer,,YES
+party,other_document_t,created_at,timestamp without time zone,,NO
+party,other_document_t,updated_by,integer,,YES
+party,other_document_t,updated_at,timestamp without time zone,,YES
+party,party_reg_docs_v,attachment_id,integer,,YES
+party,party_reg_docs_v,ref_table,character varying,,YES
+party,party_reg_docs_v,ref_id,integer,,YES
+party,party_reg_docs_v,attachment_type_id,integer,,YES
+party,party_reg_docs_v,attach_path,character varying,,YES
+party,party_reg_docs_v,attach_bkt,character varying,,YES
+party,party_reg_docs_v,attach_url,character varying,,YES
+party,party_reg_docs_v,removed_flag,boolean,,YES
+party,party_reg_docs_v,added_by,integer,,YES
+party,party_reg_docs_v,added_at,timestamp with time zone,,YES
+party,party_reg_docs_v,removed_by,integer,,YES
+party,party_reg_docs_v,removed_at,timestamp with time zone,,YES
+party,party_reg_docs_v,last_updated_by,integer,,YES
+party,party_reg_docs_v,last_updated_date,timestamp with time zone,,YES
+party,reg_typ_t,reg_typ_id,integer,,NO
+party,reg_typ_t,reg_type_lov_id,integer,,YES
+party,reg_typ_t,client_id,integer,,YES
+party,reg_typ_t,reg_no,character varying,,YES
+party,reg_typ_t,reg_date,date,,YES
+party,reg_typ_t,start_date,date,,YES
+party,reg_typ_t,end_date,date,,YES
+party,reg_typ_t,active_flag,boolean,,YES
+party,reg_typ_t,created_by,integer,,YES
+party,reg_typ_t,creation_date,timestamp with time zone,,YES
+party,reg_typ_t,last_updated_by,integer,,YES
+party,reg_typ_t,last_updated_date,timestamp with time zone,,YES
+party,rental_agreement_t,id,integer,,NO
+party,rental_agreement_t,client_id,integer,,NO
+party,rental_agreement_t,name_of_landlord,character varying,,NO
+party,rental_agreement_t,address_of_landlord,character varying,,YES
+party,rental_agreement_t,name_of_tenant,character varying,,NO
+party,rental_agreement_t,address_of_tenant,character varying,,YES
+party,rental_agreement_t,address_of_property,character varying,,NO
+party,rental_agreement_t,rent_starting_period,date,,YES
+party,rental_agreement_t,advance_amount,numeric,,YES
+party,rental_agreement_t,rent_amt,numeric,,NO
+party,rental_agreement_t,created_by,integer,,YES
+party,rental_agreement_t,created_date,timestamp without time zone,,YES
+party,rental_agreement_t,last_updated_by,integer,,YES
+party,rental_agreement_t,last_updated_date,timestamp without time zone,,YES
+party,stock_t,stock_id,integer,,NO
+party,stock_t,stock_date,date,,NO
+party,stock_t,client_id,integer,,NO
+party,stock_t,name,character varying,,NO
+party,stock_t,quantity,integer,,NO
+party,stock_t,value,numeric,,NO
+party,stock_t,created_by,integer,,YES
+party,stock_t,created_at,timestamp without time zone,,YES
+party,stock_t,updated_by,integer,,YES
+party,stock_t,updated_at,timestamp without time zone,,YES
+party,stock_t,normalized_name,character varying,,YES
+party,stock_t,active_flag,boolean,,YES
+party,sub_services_t,service_id,integer,,NO
+party,sub_services_t,client_id,integer,,YES
+party,sub_services_t,service_lov_id,integer,,YES
+party,sub_services_t,start_date,date,,YES
+party,sub_services_t,end_date,date,,YES
+party,sub_services_t,active_flag,boolean,,YES
+party,sub_services_t,created_by,integer,,YES
+party,sub_services_t,creation_date,timestamp with time zone,,YES
+party,sub_services_t,last_updated_by,integer,,YES
+party,sub_services_t,last_updated_date,timestamp with time zone,,YES
+party,visit_docs_v,attachment_id,integer,,YES
+party,visit_docs_v,ref_table,character varying,,YES
+party,visit_docs_v,ref_id,integer,,YES
+party,visit_docs_v,attachment_type_id,integer,,YES
+party,visit_docs_v,attach_path,character varying,,YES
+party,visit_docs_v,attach_bkt,character varying,,YES
+party,visit_docs_v,attach_url,character varying,,YES
+party,visit_docs_v,removed_flag,boolean,,YES
+party,visit_docs_v,added_by,integer,,YES
+party,visit_docs_v,added_at,timestamp with time zone,,YES
+party,visit_docs_v,removed_by,integer,,YES
+party,visit_docs_v,removed_at,timestamp with time zone,,YES
+party,visit_docs_v,last_updated_by,integer,,YES
+party,visit_docs_v,last_updated_date,timestamp with time zone,,YES
+party,visitor_t,visit_id,integer,,NO
+party,visitor_t,visited_date,date,,NO
+party,visitor_t,subject,text,,YES
+party,visitor_t,content,text,,YES
+party,visitor_t,name,text,,YES
+party,visitor_t,created_by,integer,,YES
+party,visitor_t,created_at,timestamp without time zone,,YES
+party,visitor_t,last_updated_by,integer,,YES
+party,visitor_t,last_updated_at,timestamp without time zone,,YES
+party,visitor_t,client_id,integer,,YES
+party,visitor_t,status,integer,,YES
+party,visitor_t,assigned_to,integer,,YES
+party,visitor_t,handle_by,integer,,YES
+party,whatsapp_client_details,id,uuid,,NO
+party,whatsapp_client_details,client_id,integer,,YES
+party,whatsapp_client_details,client_name,character varying,,YES
+party,whatsapp_client_details,contact_person_name,character varying,,YES
+party,whatsapp_client_details,whatsapp_numbers,ARRAY,,YES
+party,whatsapp_client_details,whatsapp_groups,ARRAY,,YES
+party,whatsapp_client_details,is_active_client,boolean,,YES
+party,whatsapp_client_details,send_to,character varying,,YES
+party,whatsapp_client_details,created_by,integer,,YES
+party,whatsapp_client_details,creation_date,timestamp without time zone,,YES
+party,whatsapp_client_details,last_updated_by,integer,,YES
+party,whatsapp_client_details,last_updated_date,timestamp without time zone,,YES
+public,bs_data_t,int_id,uuid,,YES
+public,bs_data_t,doc_id,uuid,,YES
+public,bs_data_t,page_no,integer,,YES
+public,bs_data_t,stmt_line_no,integer,,YES
+public,bs_data_t,trx_date,date,,YES
+public,bs_data_t,value_date,date,,YES
+public,bs_data_t,description,character varying,,YES
+public,bs_data_t,ref_no_org,character varying,,YES
+public,bs_data_t,deposit,numeric,,YES
+public,bs_data_t,withdrawal,numeric,,YES
+public,bs_data_t,balance,numeric,,YES
+public,bs_data_t,created_by,integer,,YES
+public,bs_data_t,created_at,timestamp without time zone,,YES
+public,bs_data_t,updated_by,integer,,YES
+public,bs_data_t,updated_at,timestamp without time zone,,YES
+public,bs_data_t,deleted_flag,boolean,,YES
+public,bs_data_t_prakhar,int_id,uuid,,YES
+public,bs_data_t_prakhar,doc_id,uuid,,YES
+public,bs_data_t_prakhar,page_no,integer,,YES
+public,bs_data_t_prakhar,stmt_line_no,integer,,YES
+public,bs_data_t_prakhar,trx_date,date,,YES
+public,bs_data_t_prakhar,value_date,date,,YES
+public,bs_data_t_prakhar,description,character varying,,YES
+public,bs_data_t_prakhar,ref_no_org,character varying,,YES
+public,bs_data_t_prakhar,deposit,numeric,,YES
+public,bs_data_t_prakhar,withdrawal,numeric,,YES
+public,bs_data_t_prakhar,balance,numeric,,YES
+public,bs_data_t_prakhar,created_by,integer,,YES
+public,bs_data_t_prakhar,created_at,timestamp without time zone,,YES
+public,bs_data_t_prakhar,updated_by,integer,,YES
+public,bs_data_t_prakhar,updated_at,timestamp without time zone,,YES
+public,bs_data_t_prakhar,deleted_flag,boolean,,YES
+public,test_dt,S.No,integer,,YES
+public,test_dt,date,date,,YES
+public,v_free_count,count,bigint,,YES
+sysadmin,access_ctrl_mtrx_t,access_id,integer,,NO
+sysadmin,access_ctrl_mtrx_t,role_id,integer,,YES
+sysadmin,access_ctrl_mtrx_t,form_id,integer,,YES
+sysadmin,access_ctrl_mtrx_t,start_date,date,,YES
+sysadmin,access_ctrl_mtrx_t,end_date,date,,YES
+sysadmin,access_ctrl_mtrx_t,active_flag,boolean,,YES
+sysadmin,access_ctrl_mtrx_t,created_by,integer,,YES
+sysadmin,access_ctrl_mtrx_t,creation_date,timestamp with time zone,,YES
+sysadmin,access_ctrl_mtrx_t,last_updated_by,integer,,YES
+sysadmin,access_ctrl_mtrx_t,last_updated_date,timestamp with time zone,,YES
+sysadmin,fin_inst_branch_t,branch_id,integer,,NO
+sysadmin,fin_inst_branch_t,inst_id,integer,,NO
+sysadmin,fin_inst_branch_t,ifsc_code,character varying,11,NO
+sysadmin,fin_inst_branch_t,branch_name,character varying,200,NO
+sysadmin,fin_inst_branch_t,address,text,,YES
+sysadmin,fin_inst_branch_t,created_at,timestamp with time zone,,NO
+sysadmin,fin_institution_t,inst_id,integer,,NO
+sysadmin,fin_institution_t,inst_name,character varying,200,NO
+sysadmin,fin_institution_t,inst_short_name,character varying,50,NO
+sysadmin,fin_institution_t,fin_inst_type,character varying,100,NO
+sysadmin,fin_institution_t,stmt_email,character varying,255,YES
+sysadmin,fin_institution_t,created_at,timestamp with time zone,,NO
+sysadmin,form_t,form_id,integer,,NO
+sysadmin,form_t,form_name,character varying,,YES
+sysadmin,form_t,form_desc,character varying,,YES
+sysadmin,form_t,removed_flag,boolean,,YES
+sysadmin,form_t,added_by,integer,,YES
+sysadmin,form_t,added_date,timestamp with time zone,,YES
+sysadmin,form_t,removed_by,integer,,YES
+sysadmin,form_t,removed_date,timestamp with time zone,,YES
+sysadmin,form_t,form_menu,character varying,,YES
+sysadmin,form_t,menu_order,integer,,YES
+sysadmin,hasura_obj_exe_t,id,integer,,NO
+sysadmin,hasura_obj_exe_t,called_at,timestamp with time zone,,YES
+sysadmin,hasura_obj_exe_t,user_id,integer,,YES
+sysadmin,hasura_obj_exe_t,obj_name,character varying,,YES
+sysadmin,hasura_obj_exe_t,request,jsonb,,YES
+sysadmin,hasura_obj_exe_t,response,jsonb,,YES
+sysadmin,hasura_objects_t,obj_name,character varying,,YES
+sysadmin,hasura_objects_t,obj_type,character varying,,YES
+sysadmin,hasura_objects_t,decription,character varying,,YES
+sysadmin,hasura_objects_t,creation_date,timestamp with time zone,,YES
+sysadmin,hasura_objects_t,created_by,integer,,YES
+sysadmin,hasura_objects_t,updated_at,timestamp with time zone,,YES
+sysadmin,hasura_objects_t,updated_by,integer,,YES
+sysadmin,log_t,obj_name,character varying,,YES
+sysadmin,log_t,check_msg,character varying,,YES
+sysadmin,log_t,json_info,jsonb,,YES
+sysadmin,log_t,variable_value,character varying,,YES
+sysadmin,log_t,log_time,timestamp with time zone,,YES
+sysadmin,log_t,key,integer,,NO
+sysadmin,session_t,session_id,integer,,NO
+sysadmin,session_t,user_id,integer,,YES
+sysadmin,session_t,session_key,character varying,,YES
+sysadmin,session_t,login_time,timestamp with time zone,,YES
+sysadmin,session_t,session_validity,timestamp with time zone,,YES
+sysadmin,user_login_log_t,log_id,bigint,,NO
+sysadmin,user_login_log_t,user_id,integer,,NO
+sysadmin,user_login_log_t,login_time,timestamp with time zone,,NO
+sysadmin,user_login_log_t,logout_time,timestamp with time zone,,YES
+sysadmin,user_login_log_t,ip_address,character varying,45,YES
+sysadmin,user_t,user_id,integer,,NO
+sysadmin,user_t,user_name,character varying,,YES
+sysadmin,user_t,password,character varying,,YES
+sysadmin,user_t,employee_id,integer,,YES
+sysadmin,user_t,start_date,date,,YES
+sysadmin,user_t,end_date,date,,YES
+sysadmin,user_t,active_flag,boolean,,YES
+sysadmin,user_t,change_pwd,boolean,,YES
+sysadmin,user_t,password_date,timestamp with time zone,,YES
+sysadmin,user_t,password_accesses_left,integer,,YES
+sysadmin,user_t,last_logon_date,timestamp with time zone,,YES
+sysadmin,user_t,created_by,integer,,YES
+sysadmin,user_t,creation_date,timestamp with time zone,,YES
+sysadmin,user_t,last_updated_by,integer,,YES
+sysadmin,user_t,last_updated_date,timestamp with time zone,,YES
+sysadmin,user_t,penalty_amount,integer,,YES
+sysadmin,warninglog,log_id,integer,,NO
+sysadmin,warninglog,ref_table,character varying,255,NO
+sysadmin,warninglog,collide_id,character varying,255,NO
+sysadmin,warninglog,description,text,,YES
+sysadmin,warninglog,collide_with,character varying,255,YES
+sysadmin,warninglog,approve_flag,boolean,,YES
+sysadmin,warninglog,attribute_3,character varying,255,YES
+sysadmin,warninglog,attribute_4,character varying,255,YES
+sysadmin,warninglog,active_flag,boolean,,NO
+sysadmin,warninglog,created_by,integer,,NO
+sysadmin,warninglog,created_date,timestamp with time zone,,YES
+task,client_assignment_t,allocation_id,uuid,,NO
+task,client_assignment_t,client_id,integer,,YES
+task,client_assignment_t,gst_assign,integer,,YES
+task,client_assignment_t,income_tax_assign,integer,,YES
+task,client_assignment_t,start_date,date,,YES
+task,client_assignment_t,end_date,date,,YES
+task,client_assignment_t,active_flag,boolean,,YES
+task,client_assignment_t,complexity_id,integer,,YES
+task,client_assignment_t,attribute2,character varying,,YES
+task,client_assignment_t,attribute3,character varying,,YES
+task,client_assignment_t,attribute4,character varying,,YES
+task,client_assignment_t,attribute5,character varying,,YES
+task,client_assignment_t,attribute6,character varying,,YES
+task,client_assignment_t,attribute7,character varying,,YES
+task,client_assignment_t,attribute8,character varying,,YES
+task,client_assignment_t,attribute9,character varying,,YES
+task,client_assignment_t,attribute10,character varying,,YES
+task,client_assignment_t,created_by,integer,,YES
+task,client_assignment_t,created_at,timestamp with time zone,,YES
+task,client_assignment_t,updated_by,integer,,YES
+task,client_assignment_t,updated_at,timestamp with time zone,,YES
+task,client_assignment_tOLD,allocation_id,uuid,,NO
+task,client_assignment_tOLD,client_id,integer,,YES
+task,client_assignment_tOLD,gst_assign,integer,,YES
+task,client_assignment_tOLD,income_tax_assign,integer,,YES
+task,client_assignment_tOLD,start_date,date,,YES
+task,client_assignment_tOLD,end_date,date,,YES
+task,client_assignment_tOLD,active_flag,boolean,,YES
+task,client_assignment_tOLD,complexity_id,integer,,YES
+task,client_assignment_tOLD,attribute2,character varying,,YES
+task,client_assignment_tOLD,attribute3,character varying,,YES
+task,client_assignment_tOLD,attribute4,character varying,,YES
+task,client_assignment_tOLD,attribute5,character varying,,YES
+task,client_assignment_tOLD,attribute6,character varying,,YES
+task,client_assignment_tOLD,attribute7,character varying,,YES
+task,client_assignment_tOLD,attribute8,character varying,,YES
+task,client_assignment_tOLD,attribute9,character varying,,YES
+task,client_assignment_tOLD,attribute10,character varying,,YES
+task,client_assignment_tOLD,created_by,integer,,YES
+task,client_assignment_tOLD,created_at,timestamp with time zone,,YES
+task,client_assignment_tOLD,updated_by,integer,,YES
+task,client_assignment_tOLD,updated_at,timestamp with time zone,,YES
+task,task_docs_v,attachment_id,integer,,YES
+task,task_docs_v,ref_table,character varying,,YES
+task,task_docs_v,ref_id,integer,,YES
+task,task_docs_v,attachment_type_id,integer,,YES
+task,task_docs_v,attach_path,character varying,,YES
+task,task_docs_v,attach_bkt,character varying,,YES
+task,task_docs_v,attach_url,character varying,,YES
+task,task_docs_v,removed_flag,boolean,,YES
+task,task_docs_v,added_by,integer,,YES
+task,task_docs_v,added_at,timestamp with time zone,,YES
+task,task_docs_v,removed_by,integer,,YES
+task,task_docs_v,removed_at,timestamp with time zone,,YES
+task,task_docs_v,last_updated_by,integer,,YES
+task,task_docs_v,last_updated_date,timestamp with time zone,,YES
+task,task_t,task_id,integer,,NO
+task,task_t,parent_task_id,integer,,YES
+task,task_t,client_id,integer,,YES
+task,task_t,service_id,integer,,YES
+task,task_t,status_id,integer,,YES
+task,task_t,assigned_to_id,integer,,YES
+task,task_t,target_date,date,,YES
+task,task_t,subject,character varying,,YES
+task,task_t,description,character varying,,YES
+task,task_t,created_by,integer,,YES
+task,task_t,creation_date,timestamp with time zone,,YES
+task,task_t,last_updated_by,integer,,YES
+task,task_t,last_updated_date,timestamp with time zone,,YES
+task,task_t,fin_year,character varying,,YES
+task,task_t,period,character varying,,YES
+task,task_t,nxt_flw_up,timestamp with time zone,,YES
+task,task_t,reviewer_id,integer,,YES
+task,task_t,gst_reg_id,integer,,YES
+task,task_t,bill_type,character varying,,YES
+task,task_update_t,task_update_id,integer,,NO
+task,task_update_t,task_id,integer,,YES
+task,task_update_t,u_sub,character varying,,YES
+task,task_update_t,u_desc,character varying,,YES
+task,task_update_t,time_spent,integer,,YES
+task,task_update_t,removed_flag,boolean,,YES
+task,task_update_t,created_by,integer,,YES
+task,task_update_t,creation_date,timestamp with time zone,,YES
+task,task_update_t,removed_by,integer,,YES
+task,task_update_t,removed_date,timestamp with time zone,,YES
+task,task_update_t,sub_status_id,integer,,YES
+task,task_v,task_id,integer,,YES
+task,task_v,parent_task_id,integer,,YES
+task,task_v,client_id,integer,,YES
+task,task_v,service_id,integer,,YES
+task,task_v,status_id,integer,,YES
+task,task_v,assigned_to_id,integer,,YES
+task,task_v,target_date,date,,YES
+task,task_v,subject,character varying,,YES
+task,task_v,description,character varying,,YES
+task,task_v,created_by,integer,,YES
+task,task_v,creation_date,timestamp with time zone,,YES
+task,task_v,last_updated_by,integer,,YES
+task,task_v,last_updated_date,timestamp with time zone,,YES
+task,task_v,fin_year,character varying,,YES
+task,task_v,period,character varying,,YES
+task,task_v,nxt_flw_up,timestamp with time zone,,YES
+task,task_v,days_due,integer,,YES
+task,task_v,due_status,text,,YES
+task,validation_queue,id,bigint,,NO
+task,validation_queue,source_task_id,bigint,,NO
+task,validation_queue,assigned,boolean,,NO
+task,validation_queue,assigned_task_id,bigint,,YES
+task,validation_queue,priority,integer,,NO
+task,validation_queue,created_at,timestamp without time zone,,NO
+task,validation_queue,created_by,integer,,NO
+task,validation_queue,assigned_id,integer,,YES
+task,validation_queue,first_status,character varying,,YES

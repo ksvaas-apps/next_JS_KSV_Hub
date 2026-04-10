@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
@@ -8,10 +8,11 @@ import { useLOV } from "@/app/hooks/useLOV";
 import LoadingCard from "@/app/components/LoadingCard";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
+import { nowTimestamp } from "@/app/lib/utils";
 import SmallSpinner from "@/app/components/SmallSpinner";
 
 
-// ─── Constants ────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Constants â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 const UPLOAD_BUCKET = "inv-processing";
 
@@ -22,7 +23,7 @@ const SPLIT_PAGES_OPTIONS = [
   { name: "3 Pages Per Invoice",  code: 3 },
   { name: "4 Pages Per Invoice",  code: 4 },
   { name: "5 Pages Per Invoice",  code: 5 },
-  { name: "Custom…",             code: -1 },
+  { name: "Customâ€¦",             code: -1 },
 ];
 
 const BILL_TYPES = [
@@ -44,7 +45,7 @@ function generateMonthOptions() {
 const MONTH_OPTIONS = generateMonthOptions();
 
 
-// ─── Queries & Mutations ──────────────────────────────────────────────────────
+// â”€â”€â”€ Queries & Mutations â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 const QUERY_GST_CLIENTS = `
   query gst_clients {
@@ -150,7 +151,7 @@ const MUTATION_INSERT_WARNINGLOG = `
 
 const CHECK_HASH_API = "/api/finance/check-invoice-upload";
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Types â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 interface GstClient {
   client_id: number;
@@ -186,15 +187,13 @@ interface StagedFile {
   originalInvoiceCount?: number;  // computed value before any manual edit
 }
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function sanitizeFilename(name: string): string {
   return name.replace(/[^a-zA-Z0-9._-]/g, "");
 }
 
-function nowISO(): string {
-  return new Date().toISOString();
-}
+
 
 async function getPdfPageCount(file: File): Promise<number> {
   try {
@@ -212,7 +211,7 @@ async function getPdfPageCount(file: File): Promise<number> {
   }
 }
 
-// ─── Micro-components ─────────────────────────────────────────────────────────
+// â”€â”€â”€ Micro-components â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 
@@ -236,7 +235,7 @@ function StatusBadge({ processed }: { processed: boolean }) {
       </span>;
 }
 
-// ─── Main Page ────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Main Page â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function GstInvoicePage() {
   const { data: session, status } = useSession();
@@ -246,7 +245,7 @@ function GstInvoicePage() {
   const [clients, setClients] = useState<GstClient[]>([]);
   const [clientsLoading, setClientsLoading] = useState(false);
 
-  // ── Upload form state ────────────────────────────────────────────
+  // â”€â”€ Upload form state â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const [upGroup, setUpGroup] = useState("");
   const [upClient, setUpClient] = useState("");
   const [upGstnText, setUpGstnText] = useState("");   // free-text GST number
@@ -270,7 +269,7 @@ function GstInvoicePage() {
   const [uploadProgress, setUploadProgress] = useState<{ file: string; status: "pending" | "uploading" | "done" | "error" }[]>([]);
   const [hashChecking, setHashChecking] = useState(false);
 
-  // ── Search form state ─────────────────────────────────────────────
+  // â”€â”€ Search form state â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const [srchGroup, setSrchGroup] = useState("");
   const [srchClient, setSrchClient] = useState("");
   const [srchGstn, setSrchGstn] = useState("");
@@ -280,7 +279,7 @@ function GstInvoicePage() {
   const [searching, setSearching] = useState(false);
   const [searched, setSearched] = useState(false);
 
-  // ── Files modal ───────────────────────────────────────────────────
+  // â”€â”€ Files modal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const [filesModalOpen, setFilesModalOpen] = useState(false);
   const [filesModalRow, setFilesModalRow] = useState<UploadRow | null>(null);
   const [filesModalData, setFilesModalData] = useState<UploadFile[]>([]);
@@ -296,7 +295,7 @@ function GstInvoicePage() {
     setTimeout(() => setToast(null), 5000);
   }, []);
 
-  // ── Derived options ───────────────────────────────────────────────
+  // â”€â”€ Derived options â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   const groupOptions = useMemo(
     () => (lovData["Group"] ?? []).map((g) => ({ label: g.label, value: String(g.value) })),
@@ -327,7 +326,7 @@ function GstInvoicePage() {
 
   // Look up GSTN string from reg_typ_id across all loaded clients
   const getRegNo = useCallback((regTypId: number | null): string => {
-    if (!regTypId) return "—";
+    if (!regTypId) return "â€”";
     for (const c of clients) {
       const r = c.reg_nos.find((x) => x.reg_typ_id === regTypId);
       if (r) return r.reg_no;
@@ -339,7 +338,7 @@ function GstInvoicePage() {
     clients.find((c) => String(c.client_id) === upClient) ?? null,
     [clients, upClient]);
 
-  // ── Effects ───────────────────────────────────────────────────────
+  // â”€â”€ Effects â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   useEffect(() => {
     if (status !== "authenticated") return;
     fetchClients();
@@ -383,7 +382,7 @@ function GstInvoicePage() {
       const raw: any[] = data?.party_client_t ?? [];
       const mapped: GstClient[] = raw.map((r) => ({
         client_id: r.client_id,
-        trade_name: r.trade_name ?? "—",
+        trade_name: r.trade_name ?? "â€”",
         group_id: r.group_id ?? 0,
         reg_nos: r.reg_typ_ts ?? [],
       }));
@@ -395,7 +394,7 @@ function GstInvoicePage() {
     }
   }
 
-  // ── Upload handler ────────────────────────────────────────────────
+  // â”€â”€ Upload handler â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   function addFilesToBatch(files: StagedFile[], splitPages: string) {
     if (files.length === 0) return;
@@ -471,7 +470,7 @@ function GstInvoicePage() {
             }
           }
         } catch {
-          // Hash check failed — treat as unique (non-blocking)
+          // Hash check failed â€” treat as unique (non-blocking)
           seenNamesThisBatch.add(cleanName);
           uniqueFiles.push({ file, hash: null });
         }
@@ -514,7 +513,7 @@ function GstInvoicePage() {
       const details = invalidFiles
         .map((f) => `"${f.name}" has ${f.pages} pages, which is not divisible by ${splitPages}`)
         .join("; ");
-      showToast("error", `Split mismatch — ${details}. Please fix the pages per invoice or re-upload the correct file.`);
+      showToast("error", `Split mismatch â€” ${details}. Please fix the pages per invoice or re-upload the correct file.`);
       return;
     }
 
@@ -576,7 +575,7 @@ function GstInvoicePage() {
 
     const userId = (session?.user as any)?.userId ?? null;
     const recordsToInsert: any[] = [];
-    const stagedSfs: StagedFile[] = [];   // parallel to recordsToInsert — for warninglog
+    const stagedSfs: StagedFile[] = [];   // parallel to recordsToInsert â€” for warninglog
     const skipped: string[] = [];
 
     try {
@@ -633,6 +632,8 @@ function GstInvoicePage() {
           doc_hash: sf.hash ?? null,
           created_by: userId,
           last_updated_by: userId,
+          creation_date: nowTimestamp(),
+          last_updated_date: nowTimestamp(),
         };
 
         if (file.name.toLowerCase().endsWith(".pdf") && splitPagesNum > 0 && sf.invoiceCount !== undefined) {
@@ -672,9 +673,10 @@ function GstInvoicePage() {
             collide_id: String(docId),
             description:
               `Invoice count manually edited for "${sf.file.name}": ` +
-              `computed ${sf.originalInvoiceCount} (${sf.pdfPageCount} pages) → changed to ${sf.invoiceCount}`,
+              `computed ${sf.originalInvoiceCount} (${sf.pdfPageCount} pages) â†’ changed to ${sf.invoiceCount}`,
             collide_with: String(sf.originalInvoiceCount),
             created_by: userId ?? -1,
+            approve_flag: false,
           });
         }
       });
@@ -692,7 +694,7 @@ function GstInvoicePage() {
           if (tasks.length > 0) {
             await gql(MUTATION_UPDATE_TASK, {
               task_id: tasks[0].task_id,
-              _set: { status_id: 87, last_updated_by: userId, last_updated_date: nowISO() },
+              _set: { status_id: 87, last_updated_by: userId, last_updated_date: nowTimestamp() },
             });
           }
         } catch { /* task update failure is non-critical */ }
@@ -721,7 +723,7 @@ function GstInvoicePage() {
     if (searchResults.length > 0) { setSearchResults([]); setSearched(false); }
   }
 
-  // ── Search handler ────────────────────────────────────────────────
+  // â”€â”€ Search handler â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   function handleSearchClick() {
     if (!srchClient && !srchPeriod) {
       showToast("error", "Please select at least a Client or Period to search.");
@@ -746,7 +748,7 @@ function GstInvoicePage() {
       const raw: any[] = data?.inv_processing_inv_up_doc_t ?? [];
       const rows: UploadRow[] = raw.map((r) => ({
         client_id: r.client_id,
-        trade_name: r.client_t?.trade_name ?? "—",
+        trade_name: r.client_t?.trade_name ?? "â€”",
         gst_bill: r.gst_bill,
         period: r.period,
         gstn_reg_id: r.gstn_reg_id ?? null,  // integer reg_typ_id
@@ -770,7 +772,7 @@ function GstInvoicePage() {
     setSearchResults([]); setSearched(false);
   }
 
-  // ── View files modal ──────────────────────────────────────────────
+  // â”€â”€ View files modal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   async function openFilesModal(row: UploadRow) {
     setFilesModalRow(row);
     setFilesModalData([]);
@@ -791,19 +793,19 @@ function GstInvoicePage() {
     }
   }
 
-  // ── Drag-drop ─────────────────────────────────────────────────────
+  // â”€â”€ Drag-drop â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   function handleDrop(e: React.DragEvent) {
     e.preventDefault(); setStageDragging(false);
     const newFiles = Array.from(e.dataTransfer.files);
     setStageFiles((prev) => [...prev, ...newFiles]);
   }
 
-  // ─── Render ───────────────────────────────────────────────────────
+  // â”€â”€â”€ Render â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   return (
     <div className="h-full flex flex-col overflow-hidden bg-slate-50">
 
-      {/* ── Toast ── */}
+      {/* â”€â”€ Toast â”€â”€ */}
       {toast && (
         <div className={`fixed top-4 right-4 z-50 flex items-center gap-2 px-4 py-3 rounded-xl shadow-lg text-sm font-medium max-w-md
           ${toast.type === "success" ? "bg-emerald-500 text-white"
@@ -815,7 +817,7 @@ function GstInvoicePage() {
         </div>
       )}
 
-      {/* ── Files Modal ── */}
+      {/* â”€â”€ Files Modal â”€â”€ */}
       {filesModalOpen && (
         <div className="fixed inset-0 z-40 bg-black/40 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[80vh]">
@@ -873,13 +875,13 @@ function GstInvoicePage() {
         </div>
       )}
 
-      {/* ── Header ── */}
+      {/* â”€â”€ Header â”€â”€ */}
       <PageHeader category="GST" title="Invoice Management" />
 
-      {/* ── Body ── */}
+      {/* â”€â”€ Body â”€â”€ */}
       <div className="flex-1 overflow-hidden p-4 flex gap-4">
 
-        {/* â•â• LEFT: Upload Card â•â• */}
+        {/* Ã¢â€¢ÂÃ¢â€¢Â LEFT: Upload Card Ã¢â€¢ÂÃ¢â€¢Â */}
         <div className="w-80 shrink-0 flex flex-col bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
 
           {/* Card header */}
@@ -892,7 +894,7 @@ function GstInvoicePage() {
             <h2 className="text-xs font-bold text-indigo-800 uppercase tracking-wide">Upload Invoices</h2>
             <button
               onClick={resetUploadForm}
-              title="New — clear form"
+              title="New â€” clear form"
               className="ml-auto flex items-center gap-1 text-[10px] font-semibold text-indigo-400 hover:text-indigo-700 transition">
               <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
@@ -904,7 +906,7 @@ function GstInvoicePage() {
           {/* Form fields */}
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
 
-            {/* GSTN — free text, auto-resolves group/client */}
+            {/* GSTN â€” free text, auto-resolves group/client */}
             <div>
               <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                 GSTN <span className="text-red-400">*</span>
@@ -917,7 +919,7 @@ function GstInvoicePage() {
                   setUpGstnText(v);
                   if (!v) { setUpGroup(""); setUpClient(""); setUpGstnRegId(null); }
                 }}
-                placeholder="Type GST number to search…"
+                placeholder="Type GST number to searchâ€¦"
                 maxLength={15}
                 spellCheck={false}
                 className={`w-full px-2.5 py-1.5 text-xs font-mono border rounded-lg bg-white
@@ -939,7 +941,7 @@ function GstInvoicePage() {
               )}
             </div>
 
-            {/* Group + Client — for manual selection or shown auto-filled */}
+            {/* Group + Client â€” for manual selection or shown auto-filled */}
             <div>
               <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                 Group <span className="text-red-400">*</span>
@@ -973,7 +975,7 @@ function GstInvoicePage() {
               )}
             </div>
 
-            {/* Period + Bill Type — single row */}
+            {/* Period + Bill Type â€” single row */}
             <div className="flex gap-2">
               <div className="flex-1">
                 <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
@@ -1006,7 +1008,7 @@ function GstInvoicePage() {
               </label>
             </div>
 
-            {/* ── Add batch ── */}
+            {/* â”€â”€ Add batch â”€â”€ */}
             <div className="space-y-2 rounded-xl border border-slate-200 p-3 bg-slate-50/60">
               <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Add Files</p>
 
@@ -1016,7 +1018,7 @@ function GstInvoicePage() {
                   value={stageSplit}
                   options={SPLIT_PAGES_OPTIONS.map((o) => ({ label: o.name, value: String(o.code) }))}
                   onChange={(v) => { setStageSplit(v); if (v !== "-1") setStageCustomSplit(""); }}
-                  placeholder="Select…" />
+                  placeholder="Selectâ€¦" />
                 {stageSplit === "-1" && (
                   <div className="mt-1.5">
                     <input
@@ -1072,14 +1074,14 @@ function GstInvoicePage() {
 
             </div>
 
-            {/* Add to Queue — full-width solid button outside the Add Files box */}
+            {/* Add to Queue â€” full-width solid button outside the Add Files box */}
             <button type="button" onClick={() => { handleAddBatch(); }}
               disabled={stageFiles.length === 0 || hashChecking || (stageSplit === "-1" && (!stageCustomSplit || Number(stageCustomSplit) < 1))}
               className="w-full flex items-center justify-center gap-2 py-2 px-4 text-xs font-bold text-white
                          bg-indigo-500 hover:bg-indigo-600 disabled:bg-indigo-300 disabled:cursor-not-allowed
                          rounded-xl transition shadow-sm shadow-indigo-200">
               {hashChecking ? (
-                <><SmallSpinner /><span>Checking…</span></>
+                <><SmallSpinner /><span>Checkingâ€¦</span></>
               ) : (
                 <>
                   <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
@@ -1092,7 +1094,7 @@ function GstInvoicePage() {
           </div>
         </div>
 
-        {/* â•â• RIGHT: Search & Browse Card â•â• */}
+        {/* Ã¢â€¢ÂÃ¢â€¢Â RIGHT: Search & Browse Card Ã¢â€¢ÂÃ¢â€¢Â */}
         <div className="flex-1 flex flex-col bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden min-w-0">
 
           {/* Tab header + Submit All */}
@@ -1142,7 +1144,7 @@ function GstInvoicePage() {
               )}
             </button>
 
-            {/* Submit All — far right */}
+            {/* Submit All â€” far right */}
             <div className="ml-auto flex items-center gap-2">
               {stagedBatches.length > 0 && !uploading && (
                 <button onClick={() => setStagedBatches([])}
@@ -1156,7 +1158,7 @@ function GstInvoicePage() {
                 className="flex items-center gap-2 px-4 py-1.5 text-xs font-bold text-white bg-indigo-500 hover:bg-indigo-600
                            disabled:bg-indigo-300 disabled:cursor-not-allowed rounded-lg transition shadow-sm shadow-indigo-200">
                 {uploading ? (
-                  <><SmallSpinner /><span>Uploading…</span></>
+                  <><SmallSpinner /><span>Uploadingâ€¦</span></>
                 ) : (
                   <>
                     <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
@@ -1196,7 +1198,7 @@ function GstInvoicePage() {
                       : batch.files.reduce((sum, sf) => sum + (sf.invoiceCount ?? 0), 0);
                     const invoiceLabel = splitNum === 0
                       ? `${batchInvoiceTotal} invoice${batchInvoiceTotal !== 1 ? "s" : ""}`
-                      : `${splitNum}p/inv → ${batchInvoiceTotal > 0 ? batchInvoiceTotal + " inv" : batch.files.length + " file(s)"}`;
+                      : `${splitNum}p/inv â†’ ${batchInvoiceTotal > 0 ? batchInvoiceTotal + " inv" : batch.files.length + " file(s)"}`;
                     return (
                       <div key={bi} className="rounded-xl border border-indigo-100 overflow-hidden">
                         <div className="flex items-center gap-2 px-4 py-2.5 bg-indigo-50">
@@ -1230,13 +1232,13 @@ function GstInvoicePage() {
                                     <span className="text-[10px] text-slate-400">{(sf.file.size / 1024).toFixed(0)} KB</span>
                                     {sf.pdfPageCount !== undefined && sf.pdfPageCount > 0 && (
                                       <>
-                                        <span className="text-slate-300">·</span>
+                                        <span className="text-slate-300">Â·</span>
                                         <span className="text-[10px] text-slate-400">{sf.pdfPageCount} pages</span>
                                       </>
                                     )}
                                     {splitNum > 0 && (
                                       <>
-                                        <span className="text-slate-300">→</span>
+                                        <span className="text-slate-300">â†’</span>
                                         {isEditingThis ? (
                                           <input
                                             type="number"
@@ -1267,7 +1269,7 @@ function GstInvoicePage() {
                                         ) : (
                                           <button type="button"
                                             onClick={() => !uploading && setEditingInvCount({ bi, fi, val: sf.invoiceCount !== undefined ? String(sf.invoiceCount) : "" })}
-                                            title={sf.invoiceCount !== undefined ? "Click to edit invoice count" : "Page count unreadable — click to enter manually"}
+                                            title={sf.invoiceCount !== undefined ? "Click to edit invoice count" : "Page count unreadable â€” click to enter manually"}
                                             className={`flex items-center gap-0.5 text-[10px] font-bold transition group/inv
                                               ${sf.invoiceCount !== undefined
                                                 ? "text-indigo-600 hover:text-indigo-800"
@@ -1288,7 +1290,7 @@ function GstInvoicePage() {
                                 </div>
                                 {prog?.status === "done" && <span className="text-[10px] font-bold text-emerald-600">Done</span>}
                                 {prog?.status === "error" && <span className="text-[10px] font-bold text-red-500">Error</span>}
-                                {prog?.status === "uploading" && <span className="text-[10px] text-amber-500">Uploading…</span>}
+                                {prog?.status === "uploading" && <span className="text-[10px] text-amber-500">Uploadingâ€¦</span>}
                                 {!uploading && (
                                   <button type="button"
                                     onClick={() => setStagedBatches((p) =>
@@ -1313,7 +1315,7 @@ function GstInvoicePage() {
             </div>
           )}
 
-          {/* ── Browse Uploads panel ── */}
+          {/* â”€â”€ Browse Uploads panel â”€â”€ */}
           {rightTab === "browse" && (<>
 
           {/* Search filters */}
@@ -1428,13 +1430,13 @@ function GstInvoicePage() {
                       <td className="px-3 py-2 text-slate-500 font-mono text-[10px]">{getRegNo(row.gstn_reg_id)}</td>
                       <td className="px-3 py-2 text-center">
                         {row.full_doc_up
-                          ? <span className="inline-block w-4 h-4 rounded-full bg-indigo-100 text-indigo-600 text-[9px] font-bold leading-4 text-center">✓</span>
-                          : <span className="text-slate-300">—</span>}
+                          ? <span className="inline-block w-4 h-4 rounded-full bg-indigo-100 text-indigo-600 text-[9px] font-bold leading-4 text-center">âœ“</span>
+                          : <span className="text-slate-300">â€”</span>}
                       </td>
                       <td className="px-3 py-2 text-center">
                         {row.cancelled_bill_flag
-                          ? <span className="inline-block w-4 h-4 rounded-full bg-red-100 text-red-500 text-[9px] font-bold leading-4 text-center">✓</span>
-                          : <span className="text-slate-300">—</span>}
+                          ? <span className="inline-block w-4 h-4 rounded-full bg-red-100 text-red-500 text-[9px] font-bold leading-4 text-center">âœ“</span>
+                          : <span className="text-slate-300">â€”</span>}
                       </td>
                       <td className="px-3 py-2 text-center">
                         <StatusBadge processed={row.processed} />
@@ -1463,7 +1465,7 @@ function GstInvoicePage() {
   );
 }
 
-// ─── Wrapper ──────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Wrapper â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export default function GstInvoicePageWrapper() {
   return (
@@ -1472,3 +1474,4 @@ export default function GstInvoicePageWrapper() {
     </Suspense>
   );
 }
+

@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { gql } from "@/app/lib/gql";
 import { formatDate } from "@/app/lib/utils";
 import PageHeader from "../../components/PageHeader";
+import SearchSelect from "@/app/components/SearchSelect";
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 export default function LOVManagementPage() {
@@ -243,27 +244,21 @@ export default function LOVManagementPage() {
         {/* ── No Field Selected: Centered Picker ── */}
         {!selectedField && (
           <div className="max-w-md mx-auto mt-16">
-            <div className="bg-white rounded-2xl shadow-md border border-slate-200 overflow-hidden">
+            <div className="bg-white rounded-2xl shadow-md border border-slate-200">
               {/* Card header stripe */}
               <div className="bg-indigo-700 px-6 py-4">
                 <p className="text-xs font-semibold text-indigo-200 uppercase tracking-widest">Step 1</p>
                 <h2 className="text-base font-bold text-white mt-0.5">Choose a Field to Manage</h2>
               </div>
               <div className="px-6 py-5">
-                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">
-                  Field Name <span className="text-red-500">*</span>
-                </label>
-                <select
+                <SearchSelect
+                  label="Field Name *"
                   value={selectedField}
-                  onChange={(e) => { setSelectedField(e.target.value); handleReset(); }}
+                  options={fieldNames.map((f) => ({ label: f.label, value: String(f.value) }))}
+                  onChange={(v) => { setSelectedField(v); handleReset(); }}
                   disabled={fieldLoading}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 disabled:opacity-60"
-                >
-                  <option value="">— Select a field —</option>
-                  {fieldNames.map((f) => (
-                    <option key={f.value} value={f.value}>{f.label}</option>
-                  ))}
-                </select>
+                  loading={fieldLoading}
+                />
                 {error && (
                   <p className="mt-3 text-xs text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2">{error}</p>
                 )}

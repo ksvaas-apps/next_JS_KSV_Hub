@@ -6,8 +6,10 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { useLOV } from "@/app/hooks/useLOV";
+import { nowTimestamp } from "@/app/lib/utils";
 import PageHeader from "../../components/PageHeader";
 import SmallSpinner from "@/app/components/SmallSpinner";
+import SearchSelect from "@/app/components/SearchSelect";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type Institution = {
@@ -151,6 +153,7 @@ export default function FinInstitutionsPage() {
     setInsErrors({});
     setInsSaving(true); setInsSaveErr(null);
     const userId = (session?.user as any)?.userId ?? null;
+    if (!userId) { setInsSaveErr("Session not ready — please refresh and try again."); setInsSaving(false); return; }
     try {
       const obj = {
         ins_name:       insForm.ins_name,
@@ -166,7 +169,7 @@ export default function FinInstitutionsPage() {
               returning { ins_id ins_name ins_short_name ins_type_id stmt_email }
             }
           }`,
-          { objects: [{ ...obj, created_by: userId }] }
+          { objects: [{ ...obj, created_by: userId, last_updated_by: userId, last_updated_date: nowTimestamp() }] }
         );
         const saved: Institution = data.insert_fins_fin_ins_t.returning[0];
         setInsId(saved.ins_id);
@@ -180,7 +183,7 @@ export default function FinInstitutionsPage() {
               returning { ins_id ins_name ins_short_name ins_type_id stmt_email }
             }
           }`,
-          { InsId: insId, set: { ...obj, updated_by: userId, last_update_date: new Date().toISOString() } }
+          { InsId: insId, set: { ...obj, last_updated_by: userId, last_updated_date: nowTimestamp() } }
         );
         setSelectedInst(data.update_fins_fin_ins_t.returning[0]);
       }
@@ -225,6 +228,7 @@ export default function FinInstitutionsPage() {
     if (!code || !branchName.trim()) { setIfscError("IFSC and Branch Name are required"); return; }
     setBranchSaving(true); setBranchSaveErr(null);
     const userId = (session?.user as any)?.userId ?? null;
+    if (!userId) { setBranchSaveErr("Session not ready — please refresh and try again."); setBranchSaving(false); return; }
     try {
       await gql(
         `mutation($objects: [fins_fin_ins_branch_t_insert_input!]!) {
@@ -244,7 +248,7 @@ export default function FinInstitutionsPage() {
             address:           branchAddress,
             created_by:        userId,
             last_updated_by:   userId,
-            last_updated_date: new Date().toISOString(),
+            last_updated_date: nowTimestamp(),
           }],
         }
       );
@@ -556,19 +560,11 @@ function ISelect({ value, options, onChange, hasError }: {
   options: Array<string | { label: string; value: string | number }>;
   onChange: (v: string) => void; hasError?: boolean;
 }) {
+  const normalised = options.map(opt => ({
+    label: typeof opt === "object" ? opt.label : opt,
+    value: typeof opt === "object" ? String(opt.value) : opt,
+  }));
   return (
-    <select
-      value={value}
-      onChange={e => onChange(e.target.value)}
-      className={`w-full text-xs border rounded-lg px-2.5 py-1.5 text-slate-800 bg-white focus:outline-none focus:ring-2 transition
-        ${hasError ? "border-red-400 focus:ring-red-300" : "border-slate-300 focus:ring-indigo-400"}`}
-    >
-      <option value="">— Select —</option>
-      {options.map(opt => {
-        const v = typeof opt === "object" ? String(opt.value) : opt;
-        const l = typeof opt === "object" ? opt.label : opt;
-        return <option key={v} value={v}>{l}</option>;
-      })}
-    </select>
+    <SearchSelect value={value} options={normalised} onChange={onChange} hasError={hasError} />
   );
 }

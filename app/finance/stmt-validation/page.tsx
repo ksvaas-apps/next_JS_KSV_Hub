@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
@@ -72,14 +72,6 @@ const MUTATION_CALL_FN = `
   mutation call_fn($object: sysadmin_hasura_obj_exe_t_insert_input!) {
     action: insert_sysadmin_hasura_obj_exe_t(objects: [$object]) {
       returning { response }
-    }
-  }
-`;
-
-const MUTATION_INSERT_STMT_INT = `
-  mutation ins_stmt_int_t($object: fins_stmt_int_t_insert_input!) {
-    insert_fins_stmt_int_t_one(object: $object) {
-      int_id
     }
   }
 `;
@@ -238,6 +230,9 @@ export default function StmtValidationPage() {
   const [rows, setRows] = useState<IntRow[]>([]);
   const [tableLoading, setTableLoading] = useState(false);
   const [tableVisible, setTableVisible] = useState(false);
+
+  // Per-row edit mode: set of int_ids currently being edited
+  const [editingRows, setEditingRows] = useState<Set<string>>(new Set());
 
   // Inline edits: int_id → changed fields
   const [edits, setEdits] = useState<Map<string, RowEdits>>(new Map());
@@ -579,9 +574,15 @@ export default function StmtValidationPage() {
   }
 
   async function handleAddRow() {
-    const required = ["stmt_line_no", "trx_date", "description", "balance", "page_no"];
+    const required = ["stmt_line_no", "trx_date", "description", "withdrawal", "deposit", "balance", "page_no"];
     for (const f of required) {
-      if (!newRow[f]?.trim()) { showToast("error", `"${f}" is required.`); return; }
+      if (newRow[f] === null || newRow[f] === undefined || newRow[f] === "") {
+        showToast("error", `"${f}" is required.`); return;
+      }
+    }
+    const numericFields = ["stmt_line_no", "withdrawal", "deposit", "balance", "page_no"];
+    for (const f of numericFields) {
+      if (isNaN(Number(newRow[f]))) { showToast("error", `"${f}" must be numeric.`); return; }
     }
     const docId = rows[0]?.doc_id ?? filterDocId;
     if (!docId) { showToast("error", "No statement selected."); return; }
@@ -602,18 +603,22 @@ export default function StmtValidationPage() {
         balance: toNumStr(newRow.balance),
         page_no: Number(newRow.page_no),
         created_by: userId,
-        created_at: now,
-        updated_by: userId,
-        updated_at: now,
       };
 
-      const res = await gql(MUTATION_INSERT_STMT_INT, { object: row });
+      const res = await gql(MUTATION_CALL_FN, {
+        object: {
+          user_id: userId,
+          obj_name: "fins.add_stmt_ln",
+          request: { row },
+        },
+      });
 
-      if (!res?.insert_fins_stmt_int_t_one?.int_id) {
-        throw new Error("Add row failed.");
+      const response = res?.action?.returning?.[0]?.response;
+      if (!response?.ok) {
+        throw new Error(response?.msg || "Add row failed.");
       }
 
-      showToast("success", "Row added successfully.");
+      showToast("success", response.msg || "Row added successfully.");
       setAddRowOpen(false);
       await loadStmtData(errorsOnly);
     } catch (e: any) {
@@ -778,25 +783,35 @@ export default function StmtValidationPage() {
             </div>
             <div className="grid grid-cols-2 gap-3 text-xs">
               {[
-                { key: "stmt_line_no", label: "Line No *", type: "number" },
-                { key: "page_no", label: "Page No *", type: "number" },
-                { key: "trx_date", label: "Trx Date * (DD-MM-YYYY)" },
-                { key: "value_date", label: "Value Date (DD-MM-YYYY)" },
-                { key: "ref_no_org", label: "Ref No" },
-              ].map(({ key, label, type }) => (
+                { key: "stmt_line_no", label: "Line No", required: true, type: "number" },
+                { key: "page_no", label: "Page No", required: true, type: "number" },
+                { key: "trx_date", label: "Trx Date", required: true, type: "date" },
+                { key: "value_date", label: "Value Date", required: false, type: "date" },
+                { key: "ref_no_org", label: "Ref No", required: false },
+              ].map(({ key, label, required, type }) => (
                 <div key={key} className={key === "ref_no_org" ? "col-span-2" : ""}>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1">{label}</label>
-                  <InlineInput value={newRow[key] ?? ""} onChange={(v) => setNewRow((p) => ({ ...p, [key]: v }))} type={type ?? "text"} />
+                  <label className="block text-xs font-semibold text-slate-500 mb-1">
+                    {label}{required && <span className="text-red-500 ml-0.5">*</span>}
+                  </label>
+                  {type === "date" ? (
+                    <input
+                      type="date"
+                      value={newRow[key] ?? ""}
+                      onChange={(e) => setNewRow((p) => ({ ...p, [key]: e.target.value }))}
+                      className="w-full px-1.5 py-1 text-xs text-slate-800 border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-400" />
+                  ) : (
+                    <InlineInput value={newRow[key] ?? ""} onChange={(v) => setNewRow((p) => ({ ...p, [key]: v }))} type={type ?? "text"} />
+                  )}
                 </div>
               ))}
               <div className="col-span-2">
-                <label className="block text-xs font-semibold text-slate-500 mb-1">Description *</label>
+                <label className="block text-xs font-semibold text-slate-500 mb-1">Description <span className="text-red-500">*</span></label>
                 <textarea value={newRow.description ?? ""} onChange={(e) => setNewRow((p) => ({ ...p, description: e.target.value }))}
                   rows={2} className="w-full px-1.5 py-1 text-xs text-slate-800 border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-400 resize-none" />
               </div>
               {["deposit", "withdrawal", "balance"].map((key) => (
                 <div key={key}>
-                  <label className="block text-xs font-semibold text-slate-500 mb-1 capitalize">{key} *</label>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1 capitalize">{key} <span className="text-red-500">*</span></label>
                   <InlineInput value={newRow[key] ?? ""} onChange={(v) => setNewRow((p) => ({ ...p, [key]: v }))} type="number" />
                 </div>
               ))}
@@ -808,7 +823,7 @@ export default function StmtValidationPage() {
               </button>
               <button onClick={handleAddRow} disabled={addRowSaving}
                 className="flex-1 px-4 py-2 text-xs font-semibold text-white bg-indigo-500 hover:bg-indigo-600 disabled:opacity-50 rounded-xl transition">
-                {addRowSaving ? "Adding…" : "Add Row"}
+                {addRowSaving ? "Adding..." : "Add Row"}
               </button>
             </div>
           </div>
@@ -981,21 +996,20 @@ export default function StmtValidationPage() {
             </div>
           ) : (
             <div className="flex-1 overflow-auto">
-              <table className="w-full text-xs border-collapse">
+              <table className="min-w-full text-xs border-collapse" style={{ minWidth: "1100px" }}>
                 <thead>
                   <tr className="sticky top-0 bg-slate-50 border-b border-slate-200 z-10">
-                    <th className="px-3 py-2.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider w-20">Line</th>
-                    <th className="px-3 py-2.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">Trx Date</th>
-                    <th className="px-3 py-2.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">Val Date</th>
-                    <th className="px-3 py-2.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider w-24">Ref No</th>
-                    <th className="px-3 py-2.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">Description</th>
-                    <th className="px-3 py-2.5 text-right text-xs font-bold text-slate-500 uppercase tracking-wider w-28">Credit</th>
-                    <th className="px-3 py-2.5 text-right text-xs font-bold text-slate-500 uppercase tracking-wider w-28">Debit</th>
-                    <th className="px-3 py-2.5 text-right text-xs font-bold text-slate-500 uppercase tracking-wider w-32">Balance</th>
-                    <th className="px-3 py-2.5 text-center text-xs font-bold text-slate-500 uppercase tracking-wider w-20">Pg</th>
-                    <th className="px-3 py-2.5 text-center text-xs font-bold text-slate-500 uppercase tracking-wider w-16">Valid.</th>
-                    <th className="px-3 py-2.5 text-center text-xs font-bold text-slate-500 uppercase tracking-wider w-10">Del</th>
-                    <th className="px-2 py-2.5 text-center text-xs font-bold text-slate-500 uppercase w-20">PDF / Ctx</th>
+                    <th className="px-2 py-2.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider w-14">Line</th>
+                    <th className="px-2 py-2.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider w-24">Trx Date</th>
+                    <th className="px-2 py-2.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider w-24">Val Date</th>
+                    <th className="px-2 py-2.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider w-28">Ref No</th>
+                    <th className="px-2 py-2.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">Description</th>
+                    <th className="px-2 py-2.5 text-right text-xs font-bold text-slate-500 uppercase tracking-wider w-28">Credit</th>
+                    <th className="px-2 py-2.5 text-right text-xs font-bold text-slate-500 uppercase tracking-wider w-28">Debit</th>
+                    <th className="px-2 py-2.5 text-right text-xs font-bold text-slate-500 uppercase tracking-wider w-28">Balance</th>
+                    <th className="px-2 py-2.5 text-center text-xs font-bold text-slate-500 uppercase tracking-wider w-12">Pg</th>
+                    <th className="px-2 py-2.5 text-center text-xs font-bold text-slate-500 uppercase tracking-wider w-20">Valid.</th>
+                    <th className="px-2 py-2.5 text-center text-xs font-bold text-slate-500 uppercase w-20"></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1021,61 +1035,61 @@ export default function StmtValidationPage() {
                             : !item.isCtx && valAbs > 0 && valAbs <= 1 ? "border-l-2 border-l-amber-400"
                             : "border-l-2 border-l-transparent"}`}>
                         {/* Line No */}
-                        <td className="px-3 py-2">
-                          <InlineInput value={getCell(row, "stmt_line_no")}
-                            onChange={(v) => setCell(row.int_id, "stmt_line_no", v)}
-                            type="number" className="w-20" />
+                        <td className="px-2 py-2 w-14">
+                          {editingRows.has(row.int_id) && !item.isCtx
+                            ? <InlineInput value={getCell(row, "stmt_line_no")} onChange={(v) => setCell(row.int_id, "stmt_line_no", v)} type="number" className="w-12 text-center" />
+                            : <span className="text-slate-600 font-mono">{getCell(row, "stmt_line_no")}</span>}
                         </td>
                         {/* Trx Date */}
-                        <td className="px-3 py-2">
-                          <InlineInput value={getCell(row, "trx_date")}
-                            onChange={(v) => setCell(row.int_id, "trx_date", v)}
-                            className="w-28" />
+                        <td className="px-2 py-2 w-24 whitespace-nowrap">
+                          {editingRows.has(row.int_id) && !item.isCtx
+                            ? <InlineInput value={getCell(row, "trx_date")} onChange={(v) => setCell(row.int_id, "trx_date", v)} className="w-24" />
+                            : <span className="text-slate-700">{getCell(row, "trx_date")}</span>}
                         </td>
                         {/* Val Date */}
-                        <td className="px-3 py-2">
-                          <InlineInput value={getCell(row, "value_date")}
-                            onChange={(v) => setCell(row.int_id, "value_date", v)}
-                            className="w-28" />
+                        <td className="px-2 py-2 w-24 whitespace-nowrap">
+                          {editingRows.has(row.int_id) && !item.isCtx
+                            ? <InlineInput value={getCell(row, "value_date")} onChange={(v) => setCell(row.int_id, "value_date", v)} className="w-24" />
+                            : <span className="text-slate-700">{getCell(row, "value_date")}</span>}
                         </td>
                         {/* Ref No */}
-                        <td className="px-3 py-2">
-                          <InlineInput value={getCell(row, "ref_no_org")}
-                            onChange={(v) => setCell(row.int_id, "ref_no_org", v)}
-                            className="w-24" />
+                        <td className="px-2 py-2 w-28 max-w-[7rem] truncate">
+                          {editingRows.has(row.int_id) && !item.isCtx
+                            ? <InlineInput value={getCell(row, "ref_no_org")} onChange={(v) => setCell(row.int_id, "ref_no_org", v)} className="w-24" />
+                            : <span className="text-slate-600 truncate block" title={getCell(row, "ref_no_org")}>{getCell(row, "ref_no_org")}</span>}
                         </td>
                         {/* Description */}
-                        <td className="px-3 py-2 min-w-[220px]">
-                          <InlineInput value={getCell(row, "description")}
-                            onChange={(v) => setCell(row.int_id, "description", v)}
-                            className="w-full min-w-[220px]" />
+                        <td className="px-2 py-2 min-w-[220px]">
+                          {editingRows.has(row.int_id) && !item.isCtx
+                            ? <InlineInput value={getCell(row, "description")} onChange={(v) => setCell(row.int_id, "description", v)} className="w-full min-w-[220px]" />
+                            : <span className="text-slate-700 block truncate max-w-xs" title={getCell(row, "description")}>{getCell(row, "description")}</span>}
                         </td>
                         {/* Deposit / Credit */}
-                        <td className="px-3 py-2 text-right">
-                          <InlineInput value={getCell(row, "deposit")}
-                            onChange={(v) => setCell(row.int_id, "deposit", v)}
-                            type="number" className="w-28 text-right" />
+                        <td className="px-2 py-2 w-28 text-right">
+                          {editingRows.has(row.int_id) && !item.isCtx
+                            ? <InlineInput value={getCell(row, "deposit")} onChange={(v) => setCell(row.int_id, "deposit", v)} type="number" className="w-24 text-right" />
+                            : <span className="text-emerald-700 font-mono">{formatINR(row.deposit)}</span>}
                         </td>
                         {/* Withdrawal / Debit */}
-                        <td className="px-3 py-2 text-right">
-                          <InlineInput value={getCell(row, "withdrawal")}
-                            onChange={(v) => setCell(row.int_id, "withdrawal", v)}
-                            type="number" className="w-28 text-right" />
+                        <td className="px-2 py-2 w-28 text-right">
+                          {editingRows.has(row.int_id) && !item.isCtx
+                            ? <InlineInput value={getCell(row, "withdrawal")} onChange={(v) => setCell(row.int_id, "withdrawal", v)} type="number" className="w-24 text-right" />
+                            : <span className="text-red-600 font-mono">{formatINR(row.withdrawal)}</span>}
                         </td>
                         {/* Balance */}
-                        <td className="px-3 py-2 text-right">
-                          <InlineInput value={getCell(row, "balance")}
-                            onChange={(v) => setCell(row.int_id, "balance", v)}
-                            type="number" className="w-32 text-right" />
+                        <td className="px-2 py-2 w-28 text-right">
+                          {editingRows.has(row.int_id) && !item.isCtx
+                            ? <InlineInput value={getCell(row, "balance")} onChange={(v) => setCell(row.int_id, "balance", v)} type="number" className="w-24 text-right" />
+                            : <span className="text-slate-700 font-mono">{formatINR(row.balance)}</span>}
                         </td>
                         {/* Page No */}
-                        <td className="px-3 py-2 text-center">
-                          <InlineInput value={getCell(row, "page_no")}
-                            onChange={(v) => setCell(row.int_id, "page_no", v)}
-                            type="number" className="w-20 text-center" />
+                        <td className="px-2 py-2 w-12 text-center">
+                          {editingRows.has(row.int_id) && !item.isCtx
+                            ? <InlineInput value={getCell(row, "page_no")} onChange={(v) => setCell(row.int_id, "page_no", v)} type="number" className="w-12 text-center" />
+                            : <span className="text-slate-500 font-mono">{getCell(row, "page_no")}</span>}
                         </td>
                         {/* Validation */}
-                        <td className="px-3 py-2 text-center">
+                        <td className="px-2 py-2 w-20 text-center">
                           <div className="flex flex-col items-center gap-1">
                             {isForcedValid ? (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-50 text-purple-600 text-xs font-bold">
@@ -1087,7 +1101,6 @@ export default function StmtValidationPage() {
                             ) : (
                               <ValidationBadge value={row.validation} />
                             )}
-                            {/* Mark valid / unmark button — only for error rows, not context rows */}
                             {!item.isCtx && valAbs > 1 && !isDeleted && (
                               <button
                                 onClick={() => toggleForcedValid(row.int_id)}
@@ -1102,17 +1115,42 @@ export default function StmtValidationPage() {
                             )}
                           </div>
                         </td>
-                        {/* Delete toggle */}
-                        <td className="px-3 py-2 text-center">
-                          <button onClick={() => setCell(row.int_id, "deleted_flag", !isDeleted)}
-                            className={`w-8 h-4 rounded-full transition relative ${isDeleted ? "bg-red-500" : "bg-slate-200"}`}>
-                            <span className={`absolute top-0.5 w-3 h-3 bg-white rounded-full shadow transition-all`}
-                              style={{ left: isDeleted ? "17px" : "2px" }} />
-                          </button>
-                        </td>
-                        {/* Actions: PDF, Context expand, Revert */}
+                        {/* Actions: Edit, Delete, PDF, Context expand, Revert */}
                         <td className="px-2 py-2">
                           <div className="flex items-center gap-1">
+                            {/* Edit / Done toggle */}
+                            {!item.isCtx && (
+                              editingRows.has(row.int_id) ? (
+                                <button
+                                  onClick={() => setEditingRows(prev => { const s = new Set(prev); s.delete(row.int_id); return s; })}
+                                  title="Done editing"
+                                  className="p-1 rounded text-emerald-500 hover:text-emerald-700 hover:bg-emerald-50 transition">
+                                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                                  </svg>
+                                </button>
+                              ) : (
+                                <button
+                                  onClick={() => setEditingRows(prev => new Set(prev).add(row.int_id))}
+                                  title="Edit row"
+                                  className="p-1 rounded text-slate-300 hover:text-indigo-500 transition">
+                                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                                  </svg>
+                                </button>
+                              )
+                            )}
+                            {/* Delete toggle — row edit only */}
+                            {editingRows.has(row.int_id) && !item.isCtx && (
+                              <button
+                                onClick={() => setCell(row.int_id, "deleted_flag", !isDeleted)}
+                                title={isDeleted ? "Restore row" : "Mark for deletion"}
+                                className={`p-1 rounded transition ${isDeleted ? "text-red-500 hover:text-red-700 bg-red-50" : "text-slate-300 hover:text-red-500"}`}>
+                                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                </svg>
+                              </button>
+                            )}
                             {/* Open PDF */}
                             {row.input_pdf_path && row.page_no !== null && !item.isCtx && (
                               <button onClick={() => openPdfPage(row)}

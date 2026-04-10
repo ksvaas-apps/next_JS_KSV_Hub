@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
@@ -6,6 +6,8 @@ import { useLOV } from "@/app/hooks/useLOV";
 import { useFlowsApi } from "@/app/hooks/useFlowsApi";
 import { gql } from "@/app/lib/gql";
 import PageHeader from "../../components/PageHeader";
+import SearchSelect from "@/app/components/SearchSelect";
+import { nowTimestamp } from "@/app/lib/utils";
 
 async function gqlFetch(query: string, variables?: any) {
   const data = await gql(query, variables);
@@ -188,14 +190,14 @@ export default function MailsPage() {
 
   // Get status label from Mail Status LOV using status_id
   const getStatusLabel = useCallback((statusId: any): string => {
-    if (!statusId) return "—";
-    return statusLabelMap.get(statusId) ?? "—";
+    if (!statusId) return "â€”";
+    return statusLabelMap.get(statusId) ?? "â€”";
   }, [statusLabelMap]);
 
   // Get assigned to employee name using employee_id
   const getEmployeeName = useCallback((employeeId: any): string => {
-    if (!employeeId) return "—";
-    return employeeNameMap.get(employeeId) ?? "—";
+    if (!employeeId) return "â€”";
+    return employeeNameMap.get(employeeId) ?? "â€”";
   }, [employeeNameMap]);
 
   // Get Mail Status items filtered by selected Status (addl_value1)
@@ -685,6 +687,7 @@ export default function MailsPage() {
 
     try {
       setMailUpdateSaving(true);
+      const currentUserId = (session?.user as any)?.userId ?? null;
 
       const result = await gqlFetch(`
             mutation mail_t_upt($set: comms_emails_t_set_input, $in: [Int!]) {
@@ -700,8 +703,8 @@ export default function MailsPage() {
               assigned_to: editableAssignedTo ? parseInt(editableAssignedTo) : null,
               status_id: editableStatus ? parseInt(editableStatus) : null,
               junk: editableJunk,
-              updated_by: 1, // TODO: Replace with actual user context
-              updated_at: new Date().toISOString()
+              updated_by: currentUserId,
+              updated_at: nowTimestamp()
             }
           });
 
@@ -1188,7 +1191,7 @@ export default function MailsPage() {
     }
     
     // Pre-fill task description with mail subjects
-    const subjects = bulkMails.map((mail: any) => `• ${mail.subject}`).join('\n');
+    const subjects = bulkMails.map((mail: any) => `â€¢ ${mail.subject}`).join('\n');
     setTaskDescription(`Linked Mails:\n${subjects}`);
     setTaskTargetDate(getTargetDate());
     setBulkOperationType('create-task');
@@ -1205,17 +1208,17 @@ export default function MailsPage() {
     }
 
     const preFilledDesc = [
-      `── Linked Mails (${bulkMails.length}) ──`,
+      `â”€â”€ Linked Mails (${bulkMails.length}) â”€â”€`,
       ...bulkMails.map((mail: any, i: number) =>
         [
-          `[${i + 1}] ────────────────────────`,
-          `From    : ${mail.sender || '—'}`,
-          `To      : ${mail.recipients || '—'}`,
-          `Subject : ${mail.subject || '—'}`,
-          `Date    : ${mail.received_at ? new Date(mail.received_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }) : '—'}`
+          `[${i + 1}] â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€`,
+          `From    : ${mail.sender || 'â€”'}`,
+          `To      : ${mail.recipients || 'â€”'}`,
+          `Subject : ${mail.subject || 'â€”'}`,
+          `Date    : ${mail.received_at ? new Date(mail.received_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }) : 'â€”'}`
         ].join('\n')
       ),
-      `────────────────────────`
+      `â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€`
     ].join('\n\n');
 
     setUpdateTaskDescription(preFilledDesc);
@@ -1224,20 +1227,20 @@ export default function MailsPage() {
     setShowTaskUpdateModal(true);
   };
 
-  // Open single mail task update modal — pre-fills description with From/To/Subject/Date/Body Preview
+  // Open single mail task update modal â€” pre-fills description with From/To/Subject/Date/Body Preview
   const openTaskUpdateModal = () => {
     if (selectedMailDetail) {
-      const bodyText = (selectedMailDetail.body_html || selectedMailDetail.body_preview || '—').substring(0, 500);
+      const bodyText = (selectedMailDetail.body_html || selectedMailDetail.body_preview || 'â€”').substring(0, 500);
       const preFilledDesc = [
-        `────────────────────────`,
-        `From    : ${selectedMailDetail.sender || '—'}`,
-        `To      : ${selectedMailDetail.recipients || '—'}`,
-        `Subject : ${selectedMailDetail.subject || '—'}`,
-        `Date    : ${selectedMailDetail.received_at ? new Date(selectedMailDetail.received_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }) : '—'}`,
-        `────────────────────────`,
+        `â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€`,
+        `From    : ${selectedMailDetail.sender || 'â€”'}`,
+        `To      : ${selectedMailDetail.recipients || 'â€”'}`,
+        `Subject : ${selectedMailDetail.subject || 'â€”'}`,
+        `Date    : ${selectedMailDetail.received_at ? new Date(selectedMailDetail.received_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }) : 'â€”'}`,
+        `â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€`,
         `Mail Preview:`,
         bodyText,
-        `────────────────────────`
+        `â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€`
       ].join('\n');
       setUpdateTaskDescription(preFilledDesc);
     }
@@ -1272,7 +1275,7 @@ export default function MailsPage() {
     });
 
     if (invalidMails.length > 0) {
-      const subjects = invalidMails.map((m: any) => `• ${m.subject}`).join('\n');
+      const subjects = invalidMails.map((m: any) => `â€¢ ${m.subject}`).join('\n');
       alert(`Cannot perform operation on mails with "Task Created" or "Task Updated" status:\n\n${subjects}`);
       return;
     }
@@ -1301,7 +1304,7 @@ export default function MailsPage() {
             set: {
               junk: true,
               updated_by: currentUserId,
-              updated_at: new Date().toISOString()
+              updated_at: nowTimestamp()
             }
           });
 
@@ -1331,7 +1334,7 @@ export default function MailsPage() {
     });
 
     if (invalidMails.length > 0) {
-      const subjects = invalidMails.map((m: any) => `• ${m.subject}`).join('\n');
+      const subjects = invalidMails.map((m: any) => `â€¢ ${m.subject}`).join('\n');
       alert(`Cannot perform operation on mails with "Task Created" or "Task Updated" status:\n\n${subjects}`);
       return false;
     }
@@ -1412,7 +1415,8 @@ export default function MailsPage() {
               fin_year: taskFinYear || null,
               period: taskPeriod || null,
               created_by: currentUserId,
-              last_updated_by: currentUserId
+              last_updated_by: currentUserId,
+              creation_date: nowTimestamp()
             }]
           });
 
@@ -1439,7 +1443,7 @@ export default function MailsPage() {
               set: {
                 status_id: parseInt(taskCreatedStatusId),
                 updated_by: currentUserId,
-                updated_at: new Date().toISOString()
+                updated_at: nowTimestamp()
               }
             });
         
@@ -1556,7 +1560,7 @@ export default function MailsPage() {
             task_id: selectedTask.task_id,
             nxt_flw_up: bulkFollowupDatetime,
             last_updated_by: currentUserId,
-            last_updated_date: new Date().toISOString()
+            last_updated_date: nowTimestamp()
           });
 
       // Update all selected mails with task updated status
@@ -1576,7 +1580,7 @@ export default function MailsPage() {
               set: {
                 status_id: parseInt(taskUpdatedMailStatusId),
                 updated_by: currentUserId,
-                updated_at: new Date().toISOString()
+                updated_at: nowTimestamp()
               }
             });
 
@@ -1875,7 +1879,7 @@ export default function MailsPage() {
           ? new Date(`${updateFollowupDate}T${updateFollowupTime || '09:00'}:00`).toISOString()
           : null,
         last_updated_by: currentUserId,
-        last_updated_date: new Date().toISOString()
+        last_updated_date: nowTimestamp()
       };
       if (taskUpdatedStatusId) {
         taskUpdateSet.status_id = parseInt(taskUpdatedStatusId);
@@ -1914,7 +1918,7 @@ export default function MailsPage() {
               id: selectedMailDetail.id,
               status_id: parseInt(taskUpdatedMailStatusId),
               updated_by: currentUserId,
-              updated_at: new Date().toISOString()
+              updated_at: nowTimestamp()
             });
       }
 
@@ -2043,7 +2047,8 @@ export default function MailsPage() {
                 fin_year: taskFinYear || null,
                 period: taskPeriod || null,
                 created_by: currentUserId,
-                last_updated_by: currentUserId
+                last_updated_by: currentUserId,
+                creation_date: nowTimestamp()
               }
             ]
           });
@@ -2102,7 +2107,7 @@ export default function MailsPage() {
                 <button onClick={() => setShowComposeModal(true)}
                   className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 flex items-center gap-1.5"
                 >
-                  ✉ Compose
+                  âœ‰ Compose
                 </button>
               </div>
 
@@ -2401,12 +2406,12 @@ export default function MailsPage() {
                 <div className="px-4 py-2 bg-indigo-50 border-b border-indigo-100 flex items-center justify-between">
                   <span className="text-xs font-semibold text-indigo-700">
                     {selectedMailIds.size} selected
-                    {hasInvalidMailStatus && <span className="ml-2 text-amber-600">({invalidMailCount} with Task status — Create/Update disabled)</span>}
+                    {hasInvalidMailStatus && <span className="ml-2 text-amber-600">({invalidMailCount} with Task status â€” Create/Update disabled)</span>}
                   </span>
                   <div className="flex gap-1.5">
                     <button onClick={openBulkCreateTaskModal} disabled={hasInvalidMailStatus}
                       className={`px-3 py-1 rounded-lg text-xs font-bold ${ hasInvalidMailStatus ? "bg-slate-200 text-slate-400 cursor-not-allowed" : "bg-indigo-700 text-white hover:bg-indigo-800"}` }
-                    >✓ Create Task</button>
+                    >âœ“ Create Task</button>
                     <button onClick={openBulkUpdateTaskModal} disabled={hasInvalidMailStatus}
                       className={`px-3 py-1 rounded-lg text-xs font-bold ${ hasInvalidMailStatus ? "bg-slate-200 text-slate-400 cursor-not-allowed" : "bg-indigo-700 text-white hover:bg-indigo-800"}` }
                     >Update Task</button>
@@ -2418,7 +2423,7 @@ export default function MailsPage() {
                     >Mark Spam</button>
                     <button onClick={handleDeselectAll}
                       className="px-3 py-1 rounded-lg text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200"
-                    >✕ Deselect</button>
+                    >âœ• Deselect</button>
                   </div>
                 </div>
               )}
@@ -2436,7 +2441,7 @@ export default function MailsPage() {
                   {searchText && (
                     <button onClick={() => setSearchText("")}
                       className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-bold"
-                    >✕</button>
+                    >âœ•</button>
                   )}
                 </div>
                 <label className="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer whitespace-nowrap">
@@ -2509,9 +2514,9 @@ export default function MailsPage() {
                           <td className="px-4 py-2 text-xs text-slate-700 whitespace-nowrap">{getStatusLabel(mail.status_id)}</td>
                           <td className="px-4 py-2 text-center whitespace-nowrap">
                             {mail.has_attachments ? (
-                              <span className="inline-block px-2 py-0.5 bg-green-100 text-green-700 rounded text-xs font-medium">✓</span>
+                              <span className="inline-block px-2 py-0.5 bg-green-100 text-green-700 rounded text-xs font-medium">âœ“</span>
                             ) : (
-                              <span className="text-slate-300 text-xs">—</span>
+                              <span className="text-slate-300 text-xs">â€”</span>
                             )}
                           </td>
                         </tr>
@@ -2530,13 +2535,13 @@ export default function MailsPage() {
               <div className="bg-white rounded-2xl shadow-sm border border-slate-200 px-4 py-2.5 flex items-center gap-2 flex-wrap">
                 <button onClick={() => { setIsDetailViewOpen(false); setSelectedMailDetail(null); setMailDetailError(null); }}
                   className="px-4 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200"
-                >← Mail List</button>
+                >â† Mail List</button>
                 <div className="flex-1" />
                 {selectedMailDetail && getStatusLabel(selectedMailDetail.status_id) !== "Task Created" && getStatusLabel(selectedMailDetail.status_id) !== "Task Updated" && (
                   <>
                     <button onClick={openCreateTaskModal}
                       className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800"
-                    >✓ Create Task</button>
+                    >âœ“ Create Task</button>
                     <button onClick={openTaskUpdateModal}
                       className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800"
                     >Task Update</button>
@@ -2547,11 +2552,11 @@ export default function MailsPage() {
                 >Internal Update</button>
                 <button onClick={() => setShowReplyModal(true)}
                   className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800"
-                >↩ Reply</button>
+                >â†© Reply</button>
                 {selectedMailDetail?.has_attachments && (
                   <button onClick={() => { setShowAttachmentsModal(true); fetchAttachments(selectedMailDetail.message_id); }}
                     className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800"
-                  >📎 Attachments</button>
+                  >ðŸ“Ž Attachments</button>
                 )}
               </div>
 
@@ -2585,18 +2590,18 @@ export default function MailsPage() {
                       <div className="grid grid-cols-2 gap-3">
                         <div className="border-b border-slate-100 pb-2">
                           <label className="block text-xs font-semibold text-slate-500 mb-0.5 uppercase tracking-wide">From</label>
-                          <p className="text-slate-800 text-xs break-words">{selectedMailDetail.sender || "—"}</p>
+                          <p className="text-slate-800 text-xs break-words">{selectedMailDetail.sender || "â€”"}</p>
                         </div>
                         <div className="border-b border-slate-100 pb-2">
                           <label className="block text-xs font-semibold text-slate-500 mb-0.5 uppercase tracking-wide">To</label>
-                          <p className="text-slate-800 text-xs break-words">{selectedMailDetail.recipients || "—"}</p>
+                          <p className="text-slate-800 text-xs break-words">{selectedMailDetail.recipients || "â€”"}</p>
                         </div>
                       </div>
 
                       {/* Subject */}
                       <div className="border-b border-slate-100 pb-2">
                         <label className="block text-xs font-semibold text-slate-500 mb-0.5 uppercase tracking-wide">Subject</label>
-                        <p className="text-slate-800 text-xs break-words font-semibold">{selectedMailDetail.subject || "—"}</p>
+                        <p className="text-slate-800 text-xs break-words font-semibold">{selectedMailDetail.subject || "â€”"}</p>
                       </div>
 
                       {/* Received At and Spam in same line */}
@@ -2609,7 +2614,7 @@ export default function MailsPage() {
                                   day: '2-digit', month: 'short', year: 'numeric',
                                   hour: '2-digit', minute: '2-digit', hour12: true
                                 })
-                              : "—"}
+                              : "â€”"}
                           </p>
                         </div>
                         <div className="border-b border-slate-100 pb-2">
@@ -2621,9 +2626,9 @@ export default function MailsPage() {
                             Spam Mail
                           </label>
                           {editableJunk ? (
-                            <span className="inline-block px-2 py-0.5 bg-red-100 text-red-700 rounded text-xs font-medium">⚠️ Spam</span>
+                            <span className="inline-block px-2 py-0.5 bg-red-100 text-red-700 rounded text-xs font-medium">âš ï¸ Spam</span>
                           ) : (
-                            <span className="inline-block px-2 py-0.5 bg-green-100 text-green-700 rounded text-xs font-medium">✓ No</span>
+                            <span className="inline-block px-2 py-0.5 bg-green-100 text-green-700 rounded text-xs font-medium">âœ“ No</span>
                           )}
                         </div>
                       </div>
@@ -2672,7 +2677,7 @@ export default function MailsPage() {
                         >
                           {mailUpdateSaving ? (
                             <><div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white"></div>Saving...</>
-                          ) : "✓ Save Changes"}
+                          ) : "âœ“ Save Changes"}
                         </button>
                       </div>
                     </div>
@@ -2803,7 +2808,7 @@ export default function MailsPage() {
                           </div>
                           <button onClick={(e) => { e.stopPropagation(); downloadAttachment(attachment.id || attachment.attachment_id, attachment.name || attachment.filename); }}
                             className="px-3 py-1 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 ml-3"
-                          >⬇ Download</button>
+                          >â¬‡ Download</button>
                         </div>
                       ))}
                     </div>
@@ -2816,10 +2821,10 @@ export default function MailsPage() {
                         <button onClick={() => downloadMultipleAttachments(Array.from(selectedAttachments))}
                           disabled={selectedAttachments.size === 0}
                           className={`px-4 py-1.5 rounded-lg text-xs font-bold ${ selectedAttachments.size === 0 ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-indigo-700 text-white hover:bg-indigo-800'}` }
-                        >⬇ Selected ({selectedAttachments.size})</button>
+                        >â¬‡ Selected ({selectedAttachments.size})</button>
                         <button onClick={() => downloadMultipleAttachments(Array.from({ length: attachmentsList.length }, (_, i) => i))}
                           className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800"
-                        >⬇ All</button>
+                        >â¬‡ All</button>
                       </>
                     )}
                   </div>
@@ -2836,7 +2841,7 @@ export default function MailsPage() {
             <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
               <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-200 max-h-[90vh] flex flex-col">
                 <div className="px-5 py-3 flex justify-between items-center border-b border-slate-100 bg-indigo-50 rounded-t-2xl flex-shrink-0">
-                  <h2 className="text-sm font-bold text-slate-700">↩ Reply to Mail</h2>
+                  <h2 className="text-sm font-bold text-slate-700">â†© Reply to Mail</h2>
                   <button onClick={() => { setShowReplyModal(false); setReplyContent(""); setReplyAll(false); setReplyAttachments([]); }}
                     className="text-slate-400 hover:text-slate-700 p-1 rounded"
                   >
@@ -2849,7 +2854,7 @@ export default function MailsPage() {
                   {/* Recipient Info */}
                   <div className="p-3 bg-indigo-50 rounded-lg border border-indigo-100">
                     <p className="text-xs text-slate-700">
-                      <span className="font-bold">To:</span> {selectedMailDetail?.sender || "—"}</p>
+                      <span className="font-bold">To:</span> {selectedMailDetail?.sender || "â€”"}</p>
                     {replyAll && selectedMailDetail?.recipients && (
                       <p className="text-xs text-slate-700 mt-1">
                         <span className="font-bold">CC:</span> {Array.isArray(selectedMailDetail.recipients)
@@ -2899,7 +2904,7 @@ export default function MailsPage() {
                             </div>
                             <button onClick={() => setReplyAttachments(prev => prev.filter((_, i) => i !== idx))}
                               className="text-red-500 hover:text-red-700 text-xs font-bold"
-                            >✕</button>
+                            >âœ•</button>
                           </div>
                         ))}
                       </div>
@@ -2914,7 +2919,7 @@ export default function MailsPage() {
                   <button onClick={submitReply} disabled={replySending || !replyContent.trim()}
                     className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
                   >
-                    {replySending ? (<><div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white"></div>Sending...</>) : "↩ Send Reply"}
+                    {replySending ? (<><div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white"></div>Sending...</>) : "â†© Send Reply"}
                   </button>
                 </div>
               </div>
@@ -3177,7 +3182,7 @@ export default function MailsPage() {
                             </div>
                             <button onClick={() => setComposeAttachments(prev => prev.filter((_, i) => i !== idx))}
                               className="text-red-500 hover:text-red-700 text-xs font-bold"
-                            >✕</button>
+                            >âœ•</button>
                           </div>
                         ))}
                       </div>
@@ -3371,7 +3376,7 @@ export default function MailsPage() {
                   <h2 className="text-sm font-bold text-slate-700">Task Update</h2>
                   <button onClick={() => { setShowTaskUpdateModal(false); setUpdateTaskGroup(""); setUpdateTaskClient(""); setOpenTasks([]); setSelectedTask(null); }}
                     className="text-slate-400 hover:text-slate-700 text-xs font-bold"
-                  >✕</button>
+                  >âœ•</button>
                 </div>
 
                   {/* Modal Body */}
@@ -3516,14 +3521,14 @@ export default function MailsPage() {
 
       {/* ================= FOOTER ================= */}
       <footer className="bg-white border-t border-slate-200 text-xs text-slate-400 text-center py-2">
-        © {new Date().getFullYear()} KSV Associates. All Rights Reserved.
+        Â© {new Date().getFullYear()} KSV Associates. All Rights Reserved.
       </footer>
 
     </div>
   );
 }
 
-// ─── FloatingInput ────────────────────────────────────────────────────────────
+// â”€â”€â”€ FloatingInput â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 function FloatingInput({ label, value, onChange, type = "text", error, disabled, readOnly }: {
   label: string; value: string; onChange: (v: string) => void;
   type?: string; error?: string; disabled?: boolean; readOnly?: boolean;
@@ -3550,33 +3555,17 @@ function FloatingInput({ label, value, onChange, type = "text", error, disabled,
   );
 }
 
-// ─── FloatingSelect ───────────────────────────────────────────────────────────
+// â”€â”€â”€ FloatingSelect â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 function FloatingSelect({ label, value, options, onChange, error, disabled }: {
   label: string; value: string;
   options: Array<{ label: string; value: string }>;
   onChange: (v: string) => void; error?: string; disabled?: boolean;
 }) {
-  const hasAsterisk = label.includes("*");
-  const text = label.replace("*", "").trim();
   return (
     <div className="flex flex-col gap-1">
-      <label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-        {text}{hasAsterisk && <span className="text-red-500 ml-0.5">*</span>}
-      </label>
-      <select
-        value={value}
-        onChange={e => onChange(e.target.value)}
-        disabled={disabled}
-        className={`text-xs border rounded-lg px-2.5 py-1.5 w-full focus:outline-none focus:ring-2 focus:ring-indigo-400 appearance-none
-          ${disabled ? "bg-slate-50 text-slate-400 cursor-not-allowed" : "bg-white text-slate-800"}
-          ${error ? "border-red-400" : "border-slate-200"}`}
-      >
-        <option value="" />
-        {options.map(opt => (
-          <option key={opt.value} value={opt.value}>{opt.label}</option>
-        ))}
-      </select>
+      <SearchSelect label={label} value={value} options={options} onChange={onChange} disabled={disabled} hasError={!!error} />
       {error && <p className="text-red-500 text-xs mt-1">{error}</p>}
     </div>
   );
 }
+

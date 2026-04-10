@@ -6,9 +6,11 @@ import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { decrypt } from "@/app/lib/crypto";
+import { nowTimestamp } from "@/app/lib/utils";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../components/PageHeader";
 import SmallSpinner from "@/app/components/SmallSpinner";
+import SearchSelect from "@/app/components/SearchSelect";
 
 // ─── Flat-style FloatingInput ────────────────────────────────────────────────
 function FloatingInput({
@@ -454,6 +456,8 @@ export default function TaskPage() {
             subject: editSubject,
             description: editDescription,
             parent_task_id: editIsSubTask && editParentTask ? parseInt(editParentTask) : null,
+            last_updated_by: session?.user?.userId ?? null,
+            last_updated_date: nowTimestamp(),
           },
         }
       );
@@ -536,6 +540,8 @@ export default function TaskPage() {
             description: newDescription,
             parent_task_id: newIsSubTask && newParentTask ? parseInt(newParentTask) : null,
             created_by: session?.user?.userId ?? null,
+            creation_date: nowTimestamp(),
+            last_updated_by: session?.user?.userId ?? null,
           }],
         }
       );
@@ -744,25 +750,23 @@ export default function TaskPage() {
               {/* ── Filters ── */}
               <div className="bg-white rounded-2xl shadow-sm border border-slate-200 px-4 py-3 flex flex-wrap gap-3 items-center">
                 {/* Group */}
-                <select value={filterGroup} onChange={(e) => setFilterGroup(e.target.value)}
-                  className="px-3 py-1.5 text-xs font-bold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 min-w-28"
-                >
-                  <option value="">All Groups</option>
-                  {(lovData["Group"] || []).map((g: any) => (
-                    <option key={g.value} value={g.value}>{g.label}</option>
-                  ))}
-                </select>
+                <SearchSelect
+                  value={filterGroup}
+                  options={[{ label: "All Groups", value: "" }, ...(lovData["Group"] || []).map((g: any) => ({ label: g.label, value: String(g.value) }))]}
+                  onChange={setFilterGroup}
+                  placeholder="All Groups"
+                  className="min-w-28"
+                />
 
                 {/* Client */}
-                <select value={filterClient} onChange={(e) => setFilterClient(e.target.value)}
+                <SearchSelect
+                  value={filterClient}
+                  options={[{ label: "All Clients", value: "" }, ...clients.map((c) => ({ label: c.legal_name, value: String(c.client_id) }))]}
+                  onChange={setFilterClient}
+                  placeholder="All Clients"
                   disabled={!filterGroup}
-                  className="px-3 py-1.5 text-xs font-bold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 min-w-32 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <option value="">All Clients</option>
-                  {clients.map((c) => (
-                    <option key={c.client_id} value={c.client_id}>{c.legal_name}</option>
-                  ))}
-                </select>
+                  className="min-w-32"
+                />
 
                 {/* Status multi-select */}
                 <div className="relative" ref={statusDropdownRef}>
@@ -801,14 +805,13 @@ export default function TaskPage() {
                 </div>
 
                 {/* Assigned To */}
-                <select value={filterAssignedTo} onChange={(e) => setFilterAssignedTo(e.target.value)}
-                  className="px-3 py-1.5 text-xs font-bold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 min-w-36"
-                >
-                  <option value="">All Assignees</option>
-                  {employees.map((e) => (
-                    <option key={e.employee_id} value={e.employee_id}>{e.first_name} {e.last_name}</option>
-                  ))}
-                </select>
+                <SearchSelect
+                  value={filterAssignedTo}
+                  options={[{ label: "All Assignees", value: "" }, ...employees.map((e) => ({ label: `${e.first_name} ${e.last_name || ""}`.trim(), value: String(e.employee_id) }))]}
+                  onChange={setFilterAssignedTo}
+                  placeholder="All Assignees"
+                  className="min-w-36"
+                />
 
                 {/* Search */}
                 <input type="text" placeholder="Search by subject..."
@@ -931,33 +934,33 @@ export default function TaskPage() {
                     <div className="p-4 space-y-3">
                       {/* Group + Client */}
                       <div className="grid grid-cols-2 gap-3">
-                        <FloatingSelect label="Group" value={editGroup}
+                        <SearchSelect label="Group" value={editGroup}
                           options={(lovData["Group"] || []).map((g: any) => ({ label: g.label, value: String(g.value) }))}
                           onChange={(v) => { setEditGroup(v); setEditClient(""); }}
                         />
-                        <FloatingSelect label="Client *" value={editClient}
+                        <SearchSelect label="Client *" value={editClient}
                           options={editClients.map((c) => ({ label: c.legal_name, value: String(c.client_id) }))}
                           onChange={setEditClient} disabled={!editGroup}
                         />
                       </div>
                       {/* Service + Status */}
                       <div className="grid grid-cols-2 gap-3">
-                        <FloatingSelect label="Service *" value={editService}
+                        <SearchSelect label="Service *" value={editService}
                           options={(lovData["Services"] || []).map((s: any) => ({ label: s.label, value: String(s.value) }))}
                           onChange={setEditService}
                         />
-                        <FloatingSelect label="Status *" value={editStatus}
+                        <SearchSelect label="Status *" value={editStatus}
                           options={(lovData["Task Status"] || []).map((s: any) => ({ label: s.label, value: String(s.value) }))}
                           onChange={setEditStatus}
                         />
                       </div>
                       {/* Assigned To + Reviewer */}
                       <div className="grid grid-cols-2 gap-3">
-                        <FloatingSelect label="Assigned To *" value={editAssignedTo}
+                        <SearchSelect label="Assigned To *" value={editAssignedTo}
                           options={employees.map((e) => ({ label: `${e.first_name} ${e.last_name || ""}`.trim(), value: String(e.employee_id) }))}
                           onChange={setEditAssignedTo}
                         />
-                        <FloatingSelect label="Reviewer" value={editReviewer}
+                        <SearchSelect label="Reviewer" value={editReviewer}
                           options={reviewers.map((e) => ({ label: `${e.first_name} ${e.last_name || ""}`.trim(), value: String(e.employee_id) }))}
                           onChange={setEditReviewer}
                         />
@@ -968,32 +971,30 @@ export default function TaskPage() {
                       {(editNeedsFY || editNeedsPeriod) && (
                         <div className="grid grid-cols-2 gap-3">
                           {editNeedsFY && (
-                            <FloatingSelect label="Financial Year *" value={editFinYear}
+                            <SearchSelect label="Financial Year *" value={editFinYear}
                               options={FIN_YEAR_OPTIONS} onChange={setEditFinYear}
                             />
                           )}
                           {editNeedsPeriod && (
-                            <FloatingSelect label="Period *" value={editPeriod}
+                            <SearchSelect label="Period *" value={editPeriod}
                               options={PERIOD_OPTIONS} onChange={setEditPeriod}
                             />
                           )}
                         </div>
                       )}
                       {/* Sub Task */}
-                      <label className="flex items-center gap-2 cursor-pointer">
+                      <label className="flex items-center gap-2 cursor-not-allowed opacity-60">
                         <input type="checkbox" checked={editIsSubTask}
-                          onChange={(e) => {
-                            setEditIsSubTask(e.target.checked);
-                            if (e.target.checked && editClient) fetchParentTasks(editClient, setParentTaskOptions);
-                          }}
-                          className="w-4 h-4 cursor-pointer"
+                          disabled
+                          className="w-4 h-4 cursor-not-allowed"
                         />
                         <span className="text-xs font-semibold text-slate-600">Sub Task</span>
                       </label>
                       {editIsSubTask && (
-                        <FloatingSelect label="Parent Task *" value={editParentTask}
+                        <SearchSelect label="Parent Task *" value={editParentTask}
                           options={parentTaskOptions.map((t) => ({ label: `[${t.task_id}] ${t.subject}`, value: String(t.task_id) }))}
                           onChange={setEditParentTask}
+                          disabled
                         />
                       )}
                       {/* Subject */}
@@ -1136,33 +1137,33 @@ export default function TaskPage() {
             <div className="p-5 space-y-3 flex-1 overflow-y-auto">
               {/* Group + Client */}
               <div className="grid grid-cols-2 gap-3">
-                <FloatingSelect label="Group" value={newGroup}
+                <SearchSelect label="Group" value={newGroup}
                   options={(lovData["Group"] || []).map((g: any) => ({ label: g.label, value: String(g.value) }))}
                   onChange={setNewGroup}
                 />
-                <FloatingSelect label="Client *" value={newClient}
+                <SearchSelect label="Client *" value={newClient}
                   options={newClients.map((c) => ({ label: c.legal_name, value: String(c.client_id) }))}
                   onChange={setNewClient} disabled={!newGroup}
                 />
               </div>
               {/* Service + Status */}
               <div className="grid grid-cols-2 gap-3">
-                <FloatingSelect label="Service *" value={newService}
+                <SearchSelect label="Service *" value={newService}
                   options={(lovData["Services"] || []).map((s: any) => ({ label: s.label, value: String(s.value) }))}
                   onChange={setNewService}
                 />
-                <FloatingSelect label="Status *" value={newStatus}
+                <SearchSelect label="Status *" value={newStatus}
                   options={(lovData["Task Status"] || []).map((s: any) => ({ label: s.label, value: String(s.value) }))}
                   onChange={setNewStatus}
                 />
               </div>
               {/* Assigned To + Reviewer */}
               <div className="grid grid-cols-2 gap-3">
-                <FloatingSelect label="Assigned To *" value={newAssignedTo}
+                <SearchSelect label="Assigned To *" value={newAssignedTo}
                   options={employees.map((e) => ({ label: `${e.first_name} ${e.last_name || ""}`.trim(), value: String(e.employee_id) }))}
                   onChange={setNewAssignedTo}
                 />
-                <FloatingSelect label="Reviewer" value={newReviewer}
+                <SearchSelect label="Reviewer" value={newReviewer}
                   options={reviewers.map((e) => ({ label: `${e.first_name} ${e.last_name || ""}`.trim(), value: String(e.employee_id) }))}
                   onChange={setNewReviewer}
                 />
@@ -1173,12 +1174,12 @@ export default function TaskPage() {
               {(newNeedsFY || newNeedsPeriod) && (
                 <div className="grid grid-cols-2 gap-3">
                   {newNeedsFY && (
-                    <FloatingSelect label="Financial Year *" value={newFinYear}
+                    <SearchSelect label="Financial Year *" value={newFinYear}
                       options={FIN_YEAR_OPTIONS} onChange={setNewFinYear}
                     />
                   )}
                   {newNeedsPeriod && (
-                    <FloatingSelect label="Period *" value={newPeriod}
+                    <SearchSelect label="Period *" value={newPeriod}
                       options={PERIOD_OPTIONS} onChange={setNewPeriod}
                     />
                   )}
@@ -1196,7 +1197,7 @@ export default function TaskPage() {
                 <span className="text-xs font-semibold text-slate-600">Sub Task</span>
               </label>
               {newIsSubTask && (
-                <FloatingSelect label="Parent Task *" value={newParentTask}
+                <SearchSelect label="Parent Task *" value={newParentTask}
                   options={newParentTaskOptions.map((t) => ({ label: `[${t.task_id}] ${t.subject}`, value: String(t.task_id) }))}
                   onChange={setNewParentTask}
                 />
@@ -1241,15 +1242,12 @@ export default function TaskPage() {
                           <tr key={att.id}>
                             <td className="px-3 py-1.5 text-slate-700 max-w-[140px] truncate" title={att.file.name}>{att.file.name}</td>
                             <td className="px-3 py-1.5">
-                              <select value={att.type}
-                                onChange={(e) => setNewAttachments(prev => prev.map(a => a.id === att.id ? { ...a, type: e.target.value } : a))}
-                                className="px-1.5 py-1 text-xs border border-slate-200 rounded text-slate-700 bg-white w-full"
-                              >
-                                <option value="">— Type —</option>
-                                {(lovData["Attachment Type"] || []).map((t: any) => (
-                                  <option key={t.value} value={t.value}>{t.label}</option>
-                                ))}
-                              </select>
+                              <SearchSelect
+                                value={att.type}
+                                options={(lovData["Attachment Type"] || []).map((t: any) => ({ label: t.label, value: String(t.value) }))}
+                                onChange={(v) => setNewAttachments(prev => prev.map(a => a.id === att.id ? { ...a, type: v } : a))}
+                                placeholder="— Type —"
+                              />
                             </td>
                             <td className="px-3 py-1.5">
                               <input type="text" value={att.desc}
@@ -1337,15 +1335,12 @@ export default function TaskPage() {
                           <tr key={att.id}>
                             <td className="px-3 py-1.5 text-slate-700 max-w-[140px] truncate" title={att.file.name}>{att.file.name}</td>
                             <td className="px-3 py-1.5">
-                              <select value={att.type}
-                                onChange={(e) => setUpdateAttachments(prev => prev.map(a => a.id === att.id ? { ...a, type: e.target.value } : a))}
-                                className="px-1.5 py-1 text-xs border border-slate-200 rounded text-slate-700 bg-white w-full"
-                              >
-                                <option value="">— Type —</option>
-                                {(lovData["Attachment Type"] || []).map((t: any) => (
-                                  <option key={t.value} value={t.value}>{t.label}</option>
-                                ))}
-                              </select>
+                              <SearchSelect
+                                value={att.type}
+                                options={(lovData["Attachment Type"] || []).map((t: any) => ({ label: t.label, value: String(t.value) }))}
+                                onChange={(v) => setUpdateAttachments(prev => prev.map(a => a.id === att.id ? { ...a, type: v } : a))}
+                                placeholder="— Type —"
+                              />
                             </td>
                             <td className="px-3 py-1.5">
                               <input type="text" value={att.desc}
@@ -1394,7 +1389,7 @@ export default function TaskPage() {
               </button>
             </div>
             <div className="p-5 space-y-3">
-              <FloatingSelect label="Reviewer *" value={reviewReviewerId}
+              <SearchSelect label="Reviewer *" value={reviewReviewerId}
                 options={reviewers.map((e) => ({ label: `${e.first_name} ${e.last_name || ""}`.trim(), value: String(e.employee_id) }))}
                 onChange={setReviewReviewerId}
               />

@@ -48,7 +48,9 @@ export async function encrypt(plaintext: string): Promise<string> {
 
 /** Decrypt base64 ciphertext back to the original string. */
 export async function decrypt(encrypted: string): Promise<string> {
-  const buf = Uint8Array.from(atob(encrypted), (c) => c.charCodeAt(0));
+  const clean = encrypted.trim();
+  if (!clean) throw new Error("decrypt: empty input");
+  const buf = Uint8Array.from(atob(clean), (c) => c.charCodeAt(0));
   const iv = buf.slice(0, 12);
   const cipher = buf.slice(12);
   const key = await _importKey(["decrypt"]);

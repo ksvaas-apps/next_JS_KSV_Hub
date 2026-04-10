@@ -1,10 +1,10 @@
-"use client";
+﻿"use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { encrypt, decrypt } from "@/app/lib/crypto";
-import { formatDate } from "@/app/lib/utils";
+import { formatDate, nowTimestamp } from "@/app/lib/utils";
 import { useSearchParams } from "next/navigation";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
@@ -162,9 +162,9 @@ interface FullPageRow {
 
 
 function formatINR(val: string | number | null | undefined): string {
-  if (val === null || val === undefined || val === "" || val === "NA") return "—";
+  if (val === null || val === undefined || val === "" || val === "NA") return "Saving...";
   const n = parseFloat(String(val).replace(/,/g, ""));
-  if (isNaN(n)) return "—";
+  if (isNaN(n)) return "Saving...";
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(n);
 }
 
@@ -182,9 +182,7 @@ function parseToFloat(value: string | number | null | undefined): number {
   return isNaN(n) ? 0 : n;
 }
 
-function nowISO(): string {
-  return new Date().toISOString().replace("T", " ").substring(0, 19);
-}
+
 
 // --- Micro-components ---------------------------------------------------------
 
@@ -399,13 +397,13 @@ function StmtErrorMgtPage() {
       const raw = (data?.file_file_upload_t ?? []) as any[];
       const entries: StmtLovEntry[] = raw.map((r) => ({
         doc_id: r.doc_id,
-        group_name: r.client_t?.lov_t?.value ?? "—",
+        group_name: r.client_t?.lov_t?.value ?? "â€”",
         client_id: r.client_t?.client_id ?? 0,
-        client_name: r.client_t?.legal_name ?? "—",
-        account_number: r.account_t?.account_number ?? "—",
+        client_name: r.client_t?.legal_name ?? "â€”",
+        account_number: r.account_t?.account_number ?? "â€”",
         stmt_frm: r.stmt_frm ?? "",
         stmt_to: r.stmt_to ?? "",
-        ins_short_name: r.fin_ins_t?.ins_short_name ?? "—",
+        ins_short_name: r.fin_ins_t?.ins_short_name ?? "â€”",
       }));
       setStmtLovList(entries);
     } catch (e: any) {
@@ -476,7 +474,7 @@ function StmtErrorMgtPage() {
         const errText = ct.includes("text/plain")
           ? await res.text().then(async (t) => { try { return JSON.stringify(JSON.parse(await decrypt(t))); } catch { return t; } })
           : await res.text();
-        throw new Error(`API responded with ${res.status}${errText ? ` — ${errText.slice(0, 300)}` : ""}`);
+        throw new Error(`API responded with ${res.status}${errText ? ` â€” ${errText.slice(0, 300)}` : ""}`);
       }
       if (ct.includes("application/pdf") || ct.includes("octet-stream")) {
         const blob = await res.blob();
@@ -522,7 +520,7 @@ function StmtErrorMgtPage() {
         const errText = ct.includes("text/plain")
           ? await res.text().then(async (t) => { try { return JSON.stringify(JSON.parse(await decrypt(t))); } catch { return t; } })
           : await res.text();
-        throw new Error(`API responded with ${res.status}${errText ? ` — ${errText.slice(0, 300)}` : ""}`);
+        throw new Error(`API responded with ${res.status}${errText ? ` â€” ${errText.slice(0, 300)}` : ""}`);
       }
       if (ct.includes("application/pdf") || ct.includes("octet-stream")) {
         const blob = await res.blob();
@@ -571,10 +569,25 @@ function StmtErrorMgtPage() {
   // -- Save ----------------------------------------------------------
   async function handleSave(mode: "close" | "next") {
     if (!editRow) return;
+
+    if (!editDeleteFlag) {
+      const missing: string[] = [];
+      if (!editTrxDate) missing.push("Transaction Date");
+      if (!editValueDate) missing.push("Value Date");
+      if (!editDescription?.trim()) missing.push("Description");
+      if (!parseToFloat(editDeposit) && !parseToFloat(editWithdrawal))
+        missing.push("Credit or Debit (at least one required)");
+      if (!editBalance?.trim()) missing.push("Balance");
+      if (missing.length) {
+        showToast("error", `Required: ${missing.join(", ")}`);
+        return;
+      }
+    }
+
     setEditSaving(true);
     try {
       const userId = (session?.user as any)?.userId ?? 1;
-      const now = nowISO();
+      const now = nowTimestamp();
 
       const errorSet: Record<string, unknown> = { updated_by: userId, updated_at: now };
 
@@ -904,7 +917,7 @@ function StmtErrorMgtPage() {
                           </svg>
                         </div>
                         <div className="min-w-0">
-                          <p className="text-xs font-bold text-slate-700">Page {row.page_no ?? "—"}</p>
+                          <p className="text-xs font-bold text-slate-700">Page {row.page_no ?? "â€”"}</p>
                           <p className="text-[10px] text-slate-400 truncate max-w-[200px]">{row.file_upload_t?.input_pdf_path ?? "No path"}</p>
                         </div>
                         <svg className="w-3.5 h-3.5 text-amber-400 ml-auto shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
@@ -953,12 +966,12 @@ function StmtErrorMgtPage() {
                             ${isOpening ? "bg-indigo-100 cursor-wait" : isBlocked ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}
                             ${!isOpening && !isBlocked ? (idx % 2 === 0 ? "bg-white hover:bg-indigo-50/40" : "bg-slate-50/50 hover:bg-indigo-50/40") : ""}`}>
                           <td className="px-3 py-2 text-slate-400 font-mono">{row.stmt_line_no ?? idx + 1}</td>
-                          <td className="px-3 py-2 text-slate-400 font-mono">{row.page_no ?? "—"}</td>
+                          <td className="px-3 py-2 text-slate-400 font-mono">{row.page_no ?? "â€”"}</td>
                           <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{formatDate(row.trx_date)}</td>
                           <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{formatDate(row.value_date)}</td>
-                          <td className="px-3 py-2 text-slate-600 max-w-[100px] truncate">{row.ref_no_org ?? "—"}</td>
+                          <td className="px-3 py-2 text-slate-600 max-w-[100px] truncate">{row.ref_no_org ?? "â€”"}</td>
                           <td className="px-3 py-2 text-slate-600 max-w-[240px] truncate" title={row.description ?? ""}>
-                            {row.description ?? "—"}
+                            {row.description ?? "â€”"}
                           </td>
                           <td className="px-3 py-2 text-right text-emerald-700 font-mono whitespace-nowrap">{formatINR(row.deposit)}</td>
                           <td className="px-3 py-2 text-right text-red-600 font-mono whitespace-nowrap">{formatINR(row.withdrawal)}</td>
@@ -1012,8 +1025,8 @@ function StmtErrorMgtPage() {
                   <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                 </svg>
                 <p className="text-xs font-bold text-slate-700 truncate">
-                  Line {editRow.stmt_line_no ?? "—"}
-                  <span className="text-slate-400 font-normal ml-1">&middot; Page {editRow.page_no ?? "—"}</span>
+                  Line {editRow.stmt_line_no ?? "â€”"}
+                  <span className="text-slate-400 font-normal ml-1">&middot; Page {editRow.page_no ?? "â€”"}</span>
                 </p>
               </div>
               {activeRows.length > 0 && (
@@ -1040,27 +1053,27 @@ function StmtErrorMgtPage() {
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">Transaction Details</p>
                 <div className="space-y-3">
                   <div className="grid grid-cols-2 gap-3">
-                    <FField label="Transaction Date">
+                    <FField label="Transaction Date" required>
                       <FInput value={editTrxDate} onChange={setEditTrxDate} placeholder="YYYY-MM-DD" />
                     </FField>
-                    <FField label="Value Date">
+                    <FField label="Value Date" required>
                       <FInput value={editValueDate} onChange={setEditValueDate} placeholder="YYYY-MM-DD" />
                     </FField>
                   </div>
                   <FField label="Ref. No. (Original)">
                     <FInput value={editRefNo} onChange={setEditRefNo} placeholder="Reference number" />
                   </FField>
-                  <FField label="Description">
+                  <FField label="Description" required>
                     <FTextarea value={editDescription} onChange={setEditDescription} placeholder="Transaction description" rows={3} />
                   </FField>
                   <div className="grid grid-cols-3 gap-2">
-                    <FField label="Credit">
+                    <FField label="Credit" required>
                       <FInput value={editDeposit} onChange={setEditDeposit} placeholder="0.00" />
                     </FField>
-                    <FField label="Debit">
+                    <FField label="Debit" required>
                       <FInput value={editWithdrawal} onChange={setEditWithdrawal} placeholder="0.00" />
                     </FField>
-                    <FField label="Balance">
+                    <FField label="Balance" required>
                       <FInput value={editBalance} onChange={setEditBalance} placeholder="0.00" />
                     </FField>
                   </div>
@@ -1101,7 +1114,7 @@ function StmtErrorMgtPage() {
               )}
             </div>
 
-            {/* Action buttons — fixed at bottom */}
+            {/* Action buttons â€” fixed at bottom */}
             <div className="shrink-0 px-4 py-3 border-t border-slate-100 bg-white flex gap-2">
               <button onClick={closeEditPanel}
                 className="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition">
@@ -1113,7 +1126,7 @@ function StmtErrorMgtPage() {
               </button>
               <button onClick={() => handleSave("next")} disabled={editSaving}
                 className="flex-1 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 rounded-lg transition">
-                {editSaving ? "—" : "Update & Next"}
+                {editSaving ? "Saving..." : "Update & Next"}
               </button>
             </div>
           </div>
@@ -1129,7 +1142,7 @@ function StmtErrorMgtPage() {
                 </svg>
                 <span className="font-medium">Statement Page</span>
                 <span className="text-slate-400">&middot;</span>
-                <span className="font-bold text-white">Page {editRow.page_no ?? "—"}</span>
+                <span className="font-bold text-white">Page {editRow.page_no ?? "â€”"}</span>
                 {editRow.file_upload_t?.input_pdf_path && (
                   <>
                     <span className="text-slate-400">&middot;</span>
@@ -1228,7 +1241,7 @@ function StmtErrorMgtPage() {
                       {row.page_no ?? "?"}
                     </div>
                     <div className="min-w-0">
-                      <p className="text-xs font-semibold text-slate-700">Page {row.page_no ?? "—"}</p>
+                      <p className="text-xs font-semibold text-slate-700">Page {row.page_no ?? "â€”"}</p>
                       <p className="text-[10px] text-slate-400 truncate">{row.file_upload_t?.input_pdf_path ?? "No path"}</p>
                     </div>
                     {isSelected && (
@@ -1249,7 +1262,7 @@ function StmtErrorMgtPage() {
                 </svg>
                 <span className="font-medium">Statement Page</span>
                 <span className="text-slate-400">&middot;</span>
-                <span className="font-bold text-white">Page {fullPageViewRow.page_no ?? "—"}</span>
+                <span className="font-bold text-white">Page {fullPageViewRow.page_no ?? "â€”"}</span>
                 {fullPageViewRow.file_upload_t?.input_pdf_path && (
                   <>
                     <span className="text-slate-400">&middot;</span>
@@ -1271,7 +1284,7 @@ function StmtErrorMgtPage() {
               {pdfLoading && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-100 z-10 gap-3">
                   <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600" />
-                  <p className="text-sm text-slate-500 font-medium">Loading page {fullPageViewRow.page_no}…</p>
+                  <p className="text-sm text-slate-500 font-medium">Loading page {fullPageViewRow.page_no}â€¦</p>
                 </div>
               )}
               {!pdfLoading && pdfError && (
@@ -1316,3 +1329,5 @@ export default function StmtErrorsPage() {
     </Suspense>
   );
 }
+
+

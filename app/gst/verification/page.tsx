@@ -552,6 +552,7 @@ function GstVerificationPage() {
                          (selectedGstnLabel ? `, GSTN ${selectedGstnLabel}` : "") + ".",
             collide_with: approvedIds.join(","),
             created_by:  userId ?? -1,
+            approve_flag: false,
           }],
         }).catch(() => {});
       }

@@ -4,6 +4,8 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { decrypt, encrypt } from "@/app/lib/crypto";
+import SearchSelect from "@/app/components/SearchSelect";
+import { nowTimestamp } from "@/app/lib/utils";
 
 async function attachPost(fd: FormData) {
   const metaKeys = ['ref_id', 'ref_table', 'attachment_type', 'bucket'];
@@ -480,21 +482,16 @@ interface FSelectProps {
 }
 
 function FSelect({ label, value, options, onChange, placeholder = "Select...", disabled = false, required = false }: FSelectProps) {
+  const labelText = required ? `${label} *` : label;
   return (
-    <div className="flex flex-col gap-1">
-      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-        {label}{required && <span className="text-red-500 ml-1">*</span>}
-      </label>
-      <select
-        value={value ?? ""}
-        onChange={e => onChange(e.target.value === "" ? null : (isNaN(Number(e.target.value)) ? e.target.value : Number(e.target.value)))}
-        disabled={disabled}
-        className="px-2.5 py-1.5 text-xs text-slate-800 border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition disabled:bg-slate-50 disabled:text-slate-400"
-      >
-        <option value="">{placeholder}</option>
-        {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-      </select>
-    </div>
+    <SearchSelect
+      label={labelText}
+      value={String(value ?? "")}
+      options={options.map(o => ({ label: o.label, value: String(o.value) }))}
+      onChange={v => onChange(v === "" ? null : (isNaN(Number(v)) ? v : Number(v)))}
+      placeholder={placeholder}
+      disabled={disabled}
+    />
   );
 }
 
@@ -559,9 +556,7 @@ function todayStr() {
   return new Date().toISOString().split("T")[0];
 }
 
-function nowStr() {
-  return new Date().toISOString().replace("T", " ").slice(0, 19);
-}
+
 
 async function hashFile(file: File): Promise<string> {
   const buf = await file.arrayBuffer();
@@ -1097,7 +1092,7 @@ export default function RequirementsPage() {
           where: { asset_id: { _eq: paymentAssetId }, account_no: { _eq: norm }, active_flag: { _eq: true } },
         });
         if ((dup.party_asset_payment_t ?? []).length > 0) {
-          await gql(M_WARNING_LOG, { objects: [{ client_id: selectedClient, message: `Duplicate payment for account ${payAccNo} on asset ${paymentAssetName}`, created_by: session?.user?.userId ?? null }] }).catch(() => null);
+          await gql(M_WARNING_LOG, { objects: [{ client_id: selectedClient, message: `Duplicate payment for account ${payAccNo} on asset ${paymentAssetName}`, created_by: session?.user?.userId ?? null, approve_flag: false }] }).catch(() => null);
           toast("Warning: A payment with this account number already exists for this asset", "warning");
           setSavingPayment(false);
           return;
@@ -1125,9 +1120,9 @@ export default function RequirementsPage() {
               account_type_id: payAccTypeId,
               cv_loan_typ: isCvLoanType ? payCvLoan : null,
               active_flag: true,
-              creation_date: nowStr(),
+              creation_date: nowTimestamp(),
               created_by: session?.user?.userId ?? null,
-              last_updated_date: nowStr(),
+              last_updated_date: nowTimestamp(),
               last_updated_by: session?.user?.userId ?? null,
             }],
           });
@@ -1158,13 +1153,13 @@ export default function RequirementsPage() {
         ref_no: payRefNo.trim() || null,
         payment_date: payDate,
         updated_by: session?.user?.userId ?? null,
-        updated_at: nowStr(),
+        updated_at: nowTimestamp(),
       };
       if (payEditId) {
         await gql(M_UPDATE_PAYMENT_MANY, { updates: [{ where: { payment_id: { _eq: payEditId } }, _set: base }] });
         toast("Payment updated", "success");
       } else {
-        await gql(M_INSERT_PAYMENT, { objects: [{ ...base, active_flag: true, created_by: session?.user?.userId ?? null, created_at: nowStr() }] });
+        await gql(M_INSERT_PAYMENT, { objects: [{ ...base, active_flag: true, created_by: session?.user?.userId ?? null, created_at: nowTimestamp() }] });
         toast("Payment saved", "success");
       }
       resetPayForm();
@@ -1193,7 +1188,7 @@ export default function RequirementsPage() {
           where: { normalized_asset_name: { _eq: normalized }, client_id: { _eq: selectedClient }, active_flag: { _eq: true } },
         });
         if ((dup.party_client_asset_t ?? []).length > 0) {
-          await gql(M_WARNING_LOG, { objects: [{ client_id: selectedClient, message: `Duplicate asset: ${assetName}`, created_by: session?.user?.userId ?? null }] }).catch(() => null);
+          await gql(M_WARNING_LOG, { objects: [{ client_id: selectedClient, message: `Duplicate asset: ${assetName}`, created_by: session?.user?.userId ?? null, approve_flag: false }] }).catch(() => null);
           toast("Warning: An asset with this name already exists for this client", "warning");
           setSavingAsset(false);
           return;
@@ -1213,7 +1208,7 @@ export default function RequirementsPage() {
             purchase_from: assetPurchaseFrom.trim() || null,
             gstn: assetGstn.trim().toUpperCase() || null,
             updated_by: session?.user?.userId ?? null,
-            updated_at: nowStr(),
+            updated_at: nowTimestamp(),
           },
         });
         savedAssetId = assetEditId;
@@ -1231,7 +1226,9 @@ export default function RequirementsPage() {
             client_id: selectedClient,
             active_flag: true,
             created_by: session?.user?.userId ?? null,
+            created_at: nowTimestamp(),
             updated_by: session?.user?.userId ?? null,
+            updated_at: nowTimestamp(),
           }],
         });
         savedAssetId = r.insert_party_client_asset_t.returning[0].asset_id;
@@ -1294,7 +1291,7 @@ export default function RequirementsPage() {
         const norm = normalizeStr(investAccNo).toUpperCase();
         const dup = await gql(Q_DUP_INVEST, { client_id: selectedClient, bank_name_id: investBankId, account_no: norm });
         if ((dup.party_client_investment_t ?? []).length > 0) {
-          await gql(M_WARNING_LOG, { objects: [{ client_id: selectedClient, message: `Duplicate FD account: ${investAccNo}`, created_by: session?.user?.userId ?? null }] }).catch(() => null);
+          await gql(M_WARNING_LOG, { objects: [{ client_id: selectedClient, message: `Duplicate FD account: ${investAccNo}`, created_by: session?.user?.userId ?? null, approve_flag: false }] }).catch(() => null);
           toast("Warning: An FD with this account number already exists", "warning");
           setSavingInvest(false);
           return;
@@ -1307,7 +1304,7 @@ export default function RequirementsPage() {
         end_date: investEndDate || null,
         client_id: selectedClient,
         updated_by: session?.user?.userId ?? null,
-        updated_at: nowStr(),
+        updated_at: nowTimestamp(),
         ...(isFD ? { bank_name_id: investBankId, branch_name_id: investBranchId, account_no: normalizeStr(investAccNo).toUpperCase(), invst_name: null, invst_pan: null }
                  : { invst_name: investName.trim(), invst_pan: investPan.trim().toUpperCase(), bank_name_id: null, branch_name_id: null, account_no: null }),
       };
@@ -1316,7 +1313,7 @@ export default function RequirementsPage() {
         await gql(M_UPDATE_INVEST, { investment_id: investEditId, _set: base });
         toast("Investment updated", "success");
       } else {
-        await gql(M_INSERT_INVEST, { object: { ...base, active_flag: true, created_by: session?.user?.userId ?? null, created_at: nowStr() } });
+        await gql(M_INSERT_INVEST, { object: { ...base, active_flag: true, created_by: session?.user?.userId ?? null, created_at: nowTimestamp() } });
         toast("Investment saved", "success");
       }
       closeInvestModal();
@@ -1369,12 +1366,12 @@ export default function RequirementsPage() {
         value: Number(stockValue),
         stock_date: stockDate,
         updated_by: session?.user?.userId ?? null,
-        updated_at: nowStr(),
+        updated_at: nowTimestamp(),
       };
       if (!stockEditId) {
         const dup = await gql(Q_DUP_STOCK, { normalized_name: base.normalized_name, client_id: selectedClient });
         if ((dup.party_stock_t ?? []).length > 0) {
-          await gql(M_WARNING_LOG, { objects: [{ client_id: selectedClient, message: `Duplicate stock: ${stockName}`, created_by: session?.user?.userId ?? null }] }).catch(() => null);
+          await gql(M_WARNING_LOG, { objects: [{ client_id: selectedClient, message: `Duplicate stock: ${stockName}`, created_by: session?.user?.userId ?? null, approve_flag: false }] }).catch(() => null);
           toast("Warning: A stock entry with this name already exists", "warning");
           setSavingStock(false);
           return;
@@ -1384,7 +1381,7 @@ export default function RequirementsPage() {
         await gql(M_UPDATE_STOCK, { stock_id: stockEditId, _set: base });
         toast("Stock updated", "success");
       } else {
-        await gql(M_INSERT_STOCK, { object: { ...base, client_id: selectedClient, active_flag: true, created_by: session?.user?.userId ?? null, created_at: nowStr() } });
+        await gql(M_INSERT_STOCK, { object: { ...base, client_id: selectedClient, active_flag: true, created_by: session?.user?.userId ?? null, created_at: nowTimestamp() } });
         toast("Stock saved", "success");
       }
       closeStockModal();
@@ -1427,7 +1424,7 @@ export default function RequirementsPage() {
             gst_no: ledgerPartyGst.trim().toUpperCase() || "___NO_GST___",
           });
           if ((dup.party_client_party_t ?? []).length > 0) {
-            await gql(M_WARNING_LOG, { objects: [{ client_id: selectedClient, message: `Duplicate party: PAN ${ledgerPartyPan} GST ${ledgerPartyGst}`, created_by: session?.user?.userId ?? null }] }).catch(() => null);
+            await gql(M_WARNING_LOG, { objects: [{ client_id: selectedClient, message: `Duplicate party: PAN ${ledgerPartyPan} GST ${ledgerPartyGst}`, created_by: session?.user?.userId ?? null, approve_flag: false }] }).catch(() => null);
             toast("Warning: A party with this PAN/GST already exists — select from 'Existing Party' instead", "warning");
             setSavingLedger(false);
             return;
@@ -1450,13 +1447,13 @@ export default function RequirementsPage() {
       const base = {
         party_id: partyId!, detail_id: ledgerDetailId,
         balance_date: ledgerDate, amount: Number(ledgerAmount),
-        client_id: selectedClient, updated_by: session?.user?.userId ?? null, updated_at: nowStr(),
+        client_id: selectedClient, updated_by: session?.user?.userId ?? null, updated_at: nowTimestamp(),
       };
       if (ledgerEditId) {
         await gql(M_UPDATE_PARTY_LEDGER, { balance_id: ledgerEditId, _set: base });
         toast("Ledger entry updated", "success");
       } else {
-        await gql(M_INSERT_PARTY_LEDGER, { object: { ...base, created_by: session?.user?.userId ?? null, created_at: nowStr() } });
+        await gql(M_INSERT_PARTY_LEDGER, { object: { ...base, created_by: session?.user?.userId ?? null, created_at: nowTimestamp() } });
         toast("Ledger entry saved", "success");
       }
       closeLedgerModal();
@@ -1614,7 +1611,7 @@ export default function RequirementsPage() {
       if ((dupRes.fins_account_t ?? []).length > 0) {
         const dupAcc = dupRes.fins_account_t[0];
         await gql(M_WARNING_LOG, {
-          objects: [{ client_id: selectedClient, message: `Duplicate account: ${bankAccNum} in ${dupAcc.fin_ins_t?.ins_name}`, created_by: session?.user?.userId ?? null }],
+          objects: [{ client_id: selectedClient, message: `Duplicate account: ${bankAccNum} in ${dupAcc.fin_ins_t?.ins_name}`, created_by: session?.user?.userId ?? null, approve_flag: false }],
         }).catch(() => null);
         toast(`Warning: Account ${bankAccNum} already exists in ${dupAcc.fin_ins_t?.ins_name ?? "the system"}`, "warning");
         setSavingBankAcc(false);
@@ -1627,7 +1624,7 @@ export default function RequirementsPage() {
         acct_email: bankAccEmail.trim() || null, stmt_pwd: bankAccPwd || null,
         od_cc_limit: bankAccOdLimit || null, stmt_mail_sub: bankAccStmtSub || null,
         vehicle_id: bankAccVehicleNo || null, cv_loan_typ: bankAccCvLoan,
-        last_updated_by: session?.user?.userId ?? null, last_updated_date: nowStr(),
+        last_updated_by: session?.user?.userId ?? null, last_updated_date: nowTimestamp(),
       };
       let savedAccountId: number;
       if (bankAccEditId) {
@@ -1636,7 +1633,7 @@ export default function RequirementsPage() {
         toast("Account updated", "success");
       } else {
         const insRes = await gql(M_INSERT_ACCOUNT, {
-          objects: [{ ...base, client_id: selectedClient, active_flag: true, start_date: todayStr(), created_by: session?.user?.userId ?? null, creation_date: nowStr() }],
+          objects: [{ ...base, client_id: selectedClient, active_flag: true, start_date: todayStr(), created_by: session?.user?.userId ?? null, creation_date: nowTimestamp() }],
         });
         savedAccountId = insRes.insert_fins_account_t.returning[0].account_id;
         toast("Account saved", "success");
@@ -2513,15 +2510,14 @@ export default function RequirementsPage() {
                     Branch <span className="text-red-500 ml-1">*</span>
                   </label>
                   <div className="flex gap-1.5">
-                    <select
-                      value={bankAccBranchId ?? ""}
-                      onChange={e => setBankAccBranchId(e.target.value ? Number(e.target.value) : null)}
+                    <SearchSelect
+                      value={String(bankAccBranchId ?? "")}
+                      options={bankAccBranches.map(b => ({ label: b.branch_name, value: String(b.ins_branch_id) }))}
+                      onChange={v => setBankAccBranchId(v ? Number(v) : null)}
                       disabled={!bankAccInsId}
-                      className="flex-1 px-2.5 py-1.5 text-xs text-slate-800 border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition disabled:bg-slate-50 disabled:text-slate-400"
-                    >
-                      <option value="">Select branch...</option>
-                      {bankAccBranches.map(b => <option key={b.ins_branch_id} value={b.ins_branch_id}>{b.branch_name}</option>)}
-                    </select>
+                      placeholder="Select branch..."
+                      className="flex-1"
+                    />
                     <button
                       onClick={() => { if (!bankAccInsId) { toast("Select a bank first", "warning"); return; } closeBranchModal(); setShowBranchModal(true); }}
                       className="px-2.5 py-1.5 text-xs font-bold bg-indigo-700 text-white rounded-lg hover:bg-indigo-800"
@@ -2636,3 +2632,4 @@ export default function RequirementsPage() {
     </div>
   );
 }
+

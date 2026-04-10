@@ -1,10 +1,12 @@
-"use client";
+﻿"use client";
 
 import { useState, useEffect, useRef, useMemo } from "react";
-import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
+import { useSecureSession as useSession, refreshSession } from "@/app/hooks/useSecureSession";
 import { useLOV } from "@/app/hooks/useLOV";
 import { gql } from "@/app/lib/gql";
 import PageHeader from "../../components/PageHeader";
+import SearchSelect from "@/app/components/SearchSelect";
+import { nowTimestamp } from "@/app/lib/utils";
 
 type ViewMode = "unassigned" | "my-calls" | "team-calls" | "advanced-search";
 
@@ -112,15 +114,15 @@ export default function CallsDashboardPage() {
   }, [lovData]);
 
   const getStatusLabel = (statusId: any): string => {
-    if (!statusId || !lovData["Mail Status"]) return "—";
+    if (!statusId || !lovData["Mail Status"]) return "â€”";
     const statusItem = lovData["Mail Status"].find((item: any) => item.value === statusId);
-    return statusItem?.label || "—";
+    return statusItem?.label || "â€”";
   };
 
   const getEmployeeName = (employeeId: any): string => {
-    if (!employeeId || !employeeList.length) return "—";
+    if (!employeeId || !employeeList.length) return "â€”";
     const emp = employeeList.find((e: any) => e.employee_id === employeeId);
-    return emp ? `${emp.first_name}${emp.last_name ? " " + emp.last_name : ""}` : "—";
+    return emp ? `${emp.first_name}${emp.last_name ? " " + emp.last_name : ""}` : "â€”";
   };
 
   const filteredMailStatuses = useMemo(() => {
@@ -163,18 +165,18 @@ export default function CallsDashboardPage() {
   };
 
   const formatCallDate = (timestamp: string): string => {
-    if (!timestamp) return "—";
+    if (!timestamp) return "â€”";
     try {
       const date = new Date(timestamp);
       return date.toLocaleString("en-IN", {
         day: "2-digit", month: "short", year: "numeric",
         hour: "2-digit", minute: "2-digit", hour12: true,
       });
-    } catch { return "—"; }
+    } catch { return "â€”"; }
   };
 
   const formatDuration = (seconds: number | null | undefined): string => {
-    if (!seconds && seconds !== 0) return "—";
+    if (!seconds && seconds !== 0) return "â€”";
     if (seconds < 60) return `${seconds}s`;
     const m = Math.floor(seconds / 60);
     const s = seconds % 60;
@@ -341,7 +343,8 @@ export default function CallsDashboardPage() {
     if (!selectedCall) return;
     try {
       setCallUpdateSaving(true);
-      const currentUserId = (session?.user as any)?.userId ?? null;
+      const currentUserId = (session?.user as any)?.userId;
+      if (!currentUserId) { refreshSession(); alert("Session expired. Please try again."); return; }
 
       // Validate
       if (!editableAssignedTo) { alert("Assigned To is required"); return; }
@@ -362,7 +365,7 @@ export default function CallsDashboardPage() {
           status_id: editableStatus ? parseInt(editableStatus) : null,
           junk: editableJunk,
           updated_by: currentUserId,
-          last_updated_date: new Date().toISOString(),
+          last_updated_date: nowTimestamp(),
         },
       });
 
@@ -385,7 +388,8 @@ export default function CallsDashboardPage() {
 
     try {
       setUpdateLoading(true);
-      const currentUserId = (session?.user as any)?.userId ?? null;
+      const currentUserId = (session?.user as any)?.userId;
+      if (!currentUserId) { refreshSession(); alert("Session expired. Please try again."); return; }
 
       if (multiSelectMode && selectedCallIds.size > 0) {
         // Bulk update
@@ -418,7 +422,7 @@ export default function CallsDashboardPage() {
             _set: {
               status_id: parseInt(updateStatus),
               updated_by: currentUserId,
-              last_updated_date: new Date().toISOString(),
+              last_updated_date: nowTimestamp(),
             },
           });
         }
@@ -455,7 +459,7 @@ export default function CallsDashboardPage() {
             _set: {
               status_id: parseInt(updateStatus),
               updated_by: currentUserId,
-              last_updated_date: new Date().toISOString(),
+              last_updated_date: nowTimestamp(),
             },
           });
         }
@@ -578,7 +582,8 @@ export default function CallsDashboardPage() {
 
     try {
       setTaskLoading(true);
-      const currentUserId = (session?.user as any)?.userId ?? null;
+      const currentUserId = (session?.user as any)?.userId;
+      if (!currentUserId) { refreshSession(); alert("Session expired. Please try again."); return; }
       const taskCreatedStatus = lovData["Mail Status"]?.find((s: any) => s.label === "Task Created");
       const taskCreatedStatusId = taskCreatedStatus?.value || "";
 
@@ -605,6 +610,7 @@ export default function CallsDashboardPage() {
           period: taskPeriod || null,
           created_by: currentUserId,
           last_updated_by: currentUserId,
+          creation_date: nowTimestamp(),
         }],
       });
 
@@ -639,7 +645,7 @@ export default function CallsDashboardPage() {
             _set: {
               status_id: parseInt(String(taskCreatedStatusId)),
               updated_by: currentUserId,
-              last_updated_date: new Date().toISOString(),
+              last_updated_date: nowTimestamp(),
             },
           });
         }
@@ -710,7 +716,8 @@ export default function CallsDashboardPage() {
 
     try {
       setTaskUpdateLoading(true);
-      const currentUserId = (session?.user as any)?.userId ?? null;
+      const currentUserId = (session?.user as any)?.userId;
+      if (!currentUserId) { refreshSession(); alert("Session expired. Please try again."); return; }
 
       const callIds = bulkOperationType === "update-task"
         ? Array.from(selectedCallIds)
@@ -729,7 +736,7 @@ export default function CallsDashboardPage() {
         description: updateTaskDescription,
         nxt_flw_up: updateFollowupFlag ? updateFollowupDate : null,
         last_updated_by: currentUserId,
-        last_updated_date: new Date().toISOString(),
+        last_updated_date: nowTimestamp(),
       });
 
       // Update call status to "Task Updated"
@@ -746,7 +753,7 @@ export default function CallsDashboardPage() {
           _set: {
             status_id: parseInt(String(taskUpdatedMailStatus.value)),
             updated_by: currentUserId,
-            last_updated_date: new Date().toISOString(),
+            last_updated_date: nowTimestamp(),
           },
         });
       }
@@ -1015,7 +1022,7 @@ export default function CallsDashboardPage() {
                   {/* Search */}
                   <div className="relative">
                     <input type="text" value={searchText} onChange={(e) => setSearchText(e.target.value)}
-                      placeholder="Search calls…" className="pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white focus:ring-2 focus:ring-indigo-400 focus:outline-none w-52" />
+                      placeholder="Search callsâ€¦" className="pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white focus:ring-2 focus:ring-indigo-400 focus:outline-none w-52" />
                     <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" /></svg>
                   </div>
                 </div>
@@ -1027,9 +1034,9 @@ export default function CallsDashboardPage() {
                   <span className="text-xs font-bold text-indigo-900">{selectedCallIds.size} call{selectedCallIds.size !== 1 ? "s" : ""} selected</span>
                   <div className="flex gap-2">
                     <button onClick={handleSelectAll} className="px-3 py-1 text-xs font-bold rounded-lg bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-100">Select All</button>
-                    <button onClick={openBulkInternalUpdate} className="px-3 py-1 text-xs font-bold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700">📝 Int Update</button>
-                    <button onClick={openBulkCreateTask} className="px-3 py-1 text-xs font-bold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700">✓ Create Task</button>
-                    <button onClick={openBulkUpdateTask} className="px-3 py-1 text-xs font-bold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700">📋 Update Task</button>
+                    <button onClick={openBulkInternalUpdate} className="px-3 py-1 text-xs font-bold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700">ðŸ“ Int Update</button>
+                    <button onClick={openBulkCreateTask} className="px-3 py-1 text-xs font-bold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700">âœ“ Create Task</button>
+                    <button onClick={openBulkUpdateTask} className="px-3 py-1 text-xs font-bold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700">ðŸ“‹ Update Task</button>
                   </div>
                 </div>
               )}
@@ -1039,7 +1046,7 @@ export default function CallsDashboardPage() {
                 {callsLoading ? (
                   <div className="flex items-center justify-center py-16">
                     <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-700" />
-                    <span className="ml-3 text-sm text-slate-500">Loading calls…</span>
+                    <span className="ml-3 text-sm text-slate-500">Loading callsâ€¦</span>
                   </div>
                 ) : callsError ? (
                   <div className="p-6 text-center">
@@ -1076,14 +1083,14 @@ export default function CallsDashboardPage() {
                                 isSelected ? "bg-indigo-100 hover:bg-indigo-150" : idx % 2 === 0 ? "bg-white hover:bg-indigo-50" : "bg-slate-50/50 hover:bg-indigo-50"
                               }`}>
                               {multiSelectMode && <td className="px-3 py-2"><input type="checkbox" checked={isSelected} onChange={() => toggleCallSelection(call.call_id)} onClick={(e) => e.stopPropagation()} className="w-3.5 h-3.5" /></td>}
-                              <td className="px-3 py-2 font-medium text-slate-800">{call.ct_name || "—"}</td>
+                              <td className="px-3 py-2 font-medium text-slate-800">{call.ct_name || "â€”"}</td>
                               <td className="px-3 py-2 text-slate-600">{formatCallDate(call.time_stamp)}</td>
-                              <td className="px-3 py-2 text-slate-600">{call.frm_num || "—"}</td>
-                              <td className="px-3 py-2 text-slate-600">{call.to_num || "—"}</td>
+                              <td className="px-3 py-2 text-slate-600">{call.frm_num || "â€”"}</td>
+                              <td className="px-3 py-2 text-slate-600">{call.to_num || "â€”"}</td>
                               <td className="px-3 py-2">
                                 <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
                                   call.call_type === "Incoming" ? "bg-green-100 text-green-700" : call.call_type === "Outgoing" ? "bg-blue-100 text-blue-700" : call.call_type === "Missed" ? "bg-red-100 text-red-700" : "bg-slate-100 text-slate-600"
-                                }`}>{call.call_type || "—"}</span>
+                                }`}>{call.call_type || "â€”"}</span>
                               </td>
                               <td className="px-3 py-2 text-slate-600">{formatDuration(call.duration_sec)}</td>
                               <td className="px-3 py-2">
@@ -1109,21 +1116,21 @@ export default function CallsDashboardPage() {
               <div className="bg-white rounded-2xl shadow-sm border border-slate-200 px-4 py-2.5 flex items-center gap-2 flex-wrap">
                 <button onClick={() => { setIsDetailViewOpen(false); setSelectedCall(null); }}
                   className="px-4 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200"
-                >← Call List</button>
+                >â† Call List</button>
                 <div className="flex-1" />
                 {selectedCall && getStatusLabel(selectedCall.status_id) !== "Task Created" && getStatusLabel(selectedCall.status_id) !== "Task Updated" && (
                   <>
                     <button onClick={openCreateTaskModal}
                       className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800"
-                    >✓ Create Task</button>
+                    >âœ“ Create Task</button>
                     <button onClick={openUpdateTaskModal}
                       className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800"
-                    >📋 Update Task</button>
+                    >ðŸ“‹ Update Task</button>
                   </>
                 )}
                 <button onClick={() => { setBulkOperationType(null); setUpdateText(""); setUpdateStatus(""); setShowUpdateModal(true); }}
                   className="px-4 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200"
-                >📝 Internal Update</button>
+                >ðŸ“ Internal Update</button>
               </div>
 
               <div className="grid grid-cols-2 gap-4">
@@ -1135,7 +1142,7 @@ export default function CallsDashboardPage() {
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <span className="text-[10px] font-bold text-slate-400 uppercase">Contact Name</span>
-                      <p className="text-sm font-medium text-slate-800">{selectedCall?.ct_name || "—"}</p>
+                      <p className="text-sm font-medium text-slate-800">{selectedCall?.ct_name || "â€”"}</p>
                     </div>
                     <div>
                       <span className="text-[10px] font-bold text-slate-400 uppercase">Call Time</span>
@@ -1143,17 +1150,17 @@ export default function CallsDashboardPage() {
                     </div>
                     <div>
                       <span className="text-[10px] font-bold text-slate-400 uppercase">Office Phone</span>
-                      <p className="text-sm text-slate-700">{selectedCall?.frm_num || "—"}</p>
+                      <p className="text-sm text-slate-700">{selectedCall?.frm_num || "â€”"}</p>
                     </div>
                     <div>
                       <span className="text-[10px] font-bold text-slate-400 uppercase">Client Phone</span>
-                      <p className="text-sm text-slate-700">{selectedCall?.to_num || "—"}</p>
+                      <p className="text-sm text-slate-700">{selectedCall?.to_num || "â€”"}</p>
                     </div>
                     <div>
                       <span className="text-[10px] font-bold text-slate-400 uppercase">Call Type</span>
                       <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
                         selectedCall?.call_type === "Incoming" ? "bg-green-100 text-green-700" : selectedCall?.call_type === "Outgoing" ? "bg-blue-100 text-blue-700" : selectedCall?.call_type === "Missed" ? "bg-red-100 text-red-700" : "bg-slate-100 text-slate-600"
-                      }`}>{selectedCall?.call_type || "—"}</span>
+                      }`}>{selectedCall?.call_type || "â€”"}</span>
                     </div>
                     <div>
                       <span className="text-[10px] font-bold text-slate-400 uppercase">Duration</span>
@@ -1182,7 +1189,7 @@ export default function CallsDashboardPage() {
                   <div className="border-t border-slate-100 pt-4 flex flex-wrap gap-2">
                     <button onClick={submitCallUpdate} disabled={callUpdateSaving}
                       className="px-4 py-1.5 rounded-lg text-xs font-bold bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg hover:shadow-indigo-600/20 disabled:opacity-50 transition">
-                      {callUpdateSaving ? <><span className="animate-spin rounded-full h-3 w-3 border-b-2 border-white inline-block mr-1.5" /> Saving…</> : "✓ Save Changes"}
+                      {callUpdateSaving ? <><span className="animate-spin rounded-full h-3 w-3 border-b-2 border-white inline-block mr-1.5" /> Savingâ€¦</> : "âœ“ Save Changes"}
                     </button>
                   </div>
                 </div>
@@ -1202,12 +1209,12 @@ export default function CallsDashboardPage() {
                       {callUpdates.map((upt: any, idx: number) => (
                         <div key={upt.call_upt_id || idx} className="border border-slate-100 rounded-xl p-3 bg-slate-50/50">
                           <div className="text-[10px] text-slate-400 mb-1">
-                            {upt.creation_date ? formatCallDate(upt.creation_date) : "—"}
+                            {upt.creation_date ? formatCallDate(upt.creation_date) : "â€”"}
                           </div>
                           {upt.body_html ? (
                             <div className="text-xs text-slate-700 prose prose-xs max-w-none" dangerouslySetInnerHTML={{ __html: upt.body_html }} />
                           ) : (
-                            <p className="text-xs text-slate-700">{upt.body_preview || "—"}</p>
+                            <p className="text-xs text-slate-700">{upt.body_preview || "â€”"}</p>
                           )}
                         </div>
                       ))}
@@ -1228,11 +1235,11 @@ export default function CallsDashboardPage() {
               <h2 className="text-sm font-bold text-indigo-900">
                 {bulkOperationType === "internal-update" ? `Internal Update (${selectedCallIds.size} calls)` : "Add Internal Update"}
               </h2>
-              <button onClick={() => setShowUpdateModal(false)} className="text-slate-400 hover:text-slate-600 text-lg">✕</button>
+              <button onClick={() => setShowUpdateModal(false)} className="text-slate-400 hover:text-slate-600 text-lg">âœ•</button>
             </div>
             <div className="p-6 space-y-4">
               <textarea value={updateText} onChange={(e) => setUpdateText(e.target.value)} rows={5}
-                placeholder="Enter your update details here…"
+                placeholder="Enter your update details hereâ€¦"
                 className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-xs text-slate-800 focus:ring-2 focus:ring-indigo-400 focus:outline-none resize-none" />
               <FloatingSelect label="Change Status (Optional)" value={updateStatus}
                 options={(lovData["Mail Status"] || []).map((s: any) => ({ label: s.label, value: String(s.value) }))}
@@ -1242,7 +1249,7 @@ export default function CallsDashboardPage() {
               <button onClick={() => setShowUpdateModal(false)} className="px-4 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200">Cancel</button>
               <button onClick={submitInternalUpdate} disabled={updateLoading}
                 className="px-4 py-1.5 rounded-lg text-xs font-bold bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg disabled:opacity-50">
-                {updateLoading ? "Submitting…" : "Submit"}
+                {updateLoading ? "Submittingâ€¦" : "Submit"}
               </button>
             </div>
           </div>
@@ -1257,7 +1264,7 @@ export default function CallsDashboardPage() {
               <h2 className="text-sm font-bold text-indigo-900">
                 {bulkOperationType === "create-task" ? `Create Task (${selectedCallIds.size} calls)` : "Create Task"}
               </h2>
-              <button onClick={() => setShowCreateTaskModal(false)} className="text-slate-400 hover:text-slate-600 text-lg">✕</button>
+              <button onClick={() => setShowCreateTaskModal(false)} className="text-slate-400 hover:text-slate-600 text-lg">âœ•</button>
             </div>
             <div className="p-6 space-y-4">
               <div className="grid grid-cols-4 gap-3">
@@ -1297,7 +1304,7 @@ export default function CallsDashboardPage() {
               </div>
               <FloatingInput label="Subject *" value={taskSubject} onChange={setTaskSubject} />
               <textarea value={taskDescription} onChange={(e) => setTaskDescription(e.target.value)} rows={4}
-                placeholder="Task description…"
+                placeholder="Task descriptionâ€¦"
                 className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-xs text-slate-800 focus:ring-2 focus:ring-indigo-400 focus:outline-none resize-none" />
             </div>
             <div className="flex gap-2 justify-end px-6 py-4 border-t border-slate-100 sticky bottom-0 bg-white rounded-b-2xl">
@@ -1305,7 +1312,7 @@ export default function CallsDashboardPage() {
               <button onClick={() => setShowCreateTaskModal(false)} className="px-4 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200">Cancel</button>
               <button onClick={submitCreateTask} disabled={taskLoading}
                 className="px-4 py-1.5 rounded-lg text-xs font-bold bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg disabled:opacity-50">
-                {taskLoading ? "Creating…" : "Create Task"}
+                {taskLoading ? "Creatingâ€¦" : "Create Task"}
               </button>
             </div>
           </div>
@@ -1320,7 +1327,7 @@ export default function CallsDashboardPage() {
               <h2 className="text-sm font-bold text-indigo-900">
                 {bulkOperationType === "update-task" ? `Update Task (${selectedCallIds.size} calls)` : "Update Task"}
               </h2>
-              <button onClick={() => setShowTaskUpdateModal(false)} className="text-slate-400 hover:text-slate-600 text-lg">✕</button>
+              <button onClick={() => setShowTaskUpdateModal(false)} className="text-slate-400 hover:text-slate-600 text-lg">âœ•</button>
             </div>
             <div className="p-6 space-y-4">
               <div className="grid grid-cols-2 gap-3">
@@ -1351,7 +1358,7 @@ export default function CallsDashboardPage() {
                 <div className="space-y-3 border-t border-slate-100 pt-4">
                   <FloatingInput label="Update Subject *" value={updateTaskSubject} onChange={setUpdateTaskSubject} />
                   <textarea value={updateTaskDescription} onChange={(e) => setUpdateTaskDescription(e.target.value)} rows={4}
-                    placeholder="Update description…"
+                    placeholder="Update descriptionâ€¦"
                     className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-xs text-slate-800 focus:ring-2 focus:ring-indigo-400 focus:outline-none resize-none" />
                   <div className="flex items-center gap-4">
                     <label className="flex items-center gap-2 cursor-pointer">
@@ -1369,7 +1376,7 @@ export default function CallsDashboardPage() {
               {openTasksLoading && (
                 <div className="flex items-center gap-2 py-4">
                   <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-indigo-600" />
-                  <span className="text-xs text-slate-500">Loading tasks…</span>
+                  <span className="text-xs text-slate-500">Loading tasksâ€¦</span>
                 </div>
               )}
             </div>
@@ -1377,7 +1384,7 @@ export default function CallsDashboardPage() {
               <button onClick={() => setShowTaskUpdateModal(false)} className="px-4 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200">Cancel</button>
               <button onClick={submitTaskUpdate} disabled={taskUpdateLoading || !selectedTask}
                 className="px-4 py-1.5 rounded-lg text-xs font-bold bg-gradient-to-r from-indigo-600 to-indigo-700 text-white hover:shadow-lg disabled:opacity-50">
-                {taskUpdateLoading ? "Updating…" : "Update Task"}
+                {taskUpdateLoading ? "Updatingâ€¦" : "Update Task"}
               </button>
             </div>
           </div>
@@ -1415,23 +1422,12 @@ function FloatingSelect({ label, value, options, onChange, error, disabled }: {
   options: Array<{ label: string; value: string }>;
   onChange: (v: string) => void; error?: string; disabled?: boolean;
 }) {
-  const hasAsterisk = label.includes("*");
-  const text = label.replace("*", "").trim();
   return (
-    <div className="relative">
-      <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}
-        className={`w-full border rounded-lg px-3 pt-5 pb-2 bg-white text-indigo-900 text-xs focus:ring-2 focus:outline-none transition appearance-none
-          ${disabled ? "bg-gray-50 cursor-not-allowed opacity-70" : ""}
-          ${error ? "border-red-500 focus:ring-red-400" : "border-gray-300 focus:ring-indigo-400"}`}>
-        <option value="" />
-        {options.map((opt) => (
-          <option key={opt.value} value={opt.value}>{opt.label}</option>
-        ))}
-      </select>
-      <label className="absolute left-3 top-1.5 text-indigo-900 font-bold text-[10px] pointer-events-none">
-        {text}{hasAsterisk && <span className="text-red-600 font-bold ml-0.5">*</span>}
-      </label>
+    <div className="flex flex-col gap-1">
+      <SearchSelect label={label} value={value} options={options} onChange={onChange} disabled={disabled} hasError={!!error} />
       {error && <p className="text-red-500 text-[10px] mt-0.5">{error}</p>}
     </div>
   );
 }
+
+

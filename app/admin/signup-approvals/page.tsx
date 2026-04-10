@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { useLOV } from "@/app/hooks/useLOV";
 import { gql } from "@/app/lib/gql";
 import PageHeader from "../../components/PageHeader";
+import SearchSelect from "@/app/components/SearchSelect";
 
 export default function SignupApprovalsPage() {
   const [approvals, setApprovals] = useState<any[]>([]);
@@ -570,62 +571,32 @@ export default function SignupApprovalsPage() {
                         />
                       </div>
                       <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-2">
-                          Sex
-                        </label>
-                        <select
+                        <SearchSelect
+                          label="Sex"
                           value={editForm.sex || ""}
-                          onChange={(e) =>
-                            handleEditChange("sex", e.target.value)
-                          }
-                          className="w-full px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-indigo-500 focus:border-transparent text-gray-900 bg-white"
-                        >
-                          <option value="">Select Sex</option>
-                          <option value="M">Male</option>
-                          <option value="F">Female</option>
-                        </select>
+                          options={[{ label: "Male", value: "M" }, { label: "Female", value: "F" }]}
+                          onChange={(v) => handleEditChange("sex", v)}
+                        />
                       </div>
                     </div>
 
                     {/* Blood Group & Marital Status */}
                     <div className="grid grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-2">
-                          Blood Group
-                        </label>
-                        <select
+                        <SearchSelect
+                          label="Blood Group"
                           value={editForm.blood_group || ""}
-                          onChange={(e) =>
-                            handleEditChange("blood_group", e.target.value)
-                          }
-                          className="w-full px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-indigo-500 focus:border-transparent text-gray-900 bg-white"
-                        >
-                          <option value="">Select Blood Group</option>
-                          {bloodGroups.map((bg: any) => (
-                            <option key={bg.value} value={bg.value}>
-                              {bg.label}
-                            </option>
-                          ))}
-                        </select>
+                          options={bloodGroups.map((bg: any) => ({ label: bg.label, value: String(bg.value) }))}
+                          onChange={(v) => handleEditChange("blood_group", v)}
+                        />
                       </div>
                       <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-2">
-                          Marital Status
-                        </label>
-                        <select
+                        <SearchSelect
+                          label="Marital Status"
                           value={editForm.marital_status || ""}
-                          onChange={(e) =>
-                            handleEditChange("marital_status", e.target.value)
-                          }
-                          className="w-full px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-indigo-500 focus:border-transparent text-gray-900 bg-white"
-                        >
-                          <option value="">Select Marital Status</option>
-                          {maritalStatuses.map((ms: any) => (
-                            <option key={ms.value} value={ms.value}>
-                              {ms.label}
-                            </option>
-                          ))}
-                        </select>
+                          options={maritalStatuses.map((ms: any) => ({ label: ms.label, value: String(ms.value) }))}
+                          onChange={(v) => handleEditChange("marital_status", v)}
+                        />
                       </div>
                     </div>
 
@@ -849,40 +820,22 @@ export default function SignupApprovalsPage() {
               <div className="grid grid-cols-2 gap-4">
                 {/* Employee Category */}
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Employee Type *
-                  </label>
-                  <select
+                  <SearchSelect
+                    label="Employee Type *"
                     value={approvalForm.employee_category || ""}
-                    onChange={(e) => handleApprovalModalChange("employee_category", e.target.value)}
-                    className="w-full px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-emerald-500 focus:border-transparent text-gray-900 bg-white"
-                  >
-                    <option value="">Select Type</option>
-                    {employeeCategories.map((cat: any) => (
-                      <option key={cat.value} value={cat.value}>
-                        {cat.label}
-                      </option>
-                    ))}
-                  </select>
+                    options={employeeCategories.map((cat: any) => ({ label: cat.label, value: String(cat.value) }))}
+                    onChange={(v) => handleApprovalModalChange("employee_category", v)}
+                  />
                 </div>
 
                 {/* Employee Role */}
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Role *
-                  </label>
-                  <select
+                  <SearchSelect
+                    label="Role *"
                     value={approvalForm.employee_role || ""}
-                    onChange={(e) => handleApprovalModalChange("employee_role", e.target.value)}
-                    className="w-full px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-emerald-500 focus:border-transparent text-gray-900 bg-white"
-                  >
-                    <option value="">Select Role</option>
-                    {employeeRoles.map((role: any) => (
-                      <option key={role.value} value={role.value}>
-                        {role.label}
-                      </option>
-                    ))}
-                  </select>
+                    options={employeeRoles.map((role: any) => ({ label: role.label, value: String(role.value) }))}
+                    onChange={(v) => handleApprovalModalChange("employee_role", v)}
+                  />
                 </div>
               </div>
 
