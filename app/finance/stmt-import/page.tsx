@@ -53,6 +53,8 @@ interface StatementRow {
   input_pdf_path: string;
   input_xl_path: string;
   client_id: number;
+  group_id: number;
+  document_typ_id: number;
 }
 
 interface Client {
@@ -728,42 +730,38 @@ export default function StmtImportPage() {
         }
       }
 
-      // -- 2. Excel hash check ---------------------------------------
+      // -- 2. Excel hash check (mandatory — also serves as duplicate guard) -----
       if (excelFile) {
-        try {
-          const xlFd = new FormData();
-          xlFd.append("file", excelFile);
-          const xlCheckRes = await fetch("/api/finance/check-excel-upload-statement", { method: "POST", body: xlFd });
-          const xlCheckResult: any = xlCheckRes.ok ? await xlCheckRes.text().then(async (t) => JSON.parse(await decrypt(t))).catch(() => null) : null;
+        const xlFd = new FormData();
+        xlFd.append("file", excelFile);
+        const xlCheckRes = await fetch("/api/finance/check-excel-upload-statement", { method: "POST", body: xlFd });
+        if (!xlCheckRes.ok) throw new Error("Excel hash check failed. Please try again.");
+        const xlCheckResult: any = await xlCheckRes.text().then(async (t) => JSON.parse(await decrypt(t))).catch(() => null);
+        if (!xlCheckResult) throw new Error("Excel hash check returned an invalid response. Please try again.");
 
-          if (xlCheckResult?.status === false) {
-            const docId = xlCheckResult?.statements?.[0]?.doc_id;
-            if (docId) {
-              const dupData = await gql(
-                `query DupXl($doc_id: uuid!) {
-                  file_file_upload_t_by_pk(doc_id: $doc_id) {
-                    client_t { legal_name }
-                    account_t { account_number }
-                  }
-                }`,
-                { doc_id: docId }
-              );
-              const clientName = dupData?.file_file_upload_t_by_pk?.client_t?.legal_name ?? "Unknown Client";
-              const acctNo = dupData?.file_file_upload_t_by_pk?.account_t?.account_number ?? "Unknown Account";
-              throw new Error(
-                `Excel already uploaded for client "${clientName}", account ${acctNo}. Please check Doc ID: ${docId}`
-              );
-            }
-            throw new Error("This Excel file has already been uploaded (duplicate detected).");
+        if (xlCheckResult?.status === false) {
+          const docId = xlCheckResult?.statements?.[0]?.doc_id;
+          if (docId) {
+            const dupData = await gql(
+              `query DupXl($doc_id: uuid!) {
+                file_file_upload_t_by_pk(doc_id: $doc_id) {
+                  client_t { legal_name }
+                  account_t { account_number }
+                }
+              }`,
+              { doc_id: docId }
+            );
+            const clientName = dupData?.file_file_upload_t_by_pk?.client_t?.legal_name ?? "Unknown Client";
+            const acctNo = dupData?.file_file_upload_t_by_pk?.account_t?.account_number ?? "Unknown Account";
+            throw new Error(
+              `Excel already uploaded for client "${clientName}", account ${acctNo}. Please check Doc ID: ${docId}`
+            );
           }
-
-          xlHash = xlCheckResult?.sha256_hash ?? null;
-        } catch (err) {
-          if ((err as Error).message?.includes("already uploaded") || (err as Error).message?.includes("duplicate")) {
-            throw err;
-          }
-          console.warn("Excel hash check failed:", err);
+          throw new Error("This Excel file has already been uploaded (duplicate detected).");
         }
+
+        xlHash = xlCheckResult?.sha256_hash ?? null;
+        if (!xlHash) throw new Error("Excel hash could not be computed. Please try again.");
       }
 
       // -- 3. Duplicate statement check (same or overlapping period) -
@@ -991,6 +989,7 @@ export default function StmtImportPage() {
             input_pdf_path
             input_xl_path
             client_id
+            document_typ_id
             loaded_to_interface
             ${GQL.acctRel} {
               account_number
@@ -1000,6 +999,7 @@ export default function StmtImportPage() {
               computax_code
               legal_name
               trade_name
+              group_id
             }
             ${GQL.lovRel} { value }
           }
@@ -1037,6 +1037,8 @@ export default function StmtImportPage() {
         input_pdf_path: r.input_pdf_path ?? "",
         input_xl_path: r.input_xl_path ?? "",
         client_id: r.client_id,
+        group_id: r[GQL.clientRel]?.group_id ?? 0,
+        document_typ_id: r.document_typ_id ?? 0,
       }));
 
       setStmtList(rows);
@@ -1119,15 +1121,20 @@ export default function StmtImportPage() {
     const currentUserId = (session?.user as any)?.userId ?? null;
     setRowXlUploading(true);
     try {
+      console.log("[handleRowXlUpload] START — doc_id:", row.doc_id, "file:", file.name, "size:", file.size);
+
       // 1. Compute xl_hash via the same check endpoint used on initial upload
       let xlHash: string | null = null;
       try {
+        console.log("[handleRowXlUpload] Step 1: hash check");
         const xlFd = new FormData();
         xlFd.append("file", file);
         const xlCheckRes = await fetch("/api/finance/check-excel-upload-statement", { method: "POST", body: xlFd });
+        console.log("[handleRowXlUpload] hash check HTTP status:", xlCheckRes.status);
         const xlCheckResult: any = xlCheckRes.ok
           ? await xlCheckRes.text().then(async (t) => JSON.parse(await decrypt(t))).catch(() => null)
           : null;
+        console.log("[handleRowXlUpload] hash check result:", xlCheckResult);
 
         if (xlCheckResult?.status === false) {
           const dupDocId = xlCheckResult?.statements?.[0]?.doc_id;
@@ -1152,36 +1159,42 @@ export default function StmtImportPage() {
         }
 
         xlHash = xlCheckResult?.sha256_hash ?? null;
+        console.log("[handleRowXlUpload] xl_hash:", xlHash);
       } catch (err) {
         if ((err as Error).message?.includes("already uploaded") || (err as Error).message?.includes("duplicate")) {
           throw err;
         }
-        // hash failure is non-blocking — proceed without hash
+        console.warn("[handleRowXlUpload] hash check failed (non-blocking):", err);
       }
 
       // 2. Upload file to storage
+      console.log("[handleRowXlUpload] Step 2: S3 upload");
       const fd = new FormData();
       fd.append("file", file);
       fd.append("bucket", "bank-statements");
-      // Build structured filename matching Appsmith: {cleanAcct}-{fromDate}to{toDate}-{timestamp}.{ext}
-      // Derive folder from existing path if available (preserves group/client/docType structure)
       const reuploadExt         = file.name.split(".").pop() ?? "xlsx";
       const reuploadTs          = new Date().toISOString().replace(/[-:]/g, "").replace(/\..+/, "");
       const reuploadCleanAcct   = (row.account_number ?? "").replace(/\D/g, "");
       const reuploadFrom        = (row.stmt_frm ?? "").replace(/-/g, "");
       const reuploadTo          = (row.stmt_to   ?? "").replace(/-/g, "");
       const reuploadFileName    = `${reuploadCleanAcct}-${reuploadFrom}to${reuploadTo}-${reuploadTs}.${reuploadExt}`;
-      const reuploadFolder      = row.input_xl_path
-        ? row.input_xl_path.split("/").slice(0, -1).join("/")
-        : `${row.client_id}`;
+      // Derive folder from existing pdf or xl path: first 3 segments = group/client/docType
+      const reuploadFolder = (row.input_pdf_path || row.input_xl_path)
+        ? (row.input_pdf_path || row.input_xl_path).split("/").slice(0, 3).join("/")
+        : `${row.group_id}/${row.client_id}/${row.document_typ_id}`;
+      console.log("[handleRowXlUpload] folder:", reuploadFolder, "fileName:", reuploadFileName);
       fd.append("filePath", reuploadFolder);
       fd.append("fileName", reuploadFileName);
       const r = await fetch("/api/files/upload", { method: "POST", body: fd });
+      console.log("[handleRowXlUpload] S3 upload HTTP status:", r.status);
       const d = JSON.parse(await decrypt(await r.text()));
+      console.log("[handleRowXlUpload] S3 upload result:", d);
       if (!d.success) throw new Error("Excel upload failed: " + (d.error ?? ""));
       const xlPath = d.filePath ? `${d.filePath}/${d.fileName}` : d.fileName;
+      console.log("[handleRowXlUpload] xlPath:", xlPath);
 
       // 3. Call backend function fins.fin_xl_mgt (mirrors Appsmith call_fn pattern)
+      console.log("[handleRowXlUpload] Step 3: fins.fin_xl_mgt — payload:", { user_id: currentUserId, doc_id: row.doc_id, xlPath, xlHash });
       const result = await gql(MUTATION_CALL_FN, {
         object: {
           user_id: currentUserId,
@@ -1198,6 +1211,7 @@ export default function StmtImportPage() {
         },
       });
 
+      console.log("[handleRowXlUpload] fins.fin_xl_mgt result:", JSON.stringify(result));
       const res = result?.action?.returning?.[0]?.response;
       if (!res || res.status !== "success") {
         throw new Error(res?.message || "Upload Excel Failed");
@@ -1476,7 +1490,7 @@ export default function StmtImportPage() {
                           Excel
                         </button>
                       )}
-                      {!selectedRow.approved_flag && (
+                      {!selectedRow.approved_flag && !selectedRow.input_xl_path && (
                         <label
                           className={`flex cursor-pointer items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 transition ${
                             rowXlUploading ? "opacity-60 cursor-not-allowed" : ""

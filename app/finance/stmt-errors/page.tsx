@@ -162,9 +162,9 @@ interface FullPageRow {
 
 
 function formatINR(val: string | number | null | undefined): string {
-  if (val === null || val === undefined || val === "" || val === "NA") return "Saving...";
+  if (val === null || val === undefined || val === "" || val === "NA") return "—";
   const n = parseFloat(String(val).replace(/,/g, ""));
-  if (isNaN(n)) return "Saving...";
+  if (isNaN(n)) return "—";
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(n);
 }
 
