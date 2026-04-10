@@ -3,7 +3,7 @@
 
 
 import { useState, useEffect, useRef, useMemo } from "react";
-import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
+import { useSecureSession as useSession, refreshSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../../components/PageHeader";
@@ -614,7 +614,8 @@ export default function FinAccountsPage() {
   };
 
   const handleAddBranch = async () => {
-    if (!session?.user) { setError("Session not available. Please log in."); return; }
+    const userId = (session?.user as any)?.userId;
+    if (!userId) { refreshSession(); setError("Session expired. Please try again."); return; }
     if (!ifscCode || !branchName) {
       setError("IFSC Code and Branch Name are required");
       return;
@@ -626,8 +627,8 @@ export default function FinAccountsPage() {
         ifsc_code: ifscCode.trim().toUpperCase(),
         branch_name: branchName,
         address: branchAddr,
-        created_by: 1,
-        last_updated_by: 1,
+        created_by: userId,
+        last_updated_by: userId,
       };
 
       const data = await gql(
