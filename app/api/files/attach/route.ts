@@ -34,6 +34,7 @@ export async function POST(request: NextRequest) {
     const ref_table       = meta.ref_table;
     const attachment_type = meta.attachment_type;
     const bucket          = meta.bucket || 'attachments';
+    const doc_hash        = meta.doc_hash || null;
 
     if (!ref_id || !ref_table || !attachment_type) {
       return encRes(
@@ -82,44 +83,76 @@ export async function POST(request: NextRequest) {
     if (!lovData.data?.common_lov_t?.length) throw new Error(`Invalid attachment type: ${attachment_type}`);
     const attachment_type_id = lovData.data.common_lov_t[0].lov_id;
 
-    // ── Step 4: Delete any existing record for this ref+type (upsert semantics) ──
-    await fetch(gqlUrl, {
+    // ── Step 4: Check if record already exists for this ref+type ────────────
+    const existRes = await fetch(gqlUrl, {
       method: 'POST', headers: gqlHeaders,
       body: JSON.stringify({
-        query: `mutation ($rid: String!, $rtbl: String!, $tid: Int!) {
-          delete_common_attachment_t(
+        query: `query ($rid: Int!, $rtbl: String!, $tid: Int!) {
+          common_attachment_t(
             where: { ref_id: { _eq: $rid }, ref_table: { _eq: $rtbl }, attachment_type_id: { _eq: $tid } }
-          ) { affected_rows }
+            limit: 1
+          ) { attachment_id }
         }`,
-        variables: { rid: ref_id, rtbl: ref_table, tid: attachment_type_id },
+        variables: { rid: parseInt(ref_id), rtbl: ref_table, tid: attachment_type_id },
       }),
     });
+    const existData = await existRes.json();
+    const existingId: number | null = existData.data?.common_attachment_t?.[0]?.attachment_id ?? null;
 
-    // ── Step 5: Insert record into common_attachment_t ──────────────────────
-    const insRes  = await fetch(gqlUrl, {
-      method: 'POST', headers: gqlHeaders,
-      body: JSON.stringify({
-        query: `mutation ($obj: common_attachment_t_insert_input!) {
-          action: insert_common_attachment_t(objects: [$obj]) {
-            returning { attachment_id ref_id ref_table attachment_type_id attach_url }
-          }
-        }`,
-        variables: {
-          obj: { ref_id, ref_table, attach_bkt, attach_path, attach_url, attachment_type_id },
-        },
-      }),
-    });
-    const insData = await insRes.json();
-    if (insData.errors) throw new Error(`GraphQL Error: ${JSON.stringify(insData.errors)}`);
-    if (!insData.data?.action?.returning?.length) throw new Error('Failed to insert attachment record');
+    let attachmentId: number;
 
-    const rec = insData.data.action.returning[0];
-    console.log(`[Attach] Record created: attachment_id=${rec.attachment_id}`);
+    if (existingId !== null) {
+      // ── Step 5a: UPDATE existing record – preserve attachment_id and all other fields ──
+      const userId = (session.user as any)?.userId ?? null;
+      const now    = new Date().toISOString();
+      const updateSet: Record<string, unknown> = { attach_path, attach_bkt, attach_url, added_by: userId, added_at: now };
+      if (doc_hash) updateSet.doc_hash = doc_hash;
+      const updRes = await fetch(gqlUrl, {
+        method: 'POST', headers: gqlHeaders,
+        body: JSON.stringify({
+          query: `mutation ($aid: Int!, $set: common_attachment_t_set_input!) {
+            update_common_attachment_t(where: { attachment_id: { _eq: $aid } }, _set: $set) {
+              returning { attachment_id }
+            }
+          }`,
+          variables: { aid: existingId, set: updateSet },
+        }),
+      });
+      const updData = await updRes.json();
+      if (updData.errors) throw new Error(`GraphQL Error: ${JSON.stringify(updData.errors)}`);
+      attachmentId = existingId;
+      console.log(`[Attach] Record updated: attachment_id=${attachmentId}`);
+    } else {
+      // ── Step 5b: INSERT new record ───────────────────────────────────────
+      const insRes = await fetch(gqlUrl, {
+        method: 'POST', headers: gqlHeaders,
+        body: JSON.stringify({
+          query: `mutation ($obj: common_attachment_t_insert_input!) {
+            action: insert_common_attachment_t(objects: [$obj]) {
+              returning { attachment_id }
+            }
+          }`,
+          variables: {
+            obj: {
+              ref_id: parseInt(ref_id), ref_table, attach_bkt, attach_path, attach_url, attachment_type_id,
+              added_by: (session.user as any)?.userId ?? null,
+              added_at: new Date().toISOString(),
+              ...(doc_hash ? { doc_hash } : {}),
+            },
+          },
+        }),
+      });
+      const insData = await insRes.json();
+      if (insData.errors) throw new Error(`GraphQL Error: ${JSON.stringify(insData.errors)}`);
+      if (!insData.data?.action?.returning?.length) throw new Error('Failed to insert attachment record');
+      attachmentId = insData.data.action.returning[0].attachment_id;
+      console.log(`[Attach] Record created: attachment_id=${attachmentId}`);
+    }
 
     return encRes({
       success: true,
       message: 'File uploaded and attachment record created successfully',
-      attachment: { attachment_id: rec.attachment_id, ref_id, ref_table, url: attach_url },
+      attachment: { attachment_id: attachmentId, ref_id, ref_table, url: attach_url },
     });
 
   } catch (error) {

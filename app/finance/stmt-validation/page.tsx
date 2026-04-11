@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
-import { formatDate } from "@/app/lib/utils";
+import { formatDate, nowTimestamp } from "@/app/lib/utils";
 import { useRouter } from "next/navigation";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
@@ -146,10 +146,6 @@ function toNumStr(val: string | number | null | undefined): string {
   if (val === null || val === undefined || val === "" || val === "NA") return "0";
   const n = parseFloat(String(val).replace(/,/g, "").trim());
   return isNaN(n) ? "0" : String(n);
-}
-
-function nowISO(): string {
-  return new Date().toISOString();
 }
 
 function validationAbs(v: string | number | null | undefined): number {
@@ -422,6 +418,7 @@ export default function StmtValidationPage() {
   async function loadStmtData(errorsOnlyFilter: boolean) {
     setTableLoading(true);
     setEdits(new Map());
+    setEditingRows(new Set());
     setApproveFlag(false);
     setExpandedCtx(new Set());
     setForcedValid(new Set());
@@ -442,7 +439,7 @@ export default function StmtValidationPage() {
 
   function handleReset() {
     setFilterGroup(""); setFilterClient(""); setFilterAccount(""); setFilterDocId("");
-    setRows([]); setEdits(new Map()); setTableVisible(false);
+    setRows([]); setEdits(new Map()); setEditingRows(new Set()); setTableVisible(false);
     setApproveFlag(false); setErrorsOnly(false); setExpandedCtx(new Set()); setForcedValid(new Set());
   }
 
@@ -479,7 +476,7 @@ export default function StmtValidationPage() {
     setSaving(true);
     try {
       const userId = (session?.user as any)?.userId ?? 1;
-      const now = nowISO();
+      const now = nowTimestamp();
       const updates = Array.from(edits.entries()).map(([int_id, changed]) => {
         const _set: Record<string, unknown> = { updated_by: userId, updated_at: now };
         if ("stmt_line_no" in changed && changed.stmt_line_no !== undefined)
@@ -500,6 +497,7 @@ export default function StmtValidationPage() {
       await gql(MUTATION_STMT_INT_UPT, { updates });
       showToast("success", `${updates.length} row(s) saved successfully.`);
       setEdits(new Map());
+      setEditingRows(new Set());
       // Reload to get fresh validation values
       await loadStmtData(errorsOnly);
     } catch (e: any) {
@@ -520,7 +518,7 @@ export default function StmtValidationPage() {
     setApproving(true);
     try {
       const userId = (session?.user as any)?.userId ?? 1;
-      const now = nowISO();
+      const now = nowTimestamp();
 
       // Step 1: save any pending edits first
       if (edits.size > 0) {
@@ -590,7 +588,7 @@ export default function StmtValidationPage() {
     setAddRowSaving(true);
     try {
       const userId = (session?.user as any)?.userId ?? 1;
-      const now = nowISO();
+      const now = nowTimestamp();
       const row = {
         doc_id: docId,
         stmt_line_no: Number(newRow.stmt_line_no),

@@ -9,10 +9,11 @@ import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
 import { nowTimestamp } from "@/app/lib/utils";
 
-async function attachPost(fd: FormData): Promise<void> {
+async function attachPost(fd: FormData, hash?: string | null): Promise<void> {
   const metaKeys = ['ref_id', 'ref_table', 'attachment_type', 'bucket'];
   const meta: Record<string, string> = {};
   for (const key of metaKeys) { const v = fd.get(key); if (v !== null) meta[key] = v as string; }
+  if (hash) meta['doc_hash'] = hash;
   const file = fd.get('file') as File;
   const newFd = new FormData();
   newFd.append('file', file);
@@ -23,6 +24,54 @@ async function attachPost(fd: FormData): Promise<void> {
 }
 
 // â”€â”€â”€ Types â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+
+// --- Registration number format rules ---
+const REG_NO_RULES: { keywords: string[]; placeholder: string; hint: string; pattern: RegExp }[] = [
+  { keywords: ['pan'],                  placeholder: 'ABCDE1234F',            hint: '5 letters + 4 digits + 1 letter (e.g. ABCDE1234F)',              pattern: /^[A-Z]{5}[0-9]{4}[A-Z]$/ },
+  { keywords: ['tan'],                  placeholder: 'ABCD12345E',            hint: '4 letters + 5 digits + 1 letter (e.g. ABCD12345E)',              pattern: /^[A-Z]{4}[0-9]{5}[A-Z]$/ },
+  { keywords: ['gst', 'gstin'],         placeholder: '33AAAAA0000A1Z5',       hint: '15 chars, 15th digit is alphanumeric (e.g. 33AAAAA0000A1Z5)',   pattern: /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/ },
+  { keywords: ['cin'],                  placeholder: 'U12345AB2000PLC123456', hint: '21 chars CIN format (e.g. U12345AB2000PLC123456)',               pattern: /^[UL][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/ },
+  { keywords: ['llpin'],                placeholder: 'AAA-0000',              hint: '2-3 letters, dash, 4-6 digits (e.g. AAA-0000)',                  pattern: /^[A-Z]{2,3}-[0-9]{4,6}$/ },
+  { keywords: ['aadhaar', 'aadhar'],    placeholder: '123456789012',          hint: '12 digits (e.g. 123456789012)',                                  pattern: /^[0-9]{12}$/ },
+  { keywords: ['udyam'],                placeholder: 'UDYAM-XX-00-0000000',   hint: 'UDYAM format (e.g. UDYAM-MH-01-0000001)',                        pattern: /^UDYAM-[A-Z]{2}-[0-9]{2}-[0-9]{7}$/ },
+  { keywords: ['import export', 'iec'], placeholder: '0123456789',            hint: '10 digits (e.g. 0123456789)',                                    pattern: /^[0-9]{10}$/ },
+];
+function getRegNoRule(typeLabel: string): { placeholder: string; hint: string; pattern: RegExp } | null {
+  const l = typeLabel.toLowerCase();
+  for (const rule of REG_NO_RULES) {
+    if (rule.keywords.some(k => l.includes(k))) return { placeholder: rule.placeholder, hint: rule.hint, pattern: rule.pattern };
+  }
+  return null;
+}
+async function checkDuplicateFileHash(
+  file: File,
+  refTable: string,
+): Promise<{ ok: boolean; str?: string; hash: string | null }> {
+  try {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("ref_table", refTable);
+    const res = await fetch("/api/client/check-attachment-hash-with-ref", { method: "POST", body: fd });
+    const raw = await res.text();
+    const data = JSON.parse(await decrypt(raw)) as {
+      status?: boolean;
+      message?: string;
+      attachments?: { attachment_id: number }[];
+      sha256_hash?: string;
+    };
+    console.log("[checkDuplicateFileHash]", { refTable, httpStatus: res.status, data });
+    if (data?.status === false) {
+      const ids = Array.isArray(data.attachments)
+        ? data.attachments.map(a => a.attachment_id).join(", ")
+        : "N/A";
+      return { ok: false, str: `${data.message} Attachment ID(s): ${ids}`, hash: null };
+    }
+    return { ok: true, hash: data?.sha256_hash ?? null };
+  } catch {
+    return { ok: true, hash: null };
+  }
+}
 
 type Client = {
   client_id: number;
@@ -242,7 +291,7 @@ export default function ClientManagementPage() {
   const lovRegType        = lovData["Registration Type"]       ?? [];
 
   const label = (list: { label: string; value: string }[], id: number | string | null) =>
-    list.find(x => x.value?.toString() === id?.toString())?.label ?? "â€”";
+    list.find(x => x.value?.toString() === id?.toString())?.label ?? "–";
 
   // Client list + search
   const [clients, setClients]         = useState<Client[]>([]);
@@ -315,6 +364,15 @@ export default function ClientManagementPage() {
   const [regSaveErr, setRegSaveErr]             = useState<string | null>(null);
   const [regProofFile, setRegProofFile]         = useState<File | null>(null);
 
+  // Per-file hash check state: null = no file, 'checking' = in progress, result object = done
+  type FileCheckState = { ok: boolean; hash: string | null; err?: string } | 'checking' | null;
+  const [regFileCheck,     setRegFileCheck]     = useState<FileCheckState>(null);
+  const [noticeFileCheck,  setNoticeFileCheck]  = useState<FileCheckState>(null);
+  const [kpPhotoCheck,     setKpPhotoCheck]     = useState<FileCheckState>(null);
+  const [kpPanCheck,       setKpPanCheck]       = useState<FileCheckState>(null);
+  const [kpAadhaarCheck,   setKpAadhaarCheck]   = useState<FileCheckState>(null);
+  const [kpAddrCheck,      setKpAddrCheck]      = useState<FileCheckState>(null);
+
   // Sub-entity save toast flags
   const [contactSaved, setContactSaved]   = useState(false);
   const [serviceSaved, setServiceSaved]   = useState(false);
@@ -363,8 +421,12 @@ export default function ClientManagementPage() {
   const [kpContactIsPrimary, setKpContactIsPrimary]   = useState(false);
   const [kpContactIsActive, setKpContactIsActive]     = useState(true);
   const [kpExistingContactId, setKpExistingContactId] = useState<number | null>(null);
+  // KP "Address as per Aadhaar" toggle
+  const [kpSameAdrs, setKpSameAdrs] = useState(false);
+  // Notice attachment viewer
+  const [noticeAttViewer, setNoticeAttViewer] = useState<{ id: number; atts: NoticeAttachment[] } | null>(null);
 
-  // Derived â€” placed after all state declarations to avoid TDZ errors
+  // Derived – placed after all state declarations to avoid TDZ errors
   const isIndividual = !!selectedClient &&
     (lovOrgTypes.find(x => x.value?.toString() === selectedClient.org_type_id?.toString())
       ?.label?.toLowerCase().includes("individual") ?? false);
@@ -467,7 +529,7 @@ export default function ClientManagementPage() {
         // Try with FK attachment relationship
         const data = await gql(`
           query($cid: bigint!) {
-            common_notice_t(where: { client_id: { _eq: $cid } }, order_by: { notice_id: desc }) {
+            common_notice_t(where: { client_id: { _eq: $cid }, active_flag: { _eq: true } }, order_by: { notice_id: desc }) {
               notice_id client_id notice_from_id status_id description
               notice_attacment_t { attachment_id attach_bkt attach_path }
             }
@@ -481,7 +543,7 @@ export default function ClientManagementPage() {
         // Fallback: load without attachments, then batch-fetch from common_attachment_t
         const data = await gql(`
           query($cid: bigint!) {
-            common_notice_t(where: { client_id: { _eq: $cid } }, order_by: { notice_id: desc }) {
+            common_notice_t(where: { client_id: { _eq: $cid }, active_flag: { _eq: true } }, order_by: { notice_id: desc }) {
               notice_id client_id notice_from_id status_id description
             }
           }
@@ -568,7 +630,7 @@ export default function ClientManagementPage() {
         attachments: Object.values(
           (kp.fk_key_per_docs ?? []).reduce((acc: Record<string, KpAttachment>, a: KpAttachment) => {
             const k = a.attachment_type_id != null ? String(a.attachment_type_id) : `id-${a.attachment_id}`;
-            acc[k] = a; // last write wins â€” deduplicates by type
+            acc[k] = a; // last write wins – deduplicates by type
             return acc;
           }, {})
         ) as KpAttachment[],
@@ -620,7 +682,11 @@ export default function ClientManagementPage() {
     e.preventDefault();
     const errs: Record<string, string> = {};
     if (!clientForm.legal_name.trim()) errs.legal_name = "Required";
+    if (!clientForm.trade_name.trim()) errs.trade_name = "Required";
     if (!clientForm.org_type_id)       errs.org_type_id = "Required";
+    if (!clientForm.group_id)          errs.group_id = "Required";
+    if (!clientForm.date_of_birth)     errs.date_of_birth = "Required";
+    if (!clientForm.contact_no.trim()) errs.contact_no = "Required";
     if (Object.keys(errs).length) { setClientErrors(errs); return; }
     setClientErrors({}); setClientSaving(true); setClientSaveErr(null);
     try {
@@ -692,9 +758,11 @@ export default function ClientManagementPage() {
     setKpSaveErr(null); setKpDialogTab("personal");
     setKpPhotoFile(null); setKpPhotoPreview("");
     setKpPanDocFile(null); setKpAadhaarDocFile(null); setKpAddrProofFile(null);
+    setKpPhotoCheck(null); setKpPanCheck(null); setKpAadhaarCheck(null); setKpAddrCheck(null);
     setKpUploadMsg(""); setKpExistingAttachments([]); resetKpOtpState();
     setKpAddAsContact(false); setKpContactTypeId(""); setKpContactIsPrimary(false); setKpContactIsActive(true);
     setKpExistingContactId(null);
+    setKpSameAdrs(false);
     setKpDialog(true);
   };
   const openKpEdit = (kp: KeyPerson) => {
@@ -727,6 +795,7 @@ export default function ClientManagementPage() {
     setKpSaveErr(null); setKpDialogTab("personal");
     setKpPhotoFile(null); setKpPhotoPreview("");
     setKpPanDocFile(null); setKpAadhaarDocFile(null); setKpAddrProofFile(null);
+    setKpPhotoCheck(null); setKpPanCheck(null); setKpAadhaarCheck(null); setKpAddrCheck(null);
     setKpUploadMsg(""); resetKpOtpState();
     // If editing and KP already has a name, treat as pre-verified
     if (kp.pan_name) { setKpPanApiName(kp.pan_name); setKpPanVerified(true); }
@@ -738,6 +807,7 @@ export default function ClientManagementPage() {
       setKpPhotoPreview(`/api/files/download?key=${encodeURIComponent(photoAtt.attach_path)}&bucket=${encodeURIComponent(photoAtt.attach_bkt)}`);
     }
     setKpAddAsContact(false); setKpContactTypeId(""); setKpContactIsPrimary(false); setKpContactIsActive(true);
+    setKpSameAdrs(false);
     // Detect if this KP already has a linked contact (match by name, case-insensitive)
     const kpNameNorm = (kp.name ?? "").trim().toLowerCase();
     const linked = kpNameNorm
@@ -756,6 +826,15 @@ export default function ClientManagementPage() {
   };
   const handleKpSave = async () => {
     if (!clientId) return;
+    // File requirements for new KP
+    if (editingKpId === null) {
+      const fileErrs: string[] = [];
+      if (!kpPhotoFile && !kpPhotoPreview) fileErrs.push("Photo is required");
+      if (!kpAadhaarDocFile) fileErrs.push("Aadhaar Card file is required");
+      if (!kpPanDocFile) fileErrs.push("PAN Card file is required");
+      if (!kpSameAdrs && !kpAddrProofFile) fileErrs.push("Address Proof file is required (or enable \"Address as per Aadhaar\")");
+      if (fileErrs.length > 0) { setKpSaveErr(fileErrs.join("; ")); return; }
+    }
     setKpSaving(true); setKpSaveErr(null); setKpUploadMsg("");
     try {
       const obj = {
@@ -797,7 +876,9 @@ export default function ClientManagementPage() {
       const hasAddress = kpForm.door_no || kpForm.street || kpForm.area_locality ||
         kpForm.taluk_city || kpForm.district || kpForm.state || kpForm.pincode;
       if (hasAddress && savedKpId) {
+        const kpAddrTypeId = lovAddressType.find(x => x.label.toLowerCase() === "key person address")?.value ?? null;
         const addObj = {
+          address_type_id: kpAddrTypeId,
           door_no:        kpForm.door_no.trim() || null,
           street:         kpForm.street.trim() || null,
           area_locality:  kpForm.area_locality.trim() || null,
@@ -824,26 +905,35 @@ export default function ClientManagementPage() {
       }
 
       // â”€â”€ File uploads (sequential, best-effort) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-      const uploadKpFile = async (file: File, attachType: string) => {
+      const uploadKpFile = async (file: File, attachType: string, hash?: string | null) => {
         const fd = new FormData();
         fd.append("file", file);
         fd.append("ref_id", savedKpId!.toString());
         fd.append("ref_table", "key_person_t");
         fd.append("attachment_type", attachType);
         fd.append("bucket", "master-docs");
-        await attachPost(fd);
+        await attachPost(fd, hash);
       };
-      if (kpPhotoFile)     { setKpUploadMsg("Uploading photoâ€¦");           await uploadKpFile(kpPhotoFile,     "Photo");       }
-      if (kpPanDocFile)    { setKpUploadMsg("Uploading PAN documentâ€¦");    await uploadKpFile(kpPanDocFile,    "PAN");          }
-      if (kpAadhaarDocFile){ setKpUploadMsg("Uploading Aadhaar documentâ€¦"); await uploadKpFile(kpAadhaarDocFile,"Aadhar");       }
-      if (kpAddrProofFile) { setKpUploadMsg("Uploading address proofâ€¦");   await uploadKpFile(kpAddrProofFile, "AddressProof"); }
+            // Use pre-computed hashes from file-select checks
+      const _getHash = (s: FileCheckState) => (typeof s === 'object' && s !== null) ? s.hash : null;
+      if (kpPhotoFile) {
+        setKpUploadMsg("Uploading photo…"); await uploadKpFile(kpPhotoFile, "Photo", _getHash(kpPhotoCheck));
+      }
+      if (kpPanDocFile) {
+        setKpUploadMsg("Uploading PAN document…"); await uploadKpFile(kpPanDocFile, "PAN", _getHash(kpPanCheck));
+      }
+      if (kpAadhaarDocFile) {
+        setKpUploadMsg("Uploading Aadhaar document…"); await uploadKpFile(kpAadhaarDocFile, "Aadhar", _getHash(kpAadhaarCheck));
+      }
+      if (kpAddrProofFile) {
+        setKpUploadMsg("Uploading address proof…"); await uploadKpFile(kpAddrProofFile, "AddressProof", _getHash(kpAddrCheck));
+      }
 
-      // â”€â”€ Add / update as client contact (if opted in) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-      if (kpAddAsContact) {
+            if (kpAddAsContact) {
         const now = nowTimestamp();
         const userId = session?.user?.userId ?? null;
         if (kpExistingContactId) {
-          // Update the existing linked contact â€” no duplicate created
+          // Update the existing linked contact – no duplicate created
           await gql(`
             mutation($id: Int!, $set: common_contact_t_set_input!) {
               update_common_contact_t(where: { ct_id: { _eq: $id } }, _set: $set) { affected_rows }
@@ -862,7 +952,7 @@ export default function ClientManagementPage() {
             },
           });
         } else {
-          // First time â€” insert new contact
+          // First time – insert new contact
           await gql(`
             mutation($objects: [common_contact_t_insert_input!]!) {
               insert_common_contact_t(objects: $objects) { affected_rows }
@@ -1032,6 +1122,17 @@ export default function ClientManagementPage() {
   };
   const handleContactSave = async () => {
     if (!clientId) return;
+    // Validation
+    const ctErrs: string[] = [];
+    if (!contactForm.ct_type_id) ctErrs.push("Contact Type is required");
+    if (!contactForm.ct_person.trim()) ctErrs.push("Contact Person is required");
+    if (!contactForm.ct_number.trim()) ctErrs.push("Phone Number is required");
+    if (!contactForm.ct_email.trim()) ctErrs.push("Email is required");
+    if (contactForm.ct_number.trim() && !/^\d{10}$/.test(contactForm.ct_number.trim()))
+      ctErrs.push("Phone Number must be 10 digits");
+    if (contactForm.ct_email.trim() && !/^\S+@\S+\.\S+$/.test(contactForm.ct_email.trim()))
+      ctErrs.push("Invalid email format");
+    if (ctErrs.length > 0) { setContactSaveErr(ctErrs.join("; ")); return; }
     setContactSaving(true); setContactSaveErr(null);
     try {
       const userId = session?.user?.userId ?? null;
@@ -1127,7 +1228,7 @@ export default function ClientManagementPage() {
       if (duplicate) {
         setServiceSaveErr(
           `This service already exists for an overlapping period ` +
-          `(${duplicate.start_date ? fmt(duplicate.start_date) : "open"} â€“ ` +
+          `(${duplicate.start_date ? fmt(duplicate.start_date) : "open"} – ` +
           `${duplicate.end_date   ? fmt(duplicate.end_date)   : "open"}).`
         );
         setServiceSaving(false);
@@ -1203,6 +1304,17 @@ export default function ClientManagementPage() {
   };
   const handleAddressSave = async () => {
     if (!clientId) return;
+    // Required field validation
+    const addrErrs: string[] = [];
+    if (!addressForm.address_type_id) addrErrs.push("Address Type is required");
+    if (!addressForm.pincode.trim()) addrErrs.push("Pincode is required");
+    if (!addressForm.state.trim()) addrErrs.push("State is required");
+    if (!addressForm.district.trim()) addrErrs.push("District is required");
+    if (!addressForm.taluk_city.trim()) addrErrs.push("Taluk / City is required");
+    if (!addressForm.area_locality.trim()) addrErrs.push("Area / Locality is required");
+    if (!addressForm.street.trim()) addrErrs.push("Street is required");
+    if (!addressForm.door_no.trim()) addrErrs.push("Door Number is required");
+    if (addrErrs.length > 0) { setAddressSaveErr(addrErrs.join("; ")); return; }
     // Rental agreement mandatory on update if first time marking as rental
     if (editingAddressId !== null && addressForm.is_rental && !addrWasRental && !addrRentalAgreementFile) {
       setAddressSaveErr("Rental Agreement is required when marking an address as rental for the first time.");
@@ -1228,7 +1340,7 @@ export default function ClientManagementPage() {
         address_line_1:  addressForm.address_line_1.trim() || null,
         address_line_2:  addressForm.address_line_2.trim() || null,
         active_flag:     addressForm.active_flag,
-        // rental â€” nulled when not rental
+        // rental – nulled when not rental
         name:            addressForm.is_rental ? (addressForm.landlord_name.trim() || null) : null,
         aadhar_no:       addressForm.is_rental ? (addressForm.landlord_aadhar.trim() || null) : null,
         rent_start_date: addressForm.is_rental ? (addressForm.rent_start_date || null) : null,
@@ -1282,7 +1394,7 @@ export default function ClientManagementPage() {
   // â”€â”€ Notice save â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const openNoticeNew = () => {
     setEditingNoticeId(null); setNoticeForm({ notice_from_id: "", status_id: "", description: "" });
-    setNoticeFile(null); setNoticeSaveErr(null); setNoticeDialog(true);
+    setNoticeFile(null); setNoticeFileCheck(null); setNoticeSaveErr(null); setNoticeDialog(true);
   };
   const openNoticeEdit = (n: Notice) => {
     setEditingNoticeId(n.notice_id);
@@ -1291,11 +1403,38 @@ export default function ClientManagementPage() {
       status_id:      n.status_id?.toString() ?? "",
       description:    n.description ?? "",
     });
-    setNoticeFile(null); setNoticeSaveErr(null); setNoticeDialog(true);
+    setNoticeFile(null); setNoticeFileCheck(null); setNoticeSaveErr(null); setNoticeDialog(true);
   };
+  // Trigger hash+dup check immediately on file selection
+  const runFileCheck = async (
+    file: File | null,
+    refTable: string,
+    setter: (s: FileCheckState) => void,
+  ) => {
+    if (!file) { setter(null); return; }
+    setter('checking');
+    const result = await checkDuplicateFileHash(file, refTable);
+    setter(result);
+  };
+
   const handleNoticeSave = async () => {
     if (!clientId) return;
-    setNoticeSaving(true); setNoticeSaveErr(null);
+    // Required field validation
+    if (!noticeForm.notice_from_id) { setNoticeSaveErr("Please select Notice From."); return; }
+    if (!noticeForm.status_id) { setNoticeSaveErr("Please select Status."); return; }
+    // Document mandatory when status is "Close"
+    const isCloseStatus = lovStatus.find(x => x.value === noticeForm.status_id)?.label?.toLowerCase() === "close";
+    const existingNoticeAtts = editingNoticeId
+      ? (notices.find(n => n.notice_id === editingNoticeId)?.notice_attacment_t ?? [])
+      : [];
+    if (isCloseStatus && !noticeFile && existingNoticeAtts.length === 0) {
+      setNoticeSaveErr("For Close status, a Notice Document is mandatory.");
+      return;
+    }
+    // Use pre-computed hash from file-select check
+    const _noticeCheck = noticeFileCheck;
+    const noticeFileHash: string | null = (typeof _noticeCheck === 'object' && _noticeCheck !== null) ? _noticeCheck.hash : null;
+        setNoticeSaving(true); setNoticeSaveErr(null);
     try {
       const obj = {
         client_id:      clientId,
@@ -1327,7 +1466,7 @@ export default function ClientManagementPage() {
         fd.append("ref_table", "notice_t");
         fd.append("attachment_type", "Notice");
         fd.append("bucket", "master-docs");
-        await attachPost(fd);
+        await attachPost(fd, noticeFileHash);
       }
 
       await loadNotices(clientId);
@@ -1341,7 +1480,7 @@ export default function ClientManagementPage() {
   // â”€â”€ Registration save â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const openRegNew = () => {
     setEditingRegId(null); setRegForm({ ...BLANK_REGISTRATION });
-    setRegProofFile(null); setRegSaveErr(null); setRegDialog(true);
+    setRegProofFile(null); setRegFileCheck(null); setRegSaveErr(null); setRegDialog(true);
   };
   const openRegEdit = (r: Registration) => {
     setEditingRegId(r.reg_typ_id);
@@ -1353,7 +1492,7 @@ export default function ClientManagementPage() {
       end_date:        r.end_date ?? "",
       active_flag:     r.active_flag ?? true,
     });
-    setRegProofFile(null); setRegSaveErr(null); setRegDialog(true);
+    setRegProofFile(null); setRegFileCheck(null); setRegSaveErr(null); setRegDialog(true);
   };
   const handleRegSave = async () => {
     if (!clientId) return;
@@ -1363,19 +1502,16 @@ export default function ClientManagementPage() {
       if (!regForm.reg_type_lov_id) throw new Error("Registration Type is required");
       if (!regForm.reg_no.trim())   throw new Error("Registration Number is required");
       if (!regForm.reg_date)        throw new Error("Registration Date is required");
+      const _regTypeLabel = label(lovRegType, regForm.reg_type_lov_id);
+      const _regNoRule = _regTypeLabel !== "–" ? getRegNoRule(_regTypeLabel) : null;
+      if (_regNoRule && !_regNoRule.pattern.test(regForm.reg_no.trim().toUpperCase())) {
+        throw new Error(`Invalid ${_regTypeLabel} number format. Expected: ${_regNoRule.hint}`);
+      }
       if (editingRegId === null && !regProofFile) throw new Error("Proof document is required for new registrations");
 
-      // Duplicate check â€” same reg_no with active_flag = true
-      const dupData = await gql(`
-        query($cid: Int!, $rno: String!) {
-          party_reg_typ_t(where: { client_id: { _eq: $cid }, reg_no: { _eq: $rno }, active_flag: { _eq: true } }) {
-            reg_typ_id
-          }
-        }
-      `, { cid: clientId, rno: regForm.reg_no.trim().toUpperCase() });
-      const dups = (dupData.party_reg_typ_t ?? []).filter((d: { reg_typ_id: number }) => d.reg_typ_id !== editingRegId);
-      if (dups.length > 0) throw new Error("An active registration with this number already exists");
-
+      // Use pre-computed hash from file-select check
+      const _regCheck = regFileCheck;
+      const regProofHash: string | null = (typeof _regCheck === 'object' && _regCheck !== null) ? _regCheck.hash : null;
       const obj = {
         client_id:       clientId,
         reg_type_lov_id: regForm.reg_type_lov_id ? parseInt(regForm.reg_type_lov_id) : null,
@@ -1410,7 +1546,7 @@ export default function ClientManagementPage() {
         fd.append("ref_table", "reg_typ_t");
         fd.append("attachment_type", "RC");
         fd.append("bucket", "master-docs");
-        await attachPost(fd);
+        await attachPost(fd, regProofHash);
       }
 
       await loadRegistrations(clientId);
@@ -1428,7 +1564,7 @@ export default function ClientManagementPage() {
           // Update local state so the badge appears immediately
           setSelectedClient(prev => prev ? { ...prev, is_register: true } : prev);
           setClients(prev => prev.map(c => c.client_id === clientId ? { ...c, is_register: true } : c));
-        } catch { /* ignore â€” registration saved, activation failed */ }
+        } catch { /* ignore – registration saved, activation failed */ }
       }
 
       setRegDialog(false);
@@ -1458,7 +1594,7 @@ export default function ClientManagementPage() {
     <div className="fixed inset-0 flex items-center justify-center bg-white/80 backdrop-blur-sm">
       <div className="flex flex-col items-center gap-3">
         <div className="h-8 w-8 border-b-2 border-indigo-600 rounded-full animate-spin" />
-        <p className="text-sm font-semibold text-slate-600">Loadingâ€¦</p>
+        <p className="text-sm font-semibold text-slate-600">Loading…</p>
       </div>
     </div>
   );
@@ -1500,7 +1636,7 @@ export default function ClientManagementPage() {
                 <input
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
-                  placeholder="Search clientsâ€¦"
+                  placeholder="Search clients…"
                   className="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-lg bg-white shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-400"
                 />
               </div>
@@ -1673,15 +1809,15 @@ export default function ClientManagementPage() {
                       <div className="grid grid-cols-3 gap-x-6 gap-y-4">
                         <div className="col-span-3">
                           <p className="text-xs text-gray-500 font-medium">Legal Name</p>
-                          <p className="text-base font-bold text-gray-900 mt-0.5">{clientForm.legal_name || "â€”"}</p>
+                          <p className="text-base font-bold text-gray-900 mt-0.5">{clientForm.legal_name || "–"}</p>
                         </div>
                         <div>
                           <p className="text-xs text-gray-500 font-medium">Trade Name / DBA</p>
-                          <p className="text-sm font-medium text-gray-900 mt-0.5">{clientForm.trade_name || "â€”"}</p>
+                          <p className="text-sm font-medium text-gray-900 mt-0.5">{clientForm.trade_name || "–"}</p>
                         </div>
                         <div>
                           <p className="text-xs text-gray-500 font-medium">Computax Code</p>
-                          <p className="text-sm font-medium text-gray-900 mt-0.5 font-mono">{clientForm.computax_code || "â€”"}</p>
+                          <p className="text-sm font-medium text-gray-900 mt-0.5 font-mono">{clientForm.computax_code || "–"}</p>
                         </div>
                         <div>
                           <p className="text-xs text-gray-500 font-medium">Organisation Type</p>
@@ -1693,7 +1829,7 @@ export default function ClientManagementPage() {
                         </div>
                         <div>
                           <p className="text-xs text-gray-500 font-medium">Contact No</p>
-                          <p className="text-sm font-medium text-gray-900 mt-0.5">{clientForm.contact_no || "â€”"}</p>
+                          <p className="text-sm font-medium text-gray-900 mt-0.5">{clientForm.contact_no || "–"}</p>
                         </div>
                         <div>
                           <p className="text-xs text-gray-500 font-medium">Date of Birth / Incorporation</p>
@@ -1721,11 +1857,12 @@ export default function ClientManagementPage() {
                           />
                         </FField>
 
-                        <FField label="Trade Name / DBA">
+                        <FField label="Trade Name / DBA" required error={clientErrors.trade_name}>
                           <FInput
                             value={clientForm.trade_name}
                             onChange={v => setClientForm(f => ({ ...f, trade_name: v }))}
-                            placeholder="Trade name (optional)"
+                            placeholder="Trade name"
+                            hasError={!!clientErrors.trade_name}
                           />
                         </FField>
 
@@ -1747,28 +1884,31 @@ export default function ClientManagementPage() {
                           />
                         </FField>
 
-                        <FField label="Group">
+                        <FField label="Group" required error={clientErrors.group_id}>
                           <SearchSelect
                             value={clientForm.group_id}
                             options={lovGroups}
                             onChange={v => setClientForm(f => ({ ...f, group_id: v }))}
                             placeholder="Select group"
+                            hasError={!!clientErrors.group_id}
                           />
                         </FField>
 
-                        <FField label="Contact No">
+                        <FField label="Contact No" required error={clientErrors.contact_no}>
                           <FInput
                             value={clientForm.contact_no}
                             onChange={v => setClientForm(f => ({ ...f, contact_no: v }))}
                             placeholder="Primary contact number"
+                            hasError={!!clientErrors.contact_no}
                           />
                         </FField>
 
-                        <FField label="Date of Birth / Incorporation">
+                        <FField label="Date of Birth / Incorporation" required error={clientErrors.date_of_birth}>
                           <FInput
                             type="date"
                             value={clientForm.date_of_birth}
                             onChange={v => setClientForm(f => ({ ...f, date_of_birth: v }))}
+                            hasError={!!clientErrors.date_of_birth}
                           />
                         </FField>
 
@@ -1800,7 +1940,7 @@ export default function ClientManagementPage() {
                         <button type="submit" disabled={clientSaving}
                           className={`px-5 py-1.5 rounded-lg text-xs font-bold text-white transition disabled:opacity-50
                             ${isEditing ? "bg-amber-500 hover:bg-amber-600" : "bg-indigo-700 hover:bg-indigo-800"}`}>
-                          {clientSaving ? "Savingâ€¦" : isEditing ? "Update Client" : "Save Client"}
+                          {clientSaving ? "Saving…" : isEditing ? "Update Client" : "Save Client"}
                         </button>
                         <button type="button" onClick={handleNewClient}
                           className="px-5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 transition">
@@ -1865,7 +2005,7 @@ export default function ClientManagementPage() {
                                   );
                                 })()}
                                 <div>
-                                  <p className="text-sm font-bold text-gray-900">{kp.name || "â€”"}</p>
+                                  <p className="text-sm font-bold text-gray-900">{kp.name || "–"}</p>
                                   {kp.desiganation && (
                                     <p className="text-xs text-indigo-600 font-semibold mt-0.5">{label(lovKpDesig, kp.desiganation)}</p>
                                   )}
@@ -1891,7 +2031,7 @@ export default function ClientManagementPage() {
                             <div className="grid grid-cols-3 gap-x-6 gap-y-3 pt-3 border-t border-gray-100">
                               <div>
                                 <p className="text-xs text-gray-500 font-medium">Father&apos;s Name</p>
-                                <p className="text-sm font-medium text-gray-900 mt-0.5">{kp.father_name || "â€”"}</p>
+                                <p className="text-sm font-medium text-gray-900 mt-0.5">{kp.father_name || "–"}</p>
                               </div>
                               <div>
                                 <p className="text-xs text-gray-500 font-medium">Date of Birth</p>
@@ -1899,32 +2039,32 @@ export default function ClientManagementPage() {
                               </div>
                               <div>
                                 <p className="text-xs text-gray-500 font-medium">Gender</p>
-                                <p className="text-sm font-medium text-gray-900 mt-0.5">{kp.gender || "â€”"}</p>
+                                <p className="text-sm font-medium text-gray-900 mt-0.5">{kp.gender || "–"}</p>
                               </div>
                               <div>
                                 <p className="text-xs text-gray-500 font-medium">Aadhaar No</p>
-                                <p className="text-sm font-medium text-gray-900 mt-0.5 font-mono">{kp.aadhar || "â€”"}</p>
+                                <p className="text-sm font-medium text-gray-900 mt-0.5 font-mono">{kp.aadhar || "–"}</p>
                               </div>
                               <div>
                                 <p className="text-xs text-gray-500 font-medium">PAN Number</p>
-                                <p className="text-sm font-medium text-gray-900 mt-0.5 font-mono tracking-wider">{kp.pan || "â€”"}</p>
+                                <p className="text-sm font-medium text-gray-900 mt-0.5 font-mono tracking-wider">{kp.pan || "–"}</p>
                               </div>
                               <div>
                                 <p className="text-xs text-gray-500 font-medium">PAN Name</p>
-                                <p className="text-sm font-medium text-gray-900 mt-0.5">{kp.pan_name || "â€”"}</p>
+                                <p className="text-sm font-medium text-gray-900 mt-0.5">{kp.pan_name || "–"}</p>
                               </div>
                               <div>
                                 <p className="text-xs text-gray-500 font-medium">Mobile / CT No</p>
-                                <p className="text-sm font-medium text-gray-900 mt-0.5">{kp.ct_no || "â€”"}</p>
+                                <p className="text-sm font-medium text-gray-900 mt-0.5">{kp.ct_no || "–"}</p>
                               </div>
                               <div>
                                 <p className="text-xs text-gray-500 font-medium">Email</p>
-                                <p className="text-sm font-medium text-gray-900 mt-0.5 font-mono truncate">{kp.ct_email || "â€”"}</p>
+                                <p className="text-sm font-medium text-gray-900 mt-0.5 font-mono truncate">{kp.ct_email || "–"}</p>
                               </div>
                               <div>
                                 <p className="text-xs text-gray-500 font-medium">Designation</p>
                                 <p className="text-sm font-medium text-gray-900 mt-0.5">
-                                  {kp.desiganation ? label(lovKpDesig, kp.desiganation) : "â€”"}
+                                  {kp.desiganation ? label(lovKpDesig, kp.desiganation) : "–"}
                                 </p>
                               </div>
                               {(kp.sharing_ratio !== null && kp.sharing_ratio !== undefined) && (
@@ -2000,7 +2140,7 @@ export default function ClientManagementPage() {
                       </div>
                     )}
                     {contactsLoading ? <Spinner /> : contacts.length === 0 ? (
-                      <EmptyState message="No contacts yet â€” click Add Contact to begin." />
+                      <EmptyState message="No contacts yet – click Add Contact to begin." />
                     ) : (
                       <div className="overflow-x-auto">
                         <table className="w-full text-xs">
@@ -2019,9 +2159,9 @@ export default function ClientManagementPage() {
                             {contacts.map(c => (
                               <tr key={c.ct_id} className="hover:bg-slate-50 transition">
                                 <td className="px-3 py-2 text-slate-600">{label(lovCtTypes, c.ct_type_id)}</td>
-                                <td className="px-3 py-2 font-semibold text-slate-800">{c.ct_person || "â€”"}</td>
-                                <td className="px-3 py-2 text-slate-500 font-mono">{c.ct_email || "â€”"}</td>
-                                <td className="px-3 py-2 text-slate-500">{c.ct_number || "â€”"}</td>
+                                <td className="px-3 py-2 font-semibold text-slate-800">{c.ct_person || "–"}</td>
+                                <td className="px-3 py-2 text-slate-500 font-mono">{c.ct_email || "–"}</td>
+                                <td className="px-3 py-2 text-slate-500">{c.ct_number || "–"}</td>
                                 <td className="px-3 py-2 text-center">{c.active_flag ? <Badge color="emerald" text="Yes" /> : <Badge color="red" text="No" />}</td>
                                 <td className="px-3 py-2 text-center">{c.primary_flag ? <Badge color="indigo" text="Primary" /> : null}</td>
                                 <td className="px-3 py-2">
@@ -2147,7 +2287,7 @@ export default function ClientManagementPage() {
                               <p className="text-slate-500">{[a.taluk_city, a.district].filter(Boolean).join(", ")}</p>
                             )}
                             {(a.state || a.pincode) && (
-                              <p className="text-slate-500">{[a.state, a.pincode].filter(Boolean).join(" â€“ ")}</p>
+                              <p className="text-slate-500">{[a.state, a.pincode].filter(Boolean).join(" – ")}</p>
                             )}
                             {a.address_line_1 && <p className="text-slate-400 text-[10px]">{a.address_line_1}</p>}
                             {a.address_line_2 && <p className="text-slate-400 text-[10px]">{a.address_line_2}</p>}
@@ -2232,10 +2372,10 @@ export default function ClientManagementPage() {
                                 <td className="px-3 py-2 font-semibold text-slate-800">
                                   {label(lovRegType, r.reg_type_lov_id)}
                                 </td>
-                                <td className="px-3 py-2 text-slate-600">{r.reg_no || "â€”"}</td>
-                                <td className="px-3 py-2 text-slate-500">{r.reg_date || "â€”"}</td>
-                                <td className="px-3 py-2 text-slate-500">{r.start_date || "â€”"}</td>
-                                <td className="px-3 py-2 text-slate-500">{r.end_date || "â€”"}</td>
+                                <td className="px-3 py-2 text-slate-600">{r.reg_no || "–"}</td>
+                                <td className="px-3 py-2 text-slate-500">{r.reg_date || "–"}</td>
+                                <td className="px-3 py-2 text-slate-500">{r.start_date || "–"}</td>
+                                <td className="px-3 py-2 text-slate-500">{r.end_date || "–"}</td>
                                 <td className="px-3 py-2 text-center">{r.active_flag ? <Badge color="emerald" text="Yes" /> : <Badge color="red" text="No" />}</td>
                                 <td className="px-3 py-2">
                                   {(r.attachments ?? []).length > 0 ? (
@@ -2318,21 +2458,17 @@ export default function ClientManagementPage() {
                                   </span>
                                 )}
                               </div>
-                            <p className="text-slate-700 leading-relaxed">{n.description || "â€”"}</p>
+                            <p className="text-slate-700 leading-relaxed">{n.description || "–"}</p>
                               {(n.notice_attacment_t ?? []).length > 0 && (
-                                <div className="flex flex-wrap gap-1 mt-1">
-                                  {n.notice_attacment_t.map(att => (
-                                    <a key={att.attachment_id}
-                                      href={`/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`}
-                                      target="_blank" rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-semibold hover:bg-blue-100 transition">
-                                      <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v12m0 0l-3-3m3 3l3-3M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
-                                      </svg>
-                                      {att.attach_path.split("/").pop() || "Doc"}
-                                    </a>
-                                  ))}
-                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setNoticeAttViewer({ id: n.notice_id, atts: n.notice_attacment_t })}
+                                  className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-semibold hover:bg-blue-100 transition">
+                                  <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828L18 9.828M7 17H5a2 2 0 01-2-2V5a2 2 0 012-2h10a2 2 0 012 2v2" />
+                                  </svg>
+                                  View Attachments ({n.notice_attacment_t.length})
+                                </button>
                               )}
                             </div>
                             {!viewMode && (
@@ -2581,12 +2717,12 @@ export default function ClientManagementPage() {
                       <FInput value={addressForm.rent_start_date} type="date"
                         onChange={v => setAddressForm(f => ({ ...f, rent_start_date: v }))} />
                     </FField>
-                    <FField label="Rent Amount (â‚¹)">
+                    <FField label="Rent Amount (₹)">
                       <FInput value={addressForm.rent_amount}
                         onChange={v => setAddressForm(f => ({ ...f, rent_amount: v.replace(/[^\d.]/g, "") }))}
                         placeholder="Monthly rent" />
                     </FField>
-                    <FField label="Advance Amount (â‚¹)" span={2}>
+                    <FField label="Advance Amount (₹)" span={2}>
                       <FInput value={addressForm.advance_amount}
                         onChange={v => setAddressForm(f => ({ ...f, advance_amount: v.replace(/[^\d.]/g, "") }))}
                         placeholder="Security deposit / advance" />
@@ -2605,7 +2741,7 @@ export default function ClientManagementPage() {
                     <KpFileInput
                       label={`Rental Agreement${editingAddressId !== null && !addrWasRental ? " *" : ""}`}
                       hint={editingAddressId !== null && !addrWasRental
-                        ? "Required â€” attach signed rental agreement"
+                        ? "Required – attach signed rental agreement"
                         : "Rental agreement / lease deed"}
                       file={addrRentalAgreementFile}
                       onChange={setAddrRentalAgreementFile} />
@@ -2639,9 +2775,26 @@ export default function ClientManagementPage() {
                 placeholder="Select type" />
             </FField>
             <FField label="Registration Number *">
-              <FInput value={regForm.reg_no}
-                onChange={v => setRegForm(f => ({ ...f, reg_no: v }))}
-                placeholder="Enter registration number" />
+              {(() => {
+                const _lbl = label(lovRegType, regForm.reg_type_lov_id);
+                const _rule = _lbl !== "–" ? getRegNoRule(_lbl) : null;
+                const _val = regForm.reg_no;
+                const _invalid = _rule && _val.trim() !== "" && !_rule.pattern.test(_val.trim());
+                return (
+                  <>
+                    <FInput
+                      value={_val}
+                      onChange={v => setRegForm(f => ({ ...f, reg_no: v.toUpperCase() }))}
+                      placeholder={_rule ? _rule.placeholder : "Enter registration number"}
+                    />
+                    {_rule && (
+                      <p className={`text-[10px] mt-0.5 ${_invalid ? "text-red-500" : "text-slate-400"}`}>
+                        {_invalid ? `⚠ ${_rule.hint}` : _rule.hint}
+                      </p>
+                    )}
+                  </>
+                );
+              })()}
             </FField>
             <FField label="Registration Date *">
               <FInput type="date" value={regForm.reg_date}
@@ -2661,9 +2814,21 @@ export default function ClientManagementPage() {
             </FField>
             <FField label={editingRegId ? "Replace Proof" : "Proof Document *"} span={2}>
                 <input type="file" accept=".pdf,.jpg,.jpeg,.png"
-                  onChange={e => setRegProofFile(e.target.files?.[0] ?? null)}
-                  className="w-full text-xs file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold
+                  onChange={e => { const f = e.target.files?.[0] ?? null; setRegProofFile(f); runFileCheck(f, "reg_typ_t", setRegFileCheck); }}
+                  className="w-full text-xs text-slate-800 file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold
                     file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer" />
+                {regFileCheck === 'checking' && (
+                  <p className="mt-1 flex items-center gap-1 text-xs text-slate-500">
+                    <span className="h-3 w-3 border-b-2 border-indigo-500 rounded-full animate-spin inline-block" />
+                    Checking for duplicates…
+                  </p>
+                )}
+                {typeof regFileCheck === 'object' && regFileCheck !== null && !regFileCheck.ok && (
+                  <p className="mt-1 text-xs text-red-600">{regFileCheck.err ?? "Duplicate file detected."}</p>
+                )}
+                {typeof regFileCheck === 'object' && regFileCheck !== null && regFileCheck.ok && (
+                  <p className="mt-1 text-xs text-emerald-600">File is unique — good to go.</p>
+                )}
             </FField>
             {editingRegId && (() => {
               const existing = registrations.find(r => r.reg_typ_id === editingRegId);
@@ -2693,7 +2858,8 @@ export default function ClientManagementPage() {
             onClose={() => setRegDialog(false)}
             onConfirm={handleRegSave}
             saving={regSaving}
-            label={editingRegId ? "Update Registration" : "Save Registration"} />
+            label={editingRegId ? "Update Registration" : "Save Registration"}
+            disabled={regFileCheck === 'checking' || (typeof regFileCheck === 'object' && regFileCheck !== null && !regFileCheck.ok)} />
         </Dialog>
       )}
 
@@ -2715,15 +2881,27 @@ export default function ClientManagementPage() {
                 value={noticeForm.description}
                 onChange={e => setNoticeForm(f => ({ ...f, description: e.target.value }))}
                 rows={3}
-                placeholder="Notice descriptionâ€¦"
+                placeholder="Notice description…"
                 className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 resize-none"
               />
             </FField>
             <FField label={editingNoticeId ? "Replace Document" : "Attach Document"} span={2}>
               <input type="file" accept=".pdf,.jpg,.jpeg,.png"
-                onChange={e => setNoticeFile(e.target.files?.[0] ?? null)}
-                className="w-full text-xs file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold
+                onChange={e => { const f = e.target.files?.[0] ?? null; setNoticeFile(f); runFileCheck(f, "notice_t", setNoticeFileCheck); }}
+                className="w-full text-xs text-slate-800 file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold
                   file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer" />
+              {noticeFileCheck === 'checking' && (
+                <p className="mt-1 flex items-center gap-1 text-xs text-slate-500">
+                  <span className="h-3 w-3 border-b-2 border-indigo-500 rounded-full animate-spin inline-block" />
+                  Checking for duplicates…
+                </p>
+              )}
+              {typeof noticeFileCheck === 'object' && noticeFileCheck !== null && !noticeFileCheck.ok && (
+                <p className="mt-1 text-xs text-red-600">{noticeFileCheck.err ?? "Duplicate file detected."}</p>
+              )}
+              {typeof noticeFileCheck === 'object' && noticeFileCheck !== null && noticeFileCheck.ok && (
+                <p className="mt-1 text-xs text-emerald-600">File is unique — good to go.</p>
+              )}
             </FField>
             {editingNoticeId && (() => {
               const existing = notices.find(n => n.notice_id === editingNoticeId);
@@ -2753,11 +2931,45 @@ export default function ClientManagementPage() {
             onClose={() => setNoticeDialog(false)}
             onConfirm={handleNoticeSave}
             saving={noticeSaving}
-            label={editingNoticeId ? "Update Notice" : "Save Notice"} />
+            label={editingNoticeId ? "Update Notice" : "Save Notice"}
+            disabled={noticeFileCheck === 'checking' || (typeof noticeFileCheck === 'object' && noticeFileCheck !== null && !noticeFileCheck.ok)} />
         </Dialog>
       )}
 
       {/* Ã¢â€¢ÂÃ¢â€¢Â Key Person Dialog Ã¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢Â */}
+
+      {/* Notice Attachment Viewer */}
+      {noticeAttViewer && (
+        <Dialog onClose={() => setNoticeAttViewer(null)}>
+          <DialogHeader title="Notice Attachments" />
+          <div className="p-4 space-y-2">
+            {noticeAttViewer.atts.length === 0 ? (
+              <p className="text-xs text-slate-500">No attachments found.</p>
+            ) : (
+              noticeAttViewer.atts.map(att => (
+                <a
+                  key={att.attachment_id}
+                  href={`/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`}
+                  target="_blank" rel="noopener noreferrer"
+                  className="flex items-center gap-2 px-3 py-2 rounded-lg bg-blue-50 text-blue-700 text-xs font-medium hover:bg-blue-100 transition">
+                  <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828L18 9.828M7 17H5a2 2 0 01-2-2V5a2 2 0 012-2h10a2 2 0 012 2v2" />
+                  </svg>
+                  {att.attach_path.split("/").pop() || "Document"}
+                </a>
+              ))
+            )}
+          </div>
+          <div className="px-4 pb-4 flex justify-end">
+            <button
+              type="button"
+              onClick={() => setNoticeAttViewer(null)}
+              className="px-4 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 transition">
+              Close
+            </button>
+          </div>
+        </Dialog>
+      )}
       {kpDialog && (() => {
         const tabs = [
           { key: "personal", label: "Personal Info" },
@@ -2852,7 +3064,8 @@ export default function ClientManagementPage() {
                         </FField>
                         <div className="mt-2">
                           <KpFileInput label="Upload Aadhaar" hint="Scanned copy of Aadhaar"
-                            file={kpAadhaarDocFile} onChange={setKpAadhaarDocFile} />
+                            file={kpAadhaarDocFile} checkState={kpAadhaarCheck}
+                            onChange={f => { setKpAadhaarDocFile(f); runFileCheck(f, "key_person_t", setKpAadhaarCheck); }} />
                         </div>
                         {(() => {
                           const att = kpExistingAttachments.find(a => kpAttType(a) === "Aadhar");
@@ -2890,13 +3103,14 @@ export default function ClientManagementPage() {
                             const fl = e.target.files?.[0] ?? null;
                             setKpPhotoFile(fl);
                             setKpPhotoPreview(fl ? URL.createObjectURL(fl) : "");
+                            runFileCheck(fl, "key_person_t", setKpPhotoCheck);
                           }} />
                       </label>
                       {kpPhotoFile && (
                         <button onClick={() => { setKpPhotoFile(null); setKpPhotoPreview(""); }}
                           className="text-xs text-red-500 hover:text-red-700">Remove</button>
                       )}
-                      <p className="text-[10px] text-slate-400 text-center">JPG/PNG Â· max 5 MB</p>
+                      <p className="text-[10px] text-slate-400 text-center">JPG/PNG · max 5 MB</p>
                     </div>
                   </div>
                 )}
@@ -2913,7 +3127,8 @@ export default function ClientManagementPage() {
                       </FField>
                       <div className="flex flex-col justify-end gap-1">
                         <KpFileInput label="Upload PAN copy" hint="Scanned PAN card"
-                          file={kpPanDocFile} onChange={setKpPanDocFile} />
+                          file={kpPanDocFile} checkState={kpPanCheck}
+                          onChange={f => { setKpPanDocFile(f); runFileCheck(f, "key_person_t", setKpPanCheck); }} />
                         {(() => {
                           const att = kpExistingAttachments.find(a => kpAttType(a) === "PAN");
                           if (!att) return null;
@@ -2945,12 +3160,12 @@ export default function ClientManagementPage() {
                           disabled={kpOtpSending || !kpForm.pan.trim() || !kpOtpMobile.trim() || kpPanVerified}
                           className="flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 transition mb-0.5">
                           {kpOtpSending
-                            ? <><span className="h-3.5 w-3.5 border-b-2 border-white rounded-full animate-spin" />Sendingâ€¦</>
+                            ? <><span className="h-3.5 w-3.5 border-b-2 border-white rounded-full animate-spin" />Sending…</>
                             : "Send OTP"}
                         </button>
                       </div>
 
-                      {/* OTP entry â€” shown once reqId is received */}
+                      {/* OTP entry – shown once reqId is received */}
                       {kpOtpReqId && !kpPanVerified && (
                         <FField label="Enter OTP (6 digits)">
                           <div className="flex gap-2 items-center">
@@ -3002,7 +3217,7 @@ export default function ClientManagementPage() {
                             <div className="border-t border-slate-100 pt-2">
                               <p className="text-[10px] text-slate-500 mb-0.5">Name in Basic Info</p>
                               <p className={`text-xs font-semibold ${matched ? "text-emerald-700" : "text-amber-700"}`}>
-                                {kpForm.name || <span className="italic text-slate-400">â€”</span>}
+                                {kpForm.name || <span className="italic text-slate-400">–</span>}
                               </p>
                             </div>
                           </div>
@@ -3049,7 +3264,20 @@ export default function ClientManagementPage() {
                 {/* Ã¢â€¢ÂÃ¢â€¢Â ADDRESS Ã¢â€¢ÂÃ¢â€¢Â */}
                 {kpDialogTab === "address" && (
                   <div className="space-y-4">
-                    {/* Pincode â€” top */}
+                    {/* Address as per Aadhaar toggle */}
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="kpSameAdrs"
+                        type="checkbox"
+                        checked={kpSameAdrs}
+                        onChange={e => setKpSameAdrs(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <label htmlFor="kpSameAdrs" className="text-xs font-medium text-slate-700 cursor-pointer select-none">
+                        Address as per Aadhaar
+                      </label>
+                    </div>
+                    {/* Pincode – top */}
                     <div className="grid grid-cols-2 gap-3 items-end">
                       <FField label="Pincode">
                         <div className="flex gap-2">
@@ -3147,8 +3375,8 @@ export default function ClientManagementPage() {
                       <KpFileInput
                         label="Address Proof"
                         hint="Utility bill, bank statement, rental agreement, etc."
-                        file={kpAddrProofFile}
-                        onChange={setKpAddrProofFile} />
+                        file={kpAddrProofFile} checkState={kpAddrCheck}
+                        onChange={f => { setKpAddrProofFile(f); runFileCheck(f, "key_person_t", setKpAddrCheck); }} />
                       {(() => {
                         const att = kpExistingAttachments.find(a => kpAttType(a) === "AddressProof");
                         if (!att) return null;
@@ -3180,7 +3408,7 @@ export default function ClientManagementPage() {
                       </div>
                       <div>
                         <p className="text-[10px] text-slate-400 font-medium">Name (from Basic Info)</p>
-                        <p className="text-sm font-semibold text-slate-800">{kpForm.name || "â€”"}</p>
+                        <p className="text-sm font-semibold text-slate-800">{kpForm.name || "–"}</p>
                       </div>
                     </div>
 
@@ -3224,7 +3452,7 @@ export default function ClientManagementPage() {
                       </label>
                     </div>
 
-                    {/* Options â€” shown only when opted in */}
+                    {/* Options – shown only when opted in */}
                     {kpAddAsContact && (
                       <div className="grid grid-cols-2 gap-4 pt-1">
                         <FField label="Contact Type" span={2}>
@@ -3270,7 +3498,7 @@ export default function ClientManagementPage() {
                       <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
                       </svg>
-                      PAN not yet verified â€” go to PAN tab to verify
+                      PAN not yet verified – go to PAN tab to verify
                     </p>
                   )}
                 </div>
@@ -3281,11 +3509,12 @@ export default function ClientManagementPage() {
                   </button>
                   <button
                     onClick={handleKpSave}
-                    disabled={kpSaving || (!kpPanVerified && !!kpForm.pan && !editingKpId)}
+                    disabled={kpSaving || (!kpPanVerified && !!kpForm.pan && !editingKpId) ||
+                      [kpPhotoCheck, kpPanCheck, kpAadhaarCheck, kpAddrCheck].some(s => s === 'checking' || (typeof s === 'object' && s !== null && !s.ok))}
                     title={!kpPanVerified && !!kpForm.pan && !editingKpId ? "Verify PAN before saving" : undefined}
                     className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed transition">
                     {kpSaving ? (
-                      <><span className="h-3.5 w-3.5 border-b-2 border-white rounded-full animate-spin" />Savingâ€¦</>
+                      <><span className="h-3.5 w-3.5 border-b-2 border-white rounded-full animate-spin" />Saving…</>
                     ) : (editingKpId ? "Update Key Person" : "Save Key Person")}
                   </button>
                 </div>
@@ -3303,7 +3532,7 @@ export default function ClientManagementPage() {
 // â”€â”€â”€ Utility â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function fmt(d: string | null | undefined): string {
-  if (!d) return "â€”";
+  if (!d) return "–";
   try {
     const dt = new Date(d);
     return dt.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
@@ -3357,17 +3586,17 @@ function DialogHeader({ title }: { title: string }) {
 }
 
 function DialogFooter({
-  onClose, onConfirm, saving, label,
-}: { onClose: () => void; onConfirm: () => void; saving: boolean; label: string }) {
+  onClose, onConfirm, saving, label, disabled,
+}: { onClose: () => void; onConfirm: () => void; saving: boolean; label: string; disabled?: boolean }) {
   return (
     <div className="flex justify-end gap-2 mt-5">
       <button onClick={onClose}
         className="px-4 py-1.5 rounded-lg text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 transition">
         Close
       </button>
-      <button onClick={onConfirm} disabled={saving}
+      <button onClick={onConfirm} disabled={saving || !!disabled}
         className="px-5 py-1.5 rounded-lg text-xs font-bold text-white bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 transition">
-        {saving ? "Savingâ€¦" : label}
+        {saving ? "Saving…" : label}
       </button>
     </div>
   );
@@ -3427,27 +3656,36 @@ function FToggle({ value, onChange }: { value: boolean; onChange: (v: boolean) =
   );
 }
 
+type FileCheckState = { ok: boolean; hash: string | null; err?: string } | 'checking' | null;
 function KpFileInput({
-  label, hint, file, onChange,
-}: { label: string; hint: string; file: File | null; onChange: (f: File | null) => void }) {
+  label, hint, file, checkState, onChange,
+}: { label: string; hint: string; file: File | null; checkState?: FileCheckState; onChange: (f: File | null) => void }) {
+  const isChecking = checkState === 'checking';
+  const isDup = typeof checkState === 'object' && checkState !== null && !checkState.ok;
   return (
     <div>
       <p className="text-xs font-bold text-slate-600 uppercase tracking-wide mb-1.5">{label}</p>
       <div className={`flex items-center gap-3 rounded-xl border px-4 py-3 transition
-        ${file ? "border-indigo-200 bg-indigo-50" : "border-slate-200 bg-slate-50"}`}>
+        ${isDup ? "border-red-300 bg-red-50" : file ? "border-indigo-200 bg-indigo-50" : "border-slate-200 bg-slate-50"}`}>
         <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0
-          ${file ? "bg-indigo-100" : "bg-slate-200"}`}>
-          <svg className={`w-4 h-4 ${file ? "text-indigo-600" : "text-slate-400"}`} fill="none" stroke="currentColor" strokeWidth="1.75" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
-          </svg>
+          ${isDup ? "bg-red-100" : file ? "bg-indigo-100" : "bg-slate-200"}`}>
+          {isChecking ? (
+            <span className="w-4 h-4 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin block" />
+          ) : (
+            <svg className={`w-4 h-4 ${isDup ? "text-red-500" : file ? "text-indigo-600" : "text-slate-400"}`} fill="none" stroke="currentColor" strokeWidth="1.75" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
+            </svg>
+          )}
         </div>
         <div className="flex-1 min-w-0">
           {file ? (
-            <p className="text-xs font-semibold text-indigo-700 truncate">{file.name}</p>
+            <p className={`text-xs font-semibold truncate ${isDup ? "text-red-600" : "text-indigo-700"}`}>{file.name}</p>
           ) : (
             <p className="text-xs text-slate-400">{hint}</p>
           )}
-          <p className="text-[10px] text-slate-400 mt-0.5">PDF, JPG, PNG â€” max 10 MB</p>
+          {isChecking && <p className="text-[10px] text-indigo-500 mt-0.5">Checking for duplicates…</p>}
+          {isDup && <p className="text-[10px] text-red-500 mt-0.5">⚠ {(checkState as any).err ?? "Duplicate file detected"}</p>}
+          {!isChecking && !isDup && <p className="text-[10px] text-slate-400 mt-0.5">PDF, JPG, PNG – max 10 MB</p>}
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <label className="cursor-pointer text-xs font-semibold text-indigo-600 hover:text-indigo-800 transition">
@@ -3465,4 +3703,3 @@ function KpFileInput({
     </div>
   );
 }
-

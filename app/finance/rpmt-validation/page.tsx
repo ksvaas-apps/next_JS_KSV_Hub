@@ -264,6 +264,9 @@ function RpmtValidationPage() {
   const [pdfLoading, setPdfLoading] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
 
+  // Context expansion for errors-only mode
+  const [expandedCtx, setExpandedCtx] = useState<Set<string>>(new Set());
+
   // Toast
   const [toast, setToast] = useState<{ type: "success" | "error" | "info" | "warning"; message: string } | null>(null);
   const showToast = useCallback((type: "success" | "error" | "info" | "warning", message: string) => {
@@ -334,6 +337,31 @@ function RpmtValidationPage() {
 
   // Attachment id for approve (taken from first row)
   const attachmentId = useMemo(() => rows[0]?.attachment_id ?? null, [rows]);
+
+  // Flattened row list for render — includes context rows when errorsOnly is active
+  type RenderItem = { row: RpmtValRow; isCtx: boolean; ctxFor: string | null };
+  const renderItems = useMemo((): RenderItem[] => {
+    if (!errorsOnly) return displayRows.map((r) => ({ row: r, isCtx: false, ctxFor: null }));
+    const items: RenderItem[] = [];
+    const displayIds = new Set(displayRows.map((r) => r.int_id));
+    const addedCtxIds = new Set<string>();
+    for (const errRow of displayRows) {
+      const fi = rows.findIndex((r) => r.int_id === errRow.int_id);
+      const prev = fi > 0 ? rows[fi - 1] : null;
+      const next = fi < rows.length - 1 ? rows[fi + 1] : null;
+      const expanded = expandedCtx.has(errRow.int_id);
+      if (expanded && prev && !displayIds.has(prev.int_id) && !addedCtxIds.has(prev.int_id)) {
+        addedCtxIds.add(prev.int_id);
+        items.push({ row: prev, isCtx: true, ctxFor: errRow.int_id });
+      }
+      items.push({ row: errRow, isCtx: false, ctxFor: null });
+      if (expanded && next && !displayIds.has(next.int_id) && !addedCtxIds.has(next.int_id)) {
+        addedCtxIds.add(next.int_id);
+        items.push({ row: next, isCtx: true, ctxFor: errRow.int_id });
+      }
+    }
+    return items;
+  }, [displayRows, errorsOnly, expandedCtx, rows]);
 
   // â”€â”€ Effects â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   useEffect(() => {
@@ -409,13 +437,15 @@ function RpmtValidationPage() {
       showToast("error", "Error check failed: " + (e.message || "unknown"));
       return;
     }
-    // Step 2: load schedule validation data
-    await loadValData(accountId, errorsOnly);
+    // Step 2: load schedule validation data (always load all rows; errorsOnly is a client-side filter)
+    await loadValData(accountId);
   }
 
-  async function loadValData(accountId: number, onlyErrors: boolean) {
+  async function loadValData(accountId: number) {
     setTableLoading(true);
     setEdits(new Map());
+    setEditingRows(new Set());
+    setExpandedCtx(new Set());
     setApproveFlag(false);
     try {
       const where: any = {
@@ -425,12 +455,6 @@ function RpmtValidationPage() {
           removed_flag: { _eq: false },
         },
       };
-      if (onlyErrors) {
-        where._or = [
-          { installment_validation: { _neq: 0 } },
-          { outstanding_validation: { _neq: 0 } },
-        ];
-      }
       const data = await gql(QUERY_RPMT_VAL, { where });
       const loaded: RpmtValRow[] = data?.fins_rpmt_schedule_val_v ?? [];
       setRows(loaded);
@@ -445,8 +469,8 @@ function RpmtValidationPage() {
 
   function handleReset() {
     setFilterGroup(""); setFilterClient(""); setFilterAccount("");
-    setRows([]); setEdits(new Map()); setTableVisible(false);
-    setApproveFlag(false); setErrorsOnly(false);
+    setRows([]); setEdits(new Map()); setEditingRows(new Set()); setTableVisible(false);
+    setApproveFlag(false); setErrorsOnly(false); setExpandedCtx(new Set());
   }
 
   // â”€â”€ Inline edit helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -501,7 +525,8 @@ function RpmtValidationPage() {
       await gql(MUTATION_RPMT_UPT, { updates });
       showToast("success", `${updates.length} row(s) saved.`);
       setEdits(new Map());
-      await loadValData(Number(filterAccount), errorsOnly);
+      setEditingRows(new Set());
+      await loadValData(Number(filterAccount));
     } catch (e: any) {
       showToast("error", e.message || "Save failed.");
     } finally {
@@ -557,6 +582,16 @@ function RpmtValidationPage() {
     setApproveFlag(on);
   }
 
+  // ── Context expansion ─────────────────────────────────────────────
+  function toggleContext(int_id: string) {
+    setExpandedCtx((prev) => {
+      const next = new Set(prev);
+      if (next.has(int_id)) next.delete(int_id);
+      else next.add(int_id);
+      return next;
+    });
+  }
+
   // â”€â”€ Add Row â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   function openAddRow() {
     setNewRow({
@@ -569,19 +604,22 @@ function RpmtValidationPage() {
 
   async function handleAddRow() {
     if (!attachmentId) { showToast("error", "No attachment found for this account."); return; }
-    const required: Array<[string, string]> = [
+    const requiredFields: Array<[string, string]> = [
       ["page_no", "Page No"],
       ["schedule_line_no", "Schedule Line No"],
       ["due_date", "Due Date"],
+      ["principal_amount", "Principal Amount"],
+      ["interest_amount", "Interest Amount"],
+      ["installment_amount", "Installment Amount"],
+      ["outstanding_principal", "Outstanding Principal"],
     ];
-    for (const [key, label] of required) {
+    for (const [key, label] of requiredFields) {
       if (!newRow[key]?.trim()) { showToast("error", `"${label}" is required.`); return; }
     }
     setAddRowSaving(true);
     try {
       const userId = (session?.user as any)?.userId;
       if (!userId) { refreshSession(); showToast("error", "Session expired. Please try again."); return; }
-      const now = nowTimestamp();
       const row = {
         attachment_id: attachmentId,
         page_no: Number(newRow.page_no),
@@ -592,17 +630,21 @@ function RpmtValidationPage() {
         installment_amount: toNumStr(newRow.installment_amount),
         outstanding_principal: toNumStr(newRow.outstanding_principal),
         created_by: userId,
-        created_at: now,
-        updated_by: userId,
-        updated_at: now,
       };
-      const res = await gql(MUTATION_INSERT_RPMT_ONE, { object: row });
-      if (!res?.insert_fins_rpmt_schedule_t_one?.int_id) {
-        throw new Error("Add row failed.");
+      const res = await gql(MUTATION_CALL_FN, {
+        object: {
+          user_id: userId,
+          obj_name: "fins.add_rpmt_ln",
+          request: { row },
+        },
+      });
+      const response = res?.action?.returning?.[0]?.response;
+      if (!response?.ok) {
+        throw new Error(response?.msg || "Add row failed.");
       }
-      showToast("success", "Row added successfully.");
+      showToast("success", response.msg || "Row added successfully.");
       setAddRowOpen(false);
-      await loadValData(Number(filterAccount), errorsOnly);
+      await loadValData(Number(filterAccount));
     } catch (e: any) {
       showToast("error", e.message || "Failed to add row.");
     } finally {
@@ -611,12 +653,8 @@ function RpmtValidationPage() {
   }
 
   // â”€â”€ Toggle errorsOnly and reload â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  async function handleErrorsOnlyToggle() {
-    const next = !errorsOnly;
-    setErrorsOnly(next);
-    if (tableVisible && filterAccount) {
-      await loadValData(Number(filterAccount), next);
-    }
+  function handleErrorsOnlyToggle() {
+    setErrorsOnly((prev) => !prev);
   }
 
   // â”€â”€ PDF viewer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -676,7 +714,8 @@ function RpmtValidationPage() {
   }
 
   // â”€â”€ Row highlight logic â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  function rowClass(row: RpmtValRow, idx: number): string {
+  function rowClass(row: RpmtValRow, idx: number, isCtx = false): string {
+    if (isCtx) return "border-b border-slate-50 bg-sky-50/40 border-l-2 border-l-transparent transition";
     const del = edits.get(row.int_id)?.delete_flag !== undefined
       ? edits.get(row.int_id)!.delete_flag
       : row.delete_flag;
@@ -974,51 +1013,54 @@ function RpmtValidationPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {displayRows.map((row, idx) => {
+                  {renderItems.map((item, idx) => {
+                    const { row } = item;
                     const editedDel = edits.get(row.int_id)?.delete_flag;
                     const isDeleted = editedDel !== undefined ? editedDel : row.delete_flag;
+                    const isEdited = !item.isCtx && edits.has(row.int_id);
+                    const rowKey = item.isCtx ? `ctx-${item.ctxFor}-${row.int_id}` : row.int_id;
 
                     return (
-                      <tr key={row.int_id} className={rowClass(row, idx)}>
+                      <tr key={rowKey} className={rowClass(row, idx, item.isCtx)}>
                         {/* Schedule Line No */}
                         <td className="px-2 py-1">
-                          {editingRows.has(row.int_id)
+                          {editingRows.has(row.int_id) && !item.isCtx
                             ? <InlineInput value={getCell(row, "schedule_line_no")} onChange={(v) => setCell(row.int_id, "schedule_line_no", v)} type="number" className="w-14" />
                             : <span className="font-mono text-slate-600">{getCell(row, "schedule_line_no")}</span>}
                         </td>
                         {/* Page No */}
                         <td className="px-2 py-1">
-                          {editingRows.has(row.int_id)
+                          {editingRows.has(row.int_id) && !item.isCtx
                             ? <InlineInput value={getCell(row, "page_no")} onChange={(v) => setCell(row.int_id, "page_no", v)} type="number" className="w-12" />
                             : <span className="font-mono text-slate-500">{getCell(row, "page_no")}</span>}
                         </td>
                         {/* Due Date */}
                         <td className="px-2 py-1 whitespace-nowrap">
-                          {editingRows.has(row.int_id)
+                          {editingRows.has(row.int_id) && !item.isCtx
                             ? <input type="date" value={edits.get(row.int_id)?.due_date ?? row.due_date?.substring(0, 10) ?? ""} onChange={(e) => setCell(row.int_id, "due_date", e.target.value)} className="px-1.5 py-1 text-xs text-slate-800 border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-400 w-32" />
                             : <span className="text-slate-700">{getCell(row, "due_date")}</span>}
                         </td>
                         {/* Principal */}
                         <td className="px-2 py-1 text-right">
-                          {editingRows.has(row.int_id)
+                          {editingRows.has(row.int_id) && !item.isCtx
                             ? <InlineInput value={getCell(row, "principal_amount")} onChange={(v) => setCell(row.int_id, "principal_amount", v)} type="number" className="w-28 text-right" />
                             : <span className="font-mono text-slate-700">{getCell(row, "principal_amount")}</span>}
                         </td>
                         {/* Interest */}
                         <td className="px-2 py-1 text-right">
-                          {editingRows.has(row.int_id)
+                          {editingRows.has(row.int_id) && !item.isCtx
                             ? <InlineInput value={getCell(row, "interest_amount")} onChange={(v) => setCell(row.int_id, "interest_amount", v)} type="number" className="w-28 text-right" />
                             : <span className="font-mono text-slate-700">{getCell(row, "interest_amount")}</span>}
                         </td>
                         {/* Instalment */}
                         <td className="px-2 py-1 text-right">
-                          {editingRows.has(row.int_id)
+                          {editingRows.has(row.int_id) && !item.isCtx
                             ? <InlineInput value={getCell(row, "installment_amount")} onChange={(v) => setCell(row.int_id, "installment_amount", v)} type="number" className="w-28 text-right" />
                             : <span className="font-mono text-slate-700">{getCell(row, "installment_amount")}</span>}
                         </td>
                         {/* Outstanding */}
                         <td className="px-2 py-1 text-right">
-                          {editingRows.has(row.int_id)
+                          {editingRows.has(row.int_id) && !item.isCtx
                             ? <InlineInput value={getCell(row, "outstanding_principal")} onChange={(v) => setCell(row.int_id, "outstanding_principal", v)} type="number" className="w-28 text-right" />
                             : <span className="font-mono text-slate-700">{getCell(row, "outstanding_principal")}</span>}
                         </td>
@@ -1030,10 +1072,10 @@ function RpmtValidationPage() {
                         <td className="px-2 py-1 text-center">
                           <ValidationBadge value={row.outstanding_validation} />
                         </td>
-                        {/* Actions: edit/done, delete, revert */}
+                        {/* Actions: edit/done, delete, context toggle, revert */}
                         <td className="px-1 py-1">
                           <div className="flex items-center gap-0.5">
-                            {editingRows.has(row.int_id) ? (
+                            {!item.isCtx && (editingRows.has(row.int_id) ? (
                               <button
                                 onClick={() => setEditingRows(prev => { const s = new Set(prev); s.delete(row.int_id); return s; })}
                                 title="Done editing"
@@ -1051,8 +1093,8 @@ function RpmtValidationPage() {
                                   <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                                 </svg>
                               </button>
-                            )}
-                            {editingRows.has(row.int_id) && (
+                            ))}
+                            {editingRows.has(row.int_id) && !item.isCtx && (
                               <button
                                 onClick={() => setCell(row.int_id, "delete_flag", !isDeleted)}
                                 title={isDeleted ? "Restore row" : "Mark for deletion"}
@@ -1062,7 +1104,21 @@ function RpmtValidationPage() {
                                 </svg>
                               </button>
                             )}
-                            {edits.has(row.int_id) && (
+                            {/* Context toggle (errors-only mode) */}
+                            {errorsOnly && !item.isCtx && (
+                              <button onClick={() => toggleContext(row.int_id)}
+                                title={expandedCtx.has(row.int_id) ? "Hide context rows" : "Show prev & next rows"}
+                                className={`p-1 rounded transition ${
+                                  expandedCtx.has(row.int_id)
+                                    ? "text-indigo-500 bg-indigo-50"
+                                    : "text-slate-300 hover:text-indigo-500"
+                                }`}>
+                                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h7" />
+                                </svg>
+                              </button>
+                            )}
+                            {isEdited && (
                               <button onClick={() => revertRow(row.int_id)} title="Revert changes"
                                 className="p-1 rounded text-slate-300 hover:text-amber-500 transition">
                                 <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
@@ -1106,7 +1162,7 @@ function RpmtValidationPage() {
               )}
 
               {/* Reload */}
-              <button onClick={() => loadValData(Number(filterAccount), errorsOnly)} disabled={tableLoading}
+              <button onClick={() => loadValData(Number(filterAccount))} disabled={tableLoading}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-500 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 rounded-lg transition">
                 <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5" />
