@@ -1199,6 +1199,43 @@ export default function ClientManagementPage() {
   const handleKpSave = async () => {
     if (!clientId) return;
 
+    // ── Mandatory field validation ─────────────────────────────────────────────
+    const _missing: string[] = [];
+    // Personal
+    if (!String(kpForm.name          ?? "").trim()) _missing.push("Full Name");
+    if (!String(kpForm.father_name   ?? "").trim()) _missing.push("Father's Name");
+    if (!kpForm.dob)                                _missing.push("Date of Birth");
+    if (!kpForm.gender)                              _missing.push("Gender");
+    if (!kpForm.desiganation)                        _missing.push("Designation");
+    if (!String(kpForm.aadhar        ?? "").trim()) _missing.push("Aadhaar No");
+    // PAN
+    if (!String(kpForm.pan           ?? "").trim()) _missing.push("PAN Number");
+    // Finance — mandatory for all except Individual
+    if (!isIndividual) {
+      if (!String(kpForm.sharing_ratio        ?? "").trim()) _missing.push("Sharing Ratio");
+      if (!String(kpForm.capital_contribution ?? "").trim()) _missing.push("Capital Contribution");
+    }
+    // Address — all except address_line_1 and address_line_2
+    if (!String(kpForm.pincode       ?? "").trim()) _missing.push("Pincode");
+    if (!String(kpForm.state         ?? "").trim()) _missing.push("State");
+    if (!String(kpForm.district      ?? "").trim()) _missing.push("District");
+    if (!String(kpForm.taluk_city    ?? "").trim()) _missing.push("Taluk / City");
+    if (!String(kpForm.area_locality ?? "").trim()) _missing.push("Area / Locality");
+    if (!String(kpForm.door_no       ?? "").trim()) _missing.push("Door No / Flat No");
+    if (!String(kpForm.street        ?? "").trim()) _missing.push("Street");
+    if (_missing.length > 0) {
+      setKpSaveErr("Required: " + _missing.join(", "));
+      // Navigate to the first tab with a missing field
+      const _personal  = ["Full Name", "Father's Name", "Date of Birth", "Gender", "Designation", "Aadhaar No"];
+      const _pan       = ["PAN Number"];
+      const _finance   = ["Sharing Ratio", "Capital Contribution"];
+      if      (_missing.some(f => _personal.includes(f)))  setKpDialogTab("personal");
+      else if (_missing.some(f => _pan.includes(f)))       setKpDialogTab("pan");
+      else if (_missing.some(f => _finance.includes(f)))   setKpDialogTab("finance");
+      else                                                  setKpDialogTab("address");
+      return;
+    }
+
     // Duplicate guard — block if PAN or Aadhaar already belongs to an existing KP of this client
     if (editingKpId === null) {
       const cleanPan    = kpForm.pan.trim().toUpperCase();
@@ -3637,17 +3674,17 @@ export default function ClientManagementPage() {
                       <div className="flex gap-5">
                         {/* Left: fields */}
                         <div className="flex-1 grid grid-cols-2 gap-3">
-                          <FField label="Full Name" span={2}>
+                          <FField label="Full Name" required span={2}>
                             <FInput value={kpForm.name}
                               onChange={v => setKpForm(f => ({ ...f, name: v }))}
                               placeholder="Legal name" />
                           </FField>
-                          <FField label="Father's Name" span={2}>
+                          <FField label="Father's Name" required span={2}>
                             <FInput value={kpForm.father_name}
                               onChange={v => setKpForm(f => ({ ...f, father_name: v }))}
                               placeholder="Father's name" />
                           </FField>
-                          <FField label="Date of Birth">
+                          <FField label="Date of Birth" required>
                             <FInput value={kpForm.dob} type="date"
                               onChange={v => { setKpForm(f => ({ ...f, dob: v })); setKpDobAgeWarn(null); }}
                               onBlur={() => {
@@ -3668,13 +3705,13 @@ export default function ClientManagementPage() {
                               </p>
                             )}
                           </FField>
-                          <FField label="Gender">
+                          <FField label="Gender" required>
                             <SearchSelect value={kpForm.gender}
                               options={[{ label: "Male", value: "Male" }, { label: "Female", value: "Female" }, { label: "Other", value: "Other" }]}
                               onChange={v => setKpForm(f => ({ ...f, gender: v }))}
                               placeholder="Select gender" />
                           </FField>
-                          <FField label="Designation" span={2}>
+                          <FField label="Designation" required span={2}>
                             <SearchSelect value={kpForm.desiganation} options={lovKpDesig}
                               onChange={v => setKpForm(f => ({ ...f, desiganation: v }))}
                               placeholder="Select designation"
@@ -3683,7 +3720,7 @@ export default function ClientManagementPage() {
 
                           {/* Aadhaar row */}
                           <div className="col-span-2">
-                            <FField label="Aadhaar No">
+                            <FField label="Aadhaar No" required>
                               <FInput value={kpForm.aadhar}
                                 onChange={v => setKpForm(f => ({ ...f, aadhar: v }))}
                                 placeholder="12-digit Aadhaar" />
@@ -3746,7 +3783,7 @@ export default function ClientManagementPage() {
                       <div className="space-y-4">
                         {/* PAN number + upload */}
                         <div className="grid grid-cols-2 gap-3">
-                          <FField label="PAN Number">
+                          <FField label="PAN Number" required>
                             <FInput value={kpForm.pan}
                               onChange={v => { setKpForm(f => ({ ...f, pan: v.toUpperCase() })); setKpPanVerified(false); setKpPanApiName(""); }}
                               placeholder="ABCDE1234F" />
@@ -3855,12 +3892,12 @@ export default function ClientManagementPage() {
                     {/* ── FINANCE (hidden for Individual) ── */}
                     {kpDialogTab === "finance" && !isIndividual && (
                       <div className="grid grid-cols-2 gap-3">
-                        <FField label="Sharing Ratio (%)">
+                        <FField label="Sharing Ratio (%)" required>
                           <FInput value={kpForm.sharing_ratio} type="number"
                             onChange={v => setKpForm(f => ({ ...f, sharing_ratio: v }))}
                             placeholder="e.g. 25" />
                         </FField>
-                        <FField label="Capital Contribution">
+                        <FField label="Capital Contribution" required>
                           <FInput value={kpForm.capital_contribution} type="number"
                             onChange={v => setKpForm(f => ({ ...f, capital_contribution: v }))}
                             placeholder="Amount" />
@@ -3889,7 +3926,7 @@ export default function ClientManagementPage() {
                           </label>
                         </div>
                         <div className="grid grid-cols-2 gap-3 items-end">
-                          <FField label="Pincode">
+                          <FField label="Pincode" required>
                             <div className="flex gap-2">
                               <FInput value={kpForm.pincode}
                                 onChange={v => {
@@ -3901,7 +3938,7 @@ export default function ClientManagementPage() {
                               {kpPincodeLoading && <span className="h-4 w-4 border-b-2 border-indigo-600 rounded-full animate-spin self-center shrink-0" />}
                             </div>
                           </FField>
-                          <FField label="State">
+                          <FField label="State" required>
                             {kpPincodeResults.length > 0 ? (
                               <SearchSelect value={kpForm.state}
                                 options={[...new Set(kpPincodeResults.map(r => r.state))].map(s => ({ label: s, value: s }))}
@@ -3913,7 +3950,7 @@ export default function ClientManagementPage() {
                           </FField>
                         </div>
                         <div className="grid grid-cols-2 gap-3">
-                          <FField label="District">
+                          <FField label="District" required>
                             {kpPincodeResults.length > 0 ? (
                               <SearchSelect value={kpForm.district}
                                 options={[...new Set(kpPincodeResults.map(r => r.district))].map(d => ({ label: d, value: d }))}
@@ -3923,7 +3960,7 @@ export default function ClientManagementPage() {
                               <FInput value={kpForm.district} onChange={v => setKpForm(f => ({ ...f, district: v }))} placeholder="District" />
                             )}
                           </FField>
-                          <FField label="Taluk / City">
+                          <FField label="Taluk / City" required>
                             {kpPincodeResults.length > 0 ? (
                               <SearchSelect value={kpForm.taluk_city}
                                 options={[...new Set(kpPincodeResults.map(r => r.taluk))].filter(Boolean).map(t => ({ label: t, value: t }))}
@@ -3933,7 +3970,7 @@ export default function ClientManagementPage() {
                               <FInput value={kpForm.taluk_city} onChange={v => setKpForm(f => ({ ...f, taluk_city: v }))} placeholder="Taluk or city" />
                             )}
                           </FField>
-                          <FField label="Area / Locality">
+                          <FField label="Area / Locality" required>
                             {kpPincodeResults.length > 0 ? (
                               <SearchSelect value={kpForm.area_locality}
                                 options={[...new Set(kpPincodeResults.map(r => r.village_locality))].filter(Boolean).map(a => ({ label: a, value: a }))}
@@ -3943,10 +3980,10 @@ export default function ClientManagementPage() {
                               <FInput value={kpForm.area_locality} onChange={v => setKpForm(f => ({ ...f, area_locality: v }))} placeholder="Area or locality" />
                             )}
                           </FField>
-                          <FField label="Door No / Flat No">
+                          <FField label="Door No / Flat No" required>
                             <FInput value={kpForm.door_no} onChange={v => setKpForm(f => ({ ...f, door_no: v }))} placeholder="Door / Flat no." />
                           </FField>
-                          <FField label="Street">
+                          <FField label="Street" required>
                             <FInput value={kpForm.street} onChange={v => setKpForm(f => ({ ...f, street: v }))} placeholder="Street name" />
                           </FField>
                           <FField label="Address Line 1">
