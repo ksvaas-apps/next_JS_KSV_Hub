@@ -182,13 +182,34 @@ function nameMatchesMask(entered: string, masked: string): boolean {
 }
 
 // Returns the logical type ("Photo" | "PAN" | "Aadhar" | "AddressProof" | "Document")
+// Primary: parse the filename from attach_path (files are saved as {type}.{ext} by the upload API)
+// Fallback: fk_key_per_doc_typ relationship value if relationship is configured in Hasura
 function kpAttType(att: KpAttachment): string {
+  if (att.attach_path) {
+    const filename = att.attach_path.split('/').pop() ?? '';
+    const base = filename.split('.')[0];
+    if (base) return base;
+  }
   return att.fk_key_per_doc_typ?.value ?? "Document";
 }
+
+type KpMasterLookupResult = {
+  kp_master_id: number;
+  name: string;
+  father_name: string;
+  dob: string | null;
+  gender: string;
+  aadhar: string | null;
+  pan: string | null;
+  pan_name: string | null;
+  ct_no: string | null;
+  ct_email: string | null;
+};
 
 type KeyPerson = {
   key_per_id: number;
   client_id: number;
+  kp_master_id: number;
   name: string;
   father_name: string;
   dob: string | null;
@@ -259,6 +280,7 @@ const BLANK_REGISTRATION = {
   start_date: "", end_date: "", active_flag: true,
 };
 const BLANK_KP = {
+  kp_master_id: "",
   name: "", father_name: "", dob: "", aadhar: "", gender: "",
   pan: "", pan_name: "", ct_no: "", ct_email: "",
   desiganation: "", sharing_ratio: "", capital_contribution: "",
@@ -383,12 +405,22 @@ export default function ClientManagementPage() {
   // Key Persons
   const [keyPersons, setKeyPersons]               = useState<KeyPerson[]>([]);
   const [keyPersonsLoading, setKeyPersonsLoading] = useState(false);
+  const [keyPersonsErr, setKeyPersonsErr]         = useState<string | null>(null);
   const [kpDialog, setKpDialog]                   = useState(false);
   const [editingKpId, setEditingKpId]             = useState<number | null>(null);
   const [kpForm, setKpForm]                       = useState(BLANK_KP);
   const [kpSaving, setKpSaving]                   = useState(false);
   const [kpSaveErr, setKpSaveErr]                 = useState<string | null>(null);
   const [kpSaved, setKpSaved]                     = useState(false);
+
+  // KP sharing ratio validation dialogs
+  const [kpShareDialog, setKpShareDialog]               = useState(false);
+  const [kpShareAdjusted, setKpShareAdjusted]           = useState<Record<number, string>>({});
+  const [kpShareWarningDialog, setKpShareWarningDialog] = useState(false);
+  const [kpShareWarningLoading, setKpShareWarningLoading] = useState(false);
+  const [kpAgeWarningDialog, setKpAgeWarningDialog]       = useState(false);
+  const [kpAgeWarningLoading, setKpAgeWarningLoading]     = useState(false);
+  const [kpDobAgeWarn, setKpDobAgeWarn]                   = useState<number | null>(null); // age when < 18, else null
 
   // KP dialog tabs + file uploads
   const [kpDialogTab, setKpDialogTab]             = useState<"personal" | "pan" | "finance" | "address" | "contacts">("personal");
@@ -423,6 +455,17 @@ export default function ClientManagementPage() {
   const [kpExistingContactId, setKpExistingContactId] = useState<number | null>(null);
   // KP "Address as per Aadhaar" toggle
   const [kpSameAdrs, setKpSameAdrs] = useState(false);
+  // KP master lookup (for new KP — search by PAN/Aadhar)
+  const [kpMasterId, setKpMasterId]                     = useState<number | null>(null);
+  const [kpMasterLookup, setKpMasterLookup]             = useState<KpMasterLookupResult | null>(null);
+  const [kpMasterLookupLoading, setKpMasterLookupLoading] = useState(false);
+  // kpLookupDone: false = showing PAN/Aadhaar search step; true = showing detail form
+  const [kpLookupDone, setKpLookupDone]                 = useState(false);
+  // kpLookupSearched: true once a search was actually executed (distinguishes "not found" from "not yet searched")
+  const [kpLookupSearched, setKpLookupSearched]         = useState(false);
+  const [kpLookupErr, setKpLookupErr]                   = useState<string | null>(null);
+  // kpAlreadyLinked: the found master is already a key person for this client — block duplicate
+  const [kpAlreadyLinked, setKpAlreadyLinked]           = useState(false);
   // Notice attachment viewer
   const [noticeAttViewer, setNoticeAttViewer] = useState<{ id: number; atts: NoticeAttachment[] } | null>(null);
 
@@ -607,36 +650,109 @@ export default function ClientManagementPage() {
 
   const loadKeyPersons = useCallback(async (id: number) => {
     setKeyPersonsLoading(true);
+    setKeyPersonsErr(null);
     try {
+      // 1. Fetch link rows (no nested relationship — avoids Hasura config dependency)
       const data = await gql(`
         query($cid: Int!) {
           party_key_person_t(where: { client_id: { _eq: $cid } }, order_by: { key_per_id: asc }) {
-            key_per_id client_id name father_name dob aadhar gender
-            pan pan_name ct_email ct_no desiganation
-            sharing_ratio capital_contribution bank_authorization
-            fk_key_per_add {
-              address_id door_no street area_locality taluk_city
-              district state pincode address_line_1 address_line_2
-            }
-            fk_key_per_docs {
-              attachment_id attachment_type_id attach_url attach_bkt attach_path
-              fk_key_per_doc_typ { value }
-            }
+            key_per_id client_id kp_master_id
+            desiganation sharing_ratio capital_contribution bank_authorization
           }
         }
       `, { cid: id });
-      const kps: KeyPerson[] = (data.party_key_person_t ?? []).map((kp: KeyPerson & { fk_key_per_docs?: KpAttachment[] }) => ({
-        ...kp,
-        attachments: Object.values(
-          (kp.fk_key_per_docs ?? []).reduce((acc: Record<string, KpAttachment>, a: KpAttachment) => {
+
+      const rows: any[] = data.party_key_person_t ?? [];
+      const masterIds: number[] = rows.map((r: any) => r.kp_master_id).filter(Boolean);
+
+      // 2. Fetch master personal data + addresses + attachments in parallel
+      let masterMap: Record<number, any> = {};
+      let addrMap: Record<number, any> = {};
+      let attMap: Record<number, KpAttachment[]> = {};
+      if (masterIds.length > 0) {
+        const [masterData, addrData, attData] = await Promise.all([
+          gql(`
+            query($ids: [Int!]!) {
+              party_kp_master_t(where: { kp_master_id: { _in: $ids } }) {
+                kp_master_id name father_name dob aadhar gender
+                pan pan_name ct_email ct_no
+              }
+            }
+          `, { ids: masterIds }),
+          gql(`
+            query($ids: [Int!]!) {
+              common_location_t(where: { ref_table: { _eq: "kp_master_t" }, ref_id: { _in: $ids } }) {
+                address_id ref_id door_no street area_locality taluk_city
+                district state pincode address_line_1 address_line_2
+              }
+            }
+          `, { ids: masterIds }),
+          gql(`
+            query($ids: [Int!]!) {
+              common_attachment_t(where: { ref_table: { _eq: "kp_master_t" }, ref_id: { _in: $ids } }) {
+                attachment_id ref_id attachment_type_id attach_url attach_bkt attach_path
+              }
+            }
+          `, { ids: masterIds }),
+        ]);
+        (masterData.party_kp_master_t ?? []).forEach((m: any) => { masterMap[Number(m.kp_master_id)] = m; });
+        (addrData.common_location_t ?? []).forEach((a: any) => { addrMap[Number(a.ref_id)] = a; });
+        (attData.common_attachment_t ?? []).forEach((a: KpAttachment & { ref_id: number }) => {
+          const mid = Number(a.ref_id);
+          if (!attMap[mid]) attMap[mid] = [];
+          attMap[mid].push(a);
+        });
+      }
+
+      // 3. Build flat KeyPerson objects
+      const kps: KeyPerson[] = rows.map((kp: any) => {
+        const m = masterMap[kp.kp_master_id] ?? {};
+        const addr = addrMap[kp.kp_master_id] ?? null;
+        const rawAtts: KpAttachment[] = attMap[kp.kp_master_id] ?? [];
+        const dedupedAtts = Object.values(
+          rawAtts.reduce((acc: Record<string, KpAttachment>, a) => {
             const k = a.attachment_type_id != null ? String(a.attachment_type_id) : `id-${a.attachment_id}`;
-            acc[k] = a; // last write wins – deduplicates by type
+            acc[k] = a;
             return acc;
           }, {})
-        ) as KpAttachment[],
-      }));
+        ) as KpAttachment[];
+        return {
+          key_per_id:           kp.key_per_id,
+          client_id:            kp.client_id,
+          kp_master_id:         kp.kp_master_id,
+          name:                 m.name         ?? "",
+          father_name:          m.father_name  ?? "",
+          dob:                  m.dob          ?? null,
+          aadhar:               m.aadhar       ?? "",
+          gender:               m.gender       ?? "",
+          pan:                  m.pan          ?? "",
+          pan_name:             m.pan_name     ?? "",
+          ct_email:             m.ct_email     ?? "",
+          ct_no:                m.ct_no        ?? "",
+          desiganation:         kp.desiganation         ?? null,
+          sharing_ratio:        kp.sharing_ratio        ?? null,
+          capital_contribution: kp.capital_contribution ?? null,
+          bank_authorization:   kp.bank_authorization   ?? false,
+          fk_key_per_add: addr ? {
+            address_id:    addr.address_id,
+            door_no:       addr.door_no       ?? "",
+            street:        addr.street        ?? "",
+            area_locality: addr.area_locality ?? "",
+            taluk_city:    addr.taluk_city    ?? "",
+            district:      addr.district      ?? "",
+            state:         addr.state         ?? "",
+            pincode:       addr.pincode?.toString() ?? "",
+            address_line_1: addr.address_line_1 ?? "",
+            address_line_2: addr.address_line_2 ?? "",
+          } : null,
+          attachments: dedupedAtts,
+        };
+      });
       setKeyPersons(kps);
-    } catch { setKeyPersons([]); }
+    } catch (err: any) {
+      setKeyPersonsErr(err?.message ?? "Failed to load key persons");
+      setKeyPersons([]);
+    }
     finally { setKeyPersonsLoading(false); }
   }, []);
 
@@ -746,6 +862,71 @@ export default function ClientManagementPage() {
     setKpPanVerified(false); setKpPanApiName(""); setKpPanVerifyErr("");
     setKpPincodeResults([]); setKpPincodeLoading(false);
   };
+
+  // ── KP master lookup: search by PAN or Aadhar across all clients ───────────────────────
+  const lookupKpMaster = useCallback(async (pan: string, aadhar: string) => {
+    const cleanPan = pan.trim().toUpperCase();
+    const cleanAadhar = aadhar.trim();
+    if (!cleanPan && !cleanAadhar) return;
+    setKpMasterLookupLoading(true);
+    setKpMasterLookup(null);
+    setKpLookupSearched(true);
+    setKpLookupErr(null);
+    setKpAlreadyLinked(false);
+    try {
+      // Build _or dynamically so we never send { aadhar: { _eq: null } } as a condition
+      const orConditions: object[] = [];
+      if (cleanPan)    orConditions.push({ pan:    { _ilike: cleanPan    } });
+      if (cleanAadhar) orConditions.push({ aadhar: { _eq:    cleanAadhar } });
+
+      const data = await gql(`
+        query($where: party_kp_master_t_bool_exp!) {
+          party_kp_master_t(where: $where, limit: 1) {
+            kp_master_id name father_name dob gender
+            aadhar pan pan_name ct_no ct_email
+          }
+        }
+      `, { where: { _or: orConditions } });
+      const found: KpMasterLookupResult | null = (data.party_kp_master_t ?? [])[0] ?? null;
+      if (found) {
+        // Check if this master is already linked to the current client
+        const linkCheck = await gql(`
+          query($mid: Int!, $cid: Int!) {
+            party_key_person_t(where: { kp_master_id: { _eq: $mid }, client_id: { _eq: $cid } }, limit: 1) {
+              key_per_id
+            }
+          }
+        `, { mid: found.kp_master_id, cid: clientId });
+        const alreadyLinked = (linkCheck.party_key_person_t ?? []).length > 0;
+        setKpAlreadyLinked(alreadyLinked);
+      }
+      setKpMasterLookup(found);
+    } catch (err: any) {
+      setKpLookupErr(err?.message ?? "Lookup failed — please try again.");
+    }
+    finally { setKpMasterLookupLoading(false); }
+  }, [clientId]);
+
+  // ── Pre-fill form from existing master record ─────────────────────────────────
+  const prefillFromMaster = (m: KpMasterLookupResult) => {
+    setKpMasterId(m.kp_master_id);
+    setKpMasterLookup(null);
+    setKpLookupDone(true);
+    setKpForm(f => ({
+      ...f,
+      kp_master_id:  m.kp_master_id.toString(),
+      name:          m.name         ?? f.name,
+      father_name:   m.father_name  ?? f.father_name,
+      dob:           m.dob          ?? f.dob,
+      gender:        m.gender       ?? f.gender,
+      aadhar:        m.aadhar       ?? f.aadhar,
+      pan:           m.pan          ?? f.pan,
+      pan_name:      m.pan_name     ?? f.pan_name,
+      ct_no:         m.ct_no        ?? f.ct_no,
+      ct_email:      m.ct_email     ?? f.ct_email,
+    }));
+    if (m.pan_name) { setKpPanApiName(m.pan_name); setKpPanVerified(true); }
+  };
   const openKeyPersonNew = () => {
     setEditingKpId(null);
     setKpForm({
@@ -763,11 +944,16 @@ export default function ClientManagementPage() {
     setKpAddAsContact(false); setKpContactTypeId(""); setKpContactIsPrimary(false); setKpContactIsActive(true);
     setKpExistingContactId(null);
     setKpSameAdrs(false);
+    setKpMasterId(null); setKpMasterLookup(null); setKpLookupDone(false); setKpLookupSearched(false); setKpLookupErr(null); setKpAlreadyLinked(false); setKpDobAgeWarn(null);
     setKpDialog(true);
   };
   const openKpEdit = (kp: KeyPerson) => {
     setEditingKpId(kp.key_per_id);
+    setKpMasterId(kp.kp_master_id);
+    setKpMasterLookup(null);
+    setKpLookupDone(true);
     setKpForm({
+      kp_master_id:         kp.kp_master_id?.toString() ?? "",
       name:                 kp.name ?? "",
       father_name:          kp.father_name ?? "",
       dob:                  kp.dob ?? "",
@@ -822,12 +1008,17 @@ export default function ClientManagementPage() {
     } else {
       setKpExistingContactId(null);
     }
+    setKpDobAgeWarn(null);
     setKpDialog(true);
   };
-  const handleKpSave = async () => {
+  // ── Actual KP DB save (called after share validation passes) ─────────────
+  const doKpSave = async () => {
     if (!clientId) return;
-    // File requirements for new KP
-    if (editingKpId === null) {
+    const userId = session?.user?.userId ?? null;
+    const now = nowTimestamp();
+
+    // File requirements — only for brand-new person (not when linking existing master)
+    if (editingKpId === null && !kpMasterId) {
       const fileErrs: string[] = [];
       if (!kpPhotoFile && !kpPhotoPreview) fileErrs.push("Photo is required");
       if (!kpAadhaarDocFile) fileErrs.push("Aadhaar Card file is required");
@@ -837,103 +1028,123 @@ export default function ClientManagementPage() {
     }
     setKpSaving(true); setKpSaveErr(null); setKpUploadMsg("");
     try {
-      const obj = {
-        client_id:            clientId,
-        name:                 String(kpForm.name ?? "").trim() || null,
-        father_name:          String(kpForm.father_name ?? "").trim() || null,
-        dob:                  kpForm.dob || null,
-        aadhar:               String(kpForm.aadhar ?? "").trim() || null,
-        gender:               kpForm.gender || null,
-        pan:                  String(kpForm.pan ?? "").trim() || null,
-        pan_name:             String(kpForm.pan_name ?? "").trim() || null,
-        ct_no:                String(kpForm.ct_no ?? "").trim() || null,
-        ct_email:             String(kpForm.ct_email ?? "").trim() || null,
-        desiganation:         kpForm.desiganation ? parseInt(kpForm.desiganation) : null,
-        sharing_ratio:        kpForm.sharing_ratio ? parseFloat(kpForm.sharing_ratio) : null,
+      // ── Shared personal data (kp_master_t) ─────────────────────────────────
+      const masterObj = {
+        name:        String(kpForm.name        ?? "").trim() || null,
+        father_name: String(kpForm.father_name ?? "").trim() || null,
+        dob:         kpForm.dob    || null,
+        aadhar:      String(kpForm.aadhar      ?? "").trim() || null,
+        gender:      kpForm.gender || null,
+        pan:         String(kpForm.pan         ?? "").trim() || null,
+        pan_name:    String(kpForm.pan_name    ?? "").trim() || null,
+        ct_no:       String(kpForm.ct_no       ?? "").trim() || null,
+        ct_email:    String(kpForm.ct_email    ?? "").trim() || null,
+      };
+      // ── Client-specific data (key_person_t link row) ────────────────────────
+      const linkObj = {
+        desiganation:         kpForm.desiganation         ? parseInt(kpForm.desiganation)          : null,
+        sharing_ratio:        kpForm.sharing_ratio        ? parseFloat(kpForm.sharing_ratio)        : null,
         capital_contribution: kpForm.capital_contribution ? parseFloat(kpForm.capital_contribution) : null,
         bank_authorization:   kpForm.bank_authorization,
       };
 
-      let savedKpId: number | null = editingKpId;
+      let resolvedMasterId: number;
+      let savedKpId: number;
+
       if (editingKpId === null) {
-        const data = await gql(`
-          mutation($objects: [party_key_person_t_insert_input!]!) {
-            insert_party_key_person_t(objects: $objects) {
-              returning { key_per_id }
+        // ── NEW KP ─────────────────────────────────────────────────────────────
+        if (kpMasterId) {
+          // Linking existing master to this client
+          resolvedMasterId = kpMasterId;
+          await gql(`
+            mutation($mid: Int!, $set: party_kp_master_t_set_input!) {
+              update_party_kp_master_t(where: { kp_master_id: { _eq: $mid } }, _set: $set) { affected_rows }
             }
+          `, { mid: resolvedMasterId, set: { ...masterObj, last_updated_by: userId, last_updated_date: now } });
+        } else {
+          // Brand-new person: create master row first
+          const mdata = await gql(`
+            mutation($objects: [party_kp_master_t_insert_input!]!) {
+              insert_party_kp_master_t(objects: $objects) { returning { kp_master_id } }
+            }
+          `, { objects: [{ ...masterObj, created_by: userId, creation_date: now, last_updated_by: userId, last_updated_date: now }] });
+          resolvedMasterId = mdata.insert_party_kp_master_t.returning[0].kp_master_id;
+        }
+        // Insert link row
+        const kpdata = await gql(`
+          mutation($objects: [party_key_person_t_insert_input!]!) {
+            insert_party_key_person_t(objects: $objects) { returning { key_per_id } }
           }
-        `, { objects: [obj] });
-        savedKpId = data.insert_party_key_person_t.returning[0].key_per_id;
+        `, { objects: [{ client_id: clientId, kp_master_id: resolvedMasterId, ...linkObj, created_by: userId, creation_date: now, last_updated_by: userId, last_updated_date: now }] });
+        savedKpId = kpdata.insert_party_key_person_t.returning[0].key_per_id;
       } else {
+        // ── EDIT KP ────────────────────────────────────────────────────────────
+        resolvedMasterId = kpMasterId!;
+        savedKpId = editingKpId;
+        // Update shared personal data (affects ALL clients linked to this master)
+        await gql(`
+          mutation($mid: Int!, $set: party_kp_master_t_set_input!) {
+            update_party_kp_master_t(where: { kp_master_id: { _eq: $mid } }, _set: $set) { affected_rows }
+          }
+        `, { mid: resolvedMasterId, set: { ...masterObj, last_updated_by: userId, last_updated_date: now } });
+        // Update client-specific link row
         await gql(`
           mutation($kid: Int!, $set: party_key_person_t_set_input!) {
             update_party_key_person_t(where: { key_per_id: { _eq: $kid } }, _set: $set) { affected_rows }
           }
-        `, { kid: editingKpId, set: obj });
+        `, { kid: editingKpId, set: { ...linkObj, last_updated_by: userId, last_updated_date: now } });
       }
 
-      // â”€â”€ Address save (best-effort) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+      // ── Address → common_location_t (ref_table='kp_master_t') ───────────────
       const hasAddress = kpForm.door_no || kpForm.street || kpForm.area_locality ||
         kpForm.taluk_city || kpForm.district || kpForm.state || kpForm.pincode;
-      if (hasAddress && savedKpId) {
+      if (hasAddress) {
         const kpAddrTypeId = lovAddressType.find(x => x.label.toLowerCase() === "key person address")?.value ?? null;
         const addObj = {
-          address_type_id: kpAddrTypeId,
-          door_no:        kpForm.door_no.trim() || null,
-          street:         kpForm.street.trim() || null,
-          area_locality:  kpForm.area_locality.trim() || null,
-          taluk_city:     kpForm.taluk_city.trim() || null,
-          district:       kpForm.district.trim() || null,
-          state:          kpForm.state.trim() || null,
-          pincode:        kpForm.pincode.trim() || null,
-          address_line_1: kpForm.address_line_1.trim() || null,
-          address_line_2: kpForm.address_line_2.trim() || null,
+          address_type_id: kpAddrTypeId ? parseInt(kpAddrTypeId) : null,
+          door_no:         kpForm.door_no.trim()        || null,
+          street:          kpForm.street.trim()         || null,
+          area_locality:   kpForm.area_locality.trim()  || null,
+          taluk_city:      kpForm.taluk_city.trim()     || null,
+          district:        kpForm.district.trim()       || null,
+          state:           kpForm.state.trim()          || null,
+          pincode:         kpForm.pincode.trim()        || null,
+          address_line_1:  kpForm.address_line_1.trim() || null,
+          address_line_2:  kpForm.address_line_2.trim() || null,
         };
         if (kpForm.kp_add_id) {
           await gql(`
-            mutation($aid: Int!, $set: party_kp_address_t_set_input!) {
-              update_party_kp_address_t(where: { address_id: { _eq: $aid } }, _set: $set) { affected_rows }
+            mutation($aid: Int!, $set: common_location_t_set_input!) {
+              update_common_location_t(where: { address_id: { _eq: $aid } }, _set: $set) { affected_rows }
             }
           `, { aid: parseInt(kpForm.kp_add_id), set: addObj }).catch(() => {});
         } else {
           await gql(`
-            mutation($objects: [party_kp_address_t_insert_input!]!) {
-              insert_party_kp_address_t(objects: $objects) { affected_rows }
+            mutation($objects: [common_location_t_insert_input!]!) {
+              insert_common_location_t(objects: $objects) { affected_rows }
             }
-          `, { objects: [{ ...addObj, key_per_id: savedKpId }] }).catch(() => {});
+          `, { objects: [{ ...addObj, ref_table: "kp_master_t", ref_id: resolvedMasterId, created_by: userId, creation_date: now }] }).catch(() => {});
         }
       }
 
-      // â”€â”€ File uploads (sequential, best-effort) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+      // ── File uploads (ref_id = kp_master_id, ref_table = 'kp_master_t') ─────
       const uploadKpFile = async (file: File, attachType: string, hash?: string | null) => {
         const fd = new FormData();
         fd.append("file", file);
-        fd.append("ref_id", savedKpId!.toString());
-        fd.append("ref_table", "key_person_t");
+        fd.append("ref_id", resolvedMasterId.toString());
+        fd.append("ref_table", "kp_master_t");
         fd.append("attachment_type", attachType);
         fd.append("bucket", "master-docs");
         await attachPost(fd, hash);
       };
-            // Use pre-computed hashes from file-select checks
       const _getHash = (s: FileCheckState) => (typeof s === 'object' && s !== null) ? s.hash : null;
-      if (kpPhotoFile) {
-        setKpUploadMsg("Uploading photo…"); await uploadKpFile(kpPhotoFile, "Photo", _getHash(kpPhotoCheck));
-      }
-      if (kpPanDocFile) {
-        setKpUploadMsg("Uploading PAN document…"); await uploadKpFile(kpPanDocFile, "PAN", _getHash(kpPanCheck));
-      }
-      if (kpAadhaarDocFile) {
-        setKpUploadMsg("Uploading Aadhaar document…"); await uploadKpFile(kpAadhaarDocFile, "Aadhar", _getHash(kpAadhaarCheck));
-      }
-      if (kpAddrProofFile) {
-        setKpUploadMsg("Uploading address proof…"); await uploadKpFile(kpAddrProofFile, "AddressProof", _getHash(kpAddrCheck));
-      }
+      if (kpPhotoFile)     { setKpUploadMsg("Uploading photo…");            await uploadKpFile(kpPhotoFile,     "Photo",       _getHash(kpPhotoCheck));   }
+      if (kpPanDocFile)    { setKpUploadMsg("Uploading PAN document…");     await uploadKpFile(kpPanDocFile,    "PAN",         _getHash(kpPanCheck));     }
+      if (kpAadhaarDocFile){ setKpUploadMsg("Uploading Aadhaar document…"); await uploadKpFile(kpAadhaarDocFile,"Aadhar",      _getHash(kpAadhaarCheck)); }
+      if (kpAddrProofFile) { setKpUploadMsg("Uploading address proof…");    await uploadKpFile(kpAddrProofFile, "AddressProof",_getHash(kpAddrCheck));    }
 
-            if (kpAddAsContact) {
-        const now = nowTimestamp();
-        const userId = session?.user?.userId ?? null;
+      if (kpAddAsContact) {
         if (kpExistingContactId) {
-          // Update the existing linked contact – no duplicate created
           await gql(`
             mutation($id: Int!, $set: common_contact_t_set_input!) {
               update_common_contact_t(where: { ct_id: { _eq: $id } }, _set: $set) { affected_rows }
@@ -942,9 +1153,9 @@ export default function ClientManagementPage() {
             id: kpExistingContactId,
             set: {
               ct_type_id:        kpContactTypeId ? parseInt(kpContactTypeId) : null,
-              ct_person:         String(kpForm.name ?? "").trim() || null,
+              ct_person:         String(kpForm.name    ?? "").trim() || null,
               ct_email:          String(kpForm.ct_email ?? "").trim() || null,
-              ct_number:         String(kpForm.ct_no ?? "").trim() || null,
+              ct_number:         String(kpForm.ct_no   ?? "").trim() || null,
               active_flag:       kpContactIsActive,
               primary_flag:      kpContactIsPrimary,
               last_updated_by:   userId,
@@ -952,7 +1163,6 @@ export default function ClientManagementPage() {
             },
           });
         } else {
-          // First time – insert new contact
           await gql(`
             mutation($objects: [common_contact_t_insert_input!]!) {
               insert_common_contact_t(objects: $objects) { affected_rows }
@@ -962,9 +1172,9 @@ export default function ClientManagementPage() {
               ref_id:            clientId,
               ref_table:         "client_t",
               ct_type_id:        kpContactTypeId ? parseInt(kpContactTypeId) : null,
-              ct_person:         String(kpForm.name ?? "").trim() || null,
+              ct_person:         String(kpForm.name    ?? "").trim() || null,
               ct_email:          String(kpForm.ct_email ?? "").trim() || null,
-              ct_number:         String(kpForm.ct_no ?? "").trim() || null,
+              ct_number:         String(kpForm.ct_no   ?? "").trim() || null,
               active_flag:       kpContactIsActive,
               primary_flag:      kpContactIsPrimary,
               created_by:        userId,
@@ -983,6 +1193,153 @@ export default function ClientManagementPage() {
       setTimeout(() => setKpSaved(false), 3000);
     } catch (err: any) { setKpSaveErr(err.message ?? "Save failed"); }
     finally { setKpSaving(false); setKpUploadMsg(""); }
+  };
+
+  // ── KP save: validate duplicates + share ratio, then call doKpSave ────────
+  const handleKpSave = async () => {
+    if (!clientId) return;
+
+    // Duplicate guard — block if PAN or Aadhaar already belongs to an existing KP of this client
+    if (editingKpId === null) {
+      const cleanPan    = kpForm.pan.trim().toUpperCase();
+      const cleanAadhar = kpForm.aadhar.trim();
+      const isDuplicate = keyPersons.some(existing => {
+        if (cleanPan    && existing.pan    && existing.pan.toUpperCase()    === cleanPan)    return true;
+        if (cleanAadhar && existing.aadhar && existing.aadhar               === cleanAadhar) return true;
+        return false;
+      });
+      if (isDuplicate) { setKpSaveErr("A key person with the same PAN or Aadhaar is already added for this client."); return; }
+    }
+
+    // Age check — must be at least 18 years old (warn + log if under)
+    if (kpForm.dob) {
+      const dob     = new Date(kpForm.dob);
+      const today   = new Date();
+      let age       = today.getFullYear() - dob.getFullYear();
+      const mDiff   = today.getMonth() - dob.getMonth();
+      if (mDiff < 0 || (mDiff === 0 && today.getDate() < dob.getDate())) age--;
+      if (age < 18) {
+        setKpAgeWarningDialog(true);
+        return;
+      }
+    }
+
+    // Sharing ratio check — firms/partnerships only (not individuals)
+    if (!isIndividual) {
+      const thisRatio = parseFloat(kpForm.sharing_ratio) || 0;
+      if (thisRatio > 0) {
+        const otherKps  = keyPersons.filter(k => k.key_per_id !== editingKpId);
+        const otherTotal = otherKps.reduce((sum, k) => sum + (k.sharing_ratio ?? 0), 0);
+        const grandTotal = parseFloat((otherTotal + thisRatio).toFixed(4));
+        if (grandTotal > 100) {
+          // Open redistribution dialog so user can reduce from existing partners
+          setKpShareAdjusted(Object.fromEntries(otherKps.map(k => [k.key_per_id, (k.sharing_ratio ?? 0).toString()])));
+          setKpShareDialog(true);
+          return;
+        }
+        if (grandTotal < 100) {
+          // Warn user; they can still proceed (will be logged)
+          setKpShareWarningDialog(true);
+          return;
+        }
+      }
+    }
+
+    await doKpSave();
+  };
+
+  // ── Age warning: log to warninglog then continue to share checks ─────────
+  const handleAgeWarningProceed = async () => {
+    setKpAgeWarningLoading(true);
+    const userId = session?.user?.userId ?? -1;
+    const dob    = new Date(kpForm.dob);
+    const today  = new Date();
+    let age      = today.getFullYear() - dob.getFullYear();
+    const mDiff  = today.getMonth() - dob.getMonth();
+    if (mDiff < 0 || (mDiff === 0 && today.getDate() < dob.getDate())) age--;
+    await gql(`
+      mutation LogWarning($objects: [sysadmin_warninglog_insert_input!]!) {
+        insert_sysadmin_warninglog(objects: $objects) { affected_rows }
+      }
+    `, { objects: [{
+      ref_table:    "key_person_t",
+      collide_id:   String(clientId),
+      description:  `Key person "${kpForm.name || 'Unknown'}" (DOB: ${kpForm.dob}) is ${age} years old — under 18. User acknowledged and proceeded.`,
+      collide_with: selectedClient?.legal_name ?? String(clientId),
+      created_by:   userId,
+    }] }).catch(() => {});
+    setKpAgeWarningLoading(false);
+    setKpAgeWarningDialog(false);
+    // Continue to share checks (re-run the full handleKpSave flow minus age check)
+    // by directly proceeding to share validation
+    if (!isIndividual) {
+      const thisRatio  = parseFloat(kpForm.sharing_ratio) || 0;
+      if (thisRatio > 0) {
+        const otherKps   = keyPersons.filter(k => k.key_per_id !== editingKpId);
+        const otherTotal = otherKps.reduce((sum, k) => sum + (k.sharing_ratio ?? 0), 0);
+        const grandTotal = parseFloat((otherTotal + thisRatio).toFixed(4));
+        if (grandTotal > 100) {
+          setKpShareAdjusted(Object.fromEntries(otherKps.map(k => [k.key_per_id, (k.sharing_ratio ?? 0).toString()])));
+          setKpShareDialog(true);
+          return;
+        }
+        if (grandTotal < 100) {
+          setKpShareWarningDialog(true);
+          return;
+        }
+      }
+    }
+    await doKpSave();
+  };
+
+  // ── Redistribution confirm: update adjusted partners then save ────────────
+  const handleShareRedistribute = async () => {
+    const thisRatio      = parseFloat(kpForm.sharing_ratio) || 0;
+    const adjustedTotal  = Object.values(kpShareAdjusted).reduce((s, v) => s + (parseFloat(v) || 0), 0);
+    if (Math.abs(adjustedTotal + thisRatio - 100) > 0.01) return; // button disabled, safety guard
+    const userId = session?.user?.userId ?? null;
+    const now    = nowTimestamp();
+    setKpSaving(true);
+    try {
+      for (const [kpId, ratio] of Object.entries(kpShareAdjusted)) {
+        await gql(`
+          mutation($kid: Int!, $set: party_key_person_t_set_input!) {
+            update_party_key_person_t(where: { key_per_id: { _eq: $kid } }, _set: $set) { affected_rows }
+          }
+        `, { kid: parseInt(kpId), set: { sharing_ratio: parseFloat(ratio) || null, last_updated_by: userId, last_updated_date: now } });
+      }
+      // Optimistically update local list so subsequent checks use adjusted values
+      setKeyPersons(prev => prev.map(k => {
+        const adj = kpShareAdjusted[k.key_per_id];
+        return adj !== undefined ? { ...k, sharing_ratio: parseFloat(adj) || null } : k;
+      }));
+    } catch (err: any) { setKpSaveErr(err.message ?? "Failed to update sharing ratios"); setKpSaving(false); return; }
+    setKpSaving(false);
+    setKpShareDialog(false);
+    await doKpSave();
+  };
+
+  // ── Under-100% warning: log to warninglog then proceed ────────────────────
+  const handleShareWarningProceed = async () => {
+    setKpShareWarningLoading(true);
+    const thisRatio  = parseFloat(kpForm.sharing_ratio) || 0;
+    const otherTotal = keyPersons.filter(k => k.key_per_id !== editingKpId).reduce((sum, k) => sum + (k.sharing_ratio ?? 0), 0);
+    const grandTotal = parseFloat((otherTotal + thisRatio).toFixed(4));
+    const userId     = session?.user?.userId ?? -1;
+    await gql(`
+      mutation LogWarning($objects: [sysadmin_warninglog_insert_input!]!) {
+        insert_sysadmin_warninglog(objects: $objects) { affected_rows }
+      }
+    `, { objects: [{
+      ref_table:    "key_person_t",
+      collide_id:   String(clientId),
+      description:  `Sharing ratio total is ${grandTotal.toFixed(2)}% (less than 100%) for client ${clientId}. User acknowledged and proceeded.`,
+      collide_with: selectedClient?.legal_name ?? String(clientId),
+      created_by:   userId,
+    }] }).catch(() => {});
+    setKpShareWarningLoading(false);
+    setKpShareWarningDialog(false);
+    await doKpSave();
   };
 
   // â”€â”€ PAN OTP Send â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -1637,7 +1994,7 @@ export default function ClientManagementPage() {
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
                   placeholder="Search clients…"
-                  className="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-lg bg-white shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-400"
+                  className="w-full pl-8 pr-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 border border-slate-200 rounded-lg bg-white shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-400"
                 />
               </div>
               <button onClick={handleNewClient}
@@ -1812,7 +2169,7 @@ export default function ClientManagementPage() {
                           <p className="text-base font-bold text-gray-900 mt-0.5">{clientForm.legal_name || "–"}</p>
                         </div>
                         <div>
-                          <p className="text-xs text-gray-500 font-medium">Trade Name / DBA</p>
+                          <p className="text-xs text-gray-500 font-medium">Trade Name</p>
                           <p className="text-sm font-medium text-gray-900 mt-0.5">{clientForm.trade_name || "–"}</p>
                         </div>
                         <div>
@@ -1857,7 +2214,7 @@ export default function ClientManagementPage() {
                           />
                         </FField>
 
-                        <FField label="Trade Name / DBA" required error={clientErrors.trade_name}>
+                        <FField label="Trade Name" required error={clientErrors.trade_name}>
                           <FInput
                             value={clientForm.trade_name}
                             onChange={v => setClientForm(f => ({ ...f, trade_name: v }))}
@@ -1979,7 +2336,9 @@ export default function ClientManagementPage() {
                       </div>
                     )}
 
-                    {keyPersonsLoading ? <Spinner /> : keyPersons.length === 0 ? (
+                    {keyPersonsLoading ? <Spinner /> : keyPersonsErr ? (
+                      <p className="text-xs text-red-600 bg-red-50 rounded-lg p-4">{keyPersonsErr}</p>
+                    ) : keyPersons.length === 0 ? (
                       <EmptyState message={'No key persons added yet. Click "Add Key Person" to begin.'} />
                     ) : (
                       <div className="space-y-4">
@@ -2971,6 +3330,7 @@ export default function ClientManagementPage() {
         </Dialog>
       )}
       {kpDialog && (() => {
+        // ── tabs used only for new-person full form and edit ─────────────────
         const tabs = [
           { key: "personal", label: "Personal Info" },
           { key: "pan",      label: "PAN" },
@@ -2978,6 +3338,13 @@ export default function ClientManagementPage() {
           { key: "address",  label: "Address" },
           { key: "contacts", label: "Contacts" },
         ] as { key: typeof kpDialogTab; label: string }[];
+
+        // ── Lookup step (new KP, before deciding new/existing) ────────────────
+        const isLookupStep = !editingKpId && !kpLookupDone;
+        // ── Linked-existing step (new KP, existing master found/chosen) ───────
+        const isLinkedStep = !editingKpId && kpLookupDone && !!kpMasterId;
+        // ── Full-form step (new brand-new person, or editing existing) ────────
+        const isFullForm   = editingKpId !== null || (kpLookupDone && !kpMasterId);
 
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
@@ -2992,493 +3359,690 @@ export default function ClientManagementPage() {
                   {isIndividual && (
                     <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-600 font-semibold">Individual</span>
                   )}
+                  {isLinkedStep && (
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-semibold">Existing Profile</span>
+                  )}
+                  {isFullForm && !editingKpId && (
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-600 font-semibold">New Person</span>
+                  )}
                 </div>
-                <button onClick={() => setKpDialog(false)} className="text-slate-400 hover:text-slate-600 transition">
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
+                <div className="flex items-center gap-2">
+                  {/* Back button – show on step 2 for new KP */}
+                  {!editingKpId && kpLookupDone && (
+                    <button
+                      onClick={() => { setKpLookupDone(false); setKpMasterId(null); setKpMasterLookup(null); }}
+                      className="text-xs text-slate-500 hover:text-slate-700 flex items-center gap-1 px-3 py-1 rounded-lg hover:bg-slate-100 transition">
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+                      </svg>
+                      Back
+                    </button>
+                  )}
+                  <button onClick={() => setKpDialog(false)} className="text-slate-400 hover:text-slate-600 transition">
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  </button>
+                </div>
               </div>
 
-              {/* Tabs */}
-              <div className="flex border-b border-slate-100 shrink-0 px-6">
-                {tabs.map(t => (
-                  <button key={t.key} onClick={() => setKpDialogTab(t.key)}
-                    className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition -mb-px
-                      ${kpDialogTab === t.key
-                        ? "border-indigo-600 text-indigo-700"
-                        : "border-transparent text-slate-400 hover:text-slate-600"}`}>
-                    {t.label}
-                    {t.key === "pan" && kpPanVerified && (
-                      <span className="ml-1.5 inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-emerald-500">
-                        <svg className="w-2 h-2 text-white" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                        </svg>
-                      </span>
-                    )}
-                  </button>
-                ))}
-              </div>
+              {/* Tabs – only for full form */}
+              {isFullForm && (
+                <div className="flex border-b border-slate-100 shrink-0 px-6">
+                  {tabs.map(t => (
+                    <button key={t.key} onClick={() => setKpDialogTab(t.key)}
+                      className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition -mb-px
+                        ${kpDialogTab === t.key
+                          ? "border-indigo-600 text-indigo-700"
+                          : "border-transparent text-slate-400 hover:text-slate-600"}`}>
+                      {t.label}
+                      {t.key === "pan" && kpPanVerified && (
+                        <span className="ml-1.5 inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-emerald-500">
+                          <svg className="w-2 h-2 text-white" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                          </svg>
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {/* Body */}
               <div className="overflow-y-auto flex-1 px-6 py-5">
 
-                {/* Ã¢â€¢ÂÃ¢â€¢Â PERSONAL INFO Ã¢â€¢ÂÃ¢â€¢Â */}
-                {kpDialogTab === "personal" && (
-                  <div className="flex gap-5">
-                    {/* Left: fields */}
-                    <div className="flex-1 grid grid-cols-2 gap-3">
-                      <FField label="Full Name" span={2}>
-                        <FInput value={kpForm.name}
-                          onChange={v => setKpForm(f => ({ ...f, name: v }))}
-                          placeholder="Legal name" />
-                      </FField>
-                      <FField label="Father's Name" span={2}>
-                        <FInput value={kpForm.father_name}
-                          onChange={v => setKpForm(f => ({ ...f, father_name: v }))}
-                          placeholder="Father's name" />
-                      </FField>
-                      <FField label="Date of Birth">
-                        <FInput value={kpForm.dob} type="date"
-                          onChange={v => setKpForm(f => ({ ...f, dob: v }))} />
-                      </FField>
-                      <FField label="Gender">
-                        <SearchSelect value={kpForm.gender}
-                          options={[{ label: "Male", value: "Male" }, { label: "Female", value: "Female" }, { label: "Other", value: "Other" }]}
-                          onChange={v => setKpForm(f => ({ ...f, gender: v }))}
-                          placeholder="Select gender" />
-                      </FField>
-                      <FField label="Designation" span={2}>
-                        <SearchSelect value={kpForm.desiganation} options={lovKpDesig}
-                          onChange={v => setKpForm(f => ({ ...f, desiganation: v }))}
-                          placeholder="Select designation"
-                          readOnly={isIndividual} />
-                      </FField>
-
-                      {/* Aadhaar row */}
-                      <div className="col-span-2">
-                        <FField label="Aadhaar No">
-                          <FInput value={kpForm.aadhar}
-                            onChange={v => setKpForm(f => ({ ...f, aadhar: v }))}
-                            placeholder="12-digit Aadhaar" />
-                        </FField>
-                        <div className="mt-2">
-                          <KpFileInput label="Upload Aadhaar" hint="Scanned copy of Aadhaar"
-                            file={kpAadhaarDocFile} checkState={kpAadhaarCheck}
-                            onChange={f => { setKpAadhaarDocFile(f); runFileCheck(f, "key_person_t", setKpAadhaarCheck); }} />
-                        </div>
-                        {(() => {
-                          const att = kpExistingAttachments.find(a => kpAttType(a) === "Aadhar");
-                          if (!att) return null;
-                          const dlUrl = `/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`;
-                          return (
-                            <div className="mt-1 flex items-center gap-1.5 text-xs text-emerald-700">
-                              <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                              </svg>
-                              Aadhaar copy uploaded.
-                              <a href={dlUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-indigo-600 hover:underline">View â†—</a>
-                            </div>
-                          );
-                        })()}
-                      </div>
-                    </div>
-
-                    {/* Right: Photo */}
-                    <div className="w-40 shrink-0 flex flex-col items-center gap-3">
-                      <p className="text-xs font-semibold text-slate-600 w-full">Photo</p>
-                      <div className="w-32 h-32 rounded-2xl overflow-hidden border-2 border-slate-200 bg-slate-100 flex items-center justify-center">
-                        {kpPhotoPreview ? (
-                          <img src={kpPhotoPreview} alt="Preview" className="w-full h-full object-cover" />
-                        ) : (
-                          <svg className="w-12 h-12 text-slate-300" fill="none" stroke="currentColor" strokeWidth="1.2" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
-                          </svg>
-                        )}
-                      </div>
-                      <label className="cursor-pointer w-full text-center px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition border border-indigo-200">
-                        {kpPhotoFile ? "Change" : "Upload"}
-                        <input type="file" accept="image/*" className="hidden"
-                          onChange={e => {
-                            const fl = e.target.files?.[0] ?? null;
-                            setKpPhotoFile(fl);
-                            setKpPhotoPreview(fl ? URL.createObjectURL(fl) : "");
-                            runFileCheck(fl, "key_person_t", setKpPhotoCheck);
-                          }} />
-                      </label>
-                      {kpPhotoFile && (
-                        <button onClick={() => { setKpPhotoFile(null); setKpPhotoPreview(""); }}
-                          className="text-xs text-red-500 hover:text-red-700">Remove</button>
-                      )}
-                      <p className="text-[10px] text-slate-400 text-center">JPG/PNG · max 5 MB</p>
-                    </div>
-                  </div>
-                )}
-
-                {/* Ã¢â€¢ÂÃ¢â€¢Â PAN Ã¢â€¢ÂÃ¢â€¢Â */}
-                {kpDialogTab === "pan" && (
-                  <div className="space-y-4">
-                    {/* PAN number + upload */}
+                {/* ══════════════════════════════════════════════════════════
+                    STEP 1 — Lookup by PAN / Aadhaar (new KP only)
+                    ══════════════════════════════════════════════════════════ */}
+                {isLookupStep && (
+                  <div className="space-y-5">
+                    <p className="text-xs text-slate-500">
+                      Enter the PAN or Aadhaar number to check if this person already exists in the system.
+                    </p>
                     <div className="grid grid-cols-2 gap-3">
                       <FField label="PAN Number">
-                        <FInput value={kpForm.pan}
-                          onChange={v => { setKpForm(f => ({ ...f, pan: v.toUpperCase() })); setKpPanVerified(false); setKpPanApiName(""); }}
+                        <FInput
+                          value={kpForm.pan}
+                          onChange={v => { setKpForm(f => ({ ...f, pan: v.toUpperCase() })); setKpMasterLookup(null); setKpLookupSearched(false); setKpLookupErr(null); setKpAlreadyLinked(false); }}
+                          onBlur={e => { if (e.relatedTarget instanceof HTMLButtonElement) return; if (kpForm.pan.trim() || kpForm.aadhar.trim()) lookupKpMaster(kpForm.pan, kpForm.aadhar); }}
                           placeholder="ABCDE1234F" />
                       </FField>
-                      <div className="flex flex-col justify-end gap-1">
-                        <KpFileInput label="Upload PAN copy" hint="Scanned PAN card"
-                          file={kpPanDocFile} checkState={kpPanCheck}
-                          onChange={f => { setKpPanDocFile(f); runFileCheck(f, "key_person_t", setKpPanCheck); }} />
-                        {(() => {
-                          const att = kpExistingAttachments.find(a => kpAttType(a) === "PAN");
-                          if (!att) return null;
-                          const dlUrl = `/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`;
-                          return (
-                            <div className="flex items-center gap-1.5 text-xs text-emerald-700">
-                              <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                              </svg>
-                              PAN copy uploaded.
-                              <a href={dlUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-indigo-600 hover:underline">View â†—</a>
-                            </div>
-                          );
-                        })()}
-                      </div>
+                      <FField label="Aadhaar No">
+                        <FInput
+                          value={kpForm.aadhar}
+                          onChange={v => { setKpForm(f => ({ ...f, aadhar: v })); setKpMasterLookup(null); setKpLookupSearched(false); setKpLookupErr(null); setKpAlreadyLinked(false); }}
+                          onBlur={e => { if (e.relatedTarget instanceof HTMLButtonElement) return; if (kpForm.pan.trim() || kpForm.aadhar.trim()) lookupKpMaster(kpForm.pan, kpForm.aadhar); }}
+                          placeholder="12-digit Aadhaar" />
+                      </FField>
                     </div>
 
-                    {/* OTP mobile + send */}
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
-                      <p className="text-xs font-bold text-slate-600 uppercase tracking-wide">Verify via IT Portal OTP</p>
-                      <div className="grid grid-cols-2 gap-3 items-end">
-                        <FField label="Mobile No for OTP">
-                          <FInput value={kpOtpMobile}
-                            onChange={v => setKpOtpMobile(v.replace(/\D/g, "").slice(0, 10))}
-                            placeholder="10-digit mobile" />
-                        </FField>
-                        <button
-                          onClick={handleSendOtp}
-                          disabled={kpOtpSending || !kpForm.pan.trim() || !kpOtpMobile.trim() || kpPanVerified}
-                          className="flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 transition mb-0.5">
-                          {kpOtpSending
-                            ? <><span className="h-3.5 w-3.5 border-b-2 border-white rounded-full animate-spin" />Sending…</>
-                            : "Send OTP"}
-                        </button>
-                      </div>
+                    {/* Search button */}
+                    <button
+                      onClick={() => lookupKpMaster(kpForm.pan, kpForm.aadhar)}
+                      disabled={kpMasterLookupLoading || (!kpForm.pan.trim() && !kpForm.aadhar.trim())}
+                      className="flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 disabled:opacity-50 transition">
+                      {kpMasterLookupLoading
+                        ? <><span className="h-3.5 w-3.5 border-b-2 border-white rounded-full animate-spin" />Searching…</>
+                        : <><svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 115 11a6 6 0 0112 0z" />
+                          </svg>Search</>}
+                    </button>
 
-                      {/* OTP entry – shown once reqId is received */}
-                      {kpOtpReqId && !kpPanVerified && (
-                        <FField label="Enter OTP (6 digits)">
-                          <div className="flex gap-2 items-center">
-                            <FInput value={kpOtpCode}
-                              onChange={handleKpOtpChange}
-                              placeholder="6-digit OTP" />
-                            {kpOtpValidating && (
-                              <span className="h-4 w-4 border-b-2 border-indigo-600 rounded-full animate-spin shrink-0" />
+                    {/* Result: existing person found */}
+                    {!kpMasterLookupLoading && kpMasterLookup && (
+                      <div className={`rounded-xl border p-4 space-y-3 ${
+                        kpAlreadyLinked
+                          ? "border-red-200 bg-red-50"
+                          : "border-amber-200 bg-amber-50"
+                      }`}>
+                        <div className="flex items-start gap-3">
+                          <svg className={`w-4 h-4 mt-0.5 shrink-0 ${ kpAlreadyLinked ? "text-red-600" : "text-amber-600" }`} fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M12 2a10 10 0 100 20A10 10 0 0012 2z" />
+                          </svg>
+                          <div className="flex-1 min-w-0">
+                            <p className={`text-xs font-semibold ${ kpAlreadyLinked ? "text-red-800" : "text-amber-800" }`}>
+                              {kpAlreadyLinked
+                                ? "This person is already added as a key person for this client"
+                                : "Person already exists in the system"}
+                            </p>
+                            <div className={`mt-1 grid grid-cols-2 gap-x-4 gap-y-0.5 text-xs ${ kpAlreadyLinked ? "text-red-700" : "text-amber-700" }`}>
+                              <span><span className="font-medium">Name:</span> {kpMasterLookup.name}</span>
+                              {kpMasterLookup.pan && <span><span className="font-medium">PAN:</span> {kpMasterLookup.pan}</span>}
+                              {kpMasterLookup.aadhar && <span><span className="font-medium">Aadhaar:</span> {kpMasterLookup.aadhar}</span>}
+                              {kpMasterLookup.dob && <span><span className="font-medium">DOB:</span> {fmt(kpMasterLookup.dob)}</span>}
+                            </div>
+                            {kpAlreadyLinked && (
+                              <p className="mt-2 text-xs text-red-600 font-medium">
+                                Cannot add a duplicate. Use Edit to update existing details.
+                              </p>
                             )}
                           </div>
-                        </FField>
-                      )}
+                        </div>
+                        {!kpAlreadyLinked && (
+                          <div className="flex gap-2">
+                            <button
+                              onClick={() => prefillFromMaster(kpMasterLookup)}
+                              className="flex-1 px-3 py-2 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 transition">
+                              Link this person to client
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
 
-                      {/* Error */}
-                      {kpPanVerifyErr && (
-                        <p className="text-xs text-red-600 flex items-center gap-1">
-                          <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-                          </svg>
-                          {kpPanVerifyErr}
-                        </p>
-                      )}
+                    {/* Lookup error */}
+                    {!kpMasterLookupLoading && kpLookupErr && (
+                      <p className="text-xs text-red-600 flex items-center gap-1.5">
+                        <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                        </svg>
+                        {kpLookupErr}
+                      </p>
+                    )}
+
+                    {/* Result: not found — only show after an actual search was performed */}
+                    {!kpMasterLookupLoading && !kpLookupErr && kpLookupSearched && kpMasterLookup === null && (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between gap-3">
+                        <p className="text-xs text-slate-500">No existing record found — proceed to fill in details.</p>
+                        <button
+                          onClick={() => setKpLookupDone(true)}
+                          className="shrink-0 px-4 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 transition">
+                          Fill Details →
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* ══════════════════════════════════════════════════════════
+                    STEP 2A — Linked existing master: client-specific fields only
+                    ══════════════════════════════════════════════════════════ */}
+                {isLinkedStep && (
+                  <div className="space-y-5">
+                    {/* Edit warning */}
+                    <div className="flex items-start gap-3 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3">
+                      <svg className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                      </svg>
+                      <div>
+                        <p className="text-xs font-semibold text-emerald-800">Linked to existing profile #{kpMasterId}</p>
+                        <p className="text-xs text-emerald-700 mt-0.5">Personal details will be shared from the existing record.</p>
+                      </div>
                     </div>
 
-                    {/* PAN Name display after verify */}
-                    <div className={`rounded-xl border p-4 transition ${kpPanVerified ? "border-emerald-200 bg-emerald-50" : "border-slate-200 bg-white"}`}>
-                      <p className="text-xs font-semibold text-slate-600 mb-2">Name as per PAN</p>
-                      {kpPanVerified ? (() => {
-                        const matched = nameMatchesMask(kpForm.name, kpPanApiName);
-                        return (
-                          <div className="space-y-2">
-                            <div className="flex items-start justify-between gap-3">
-                              <div>
-                                <p className="text-[10px] text-slate-500 mb-0.5">Name as per PAN (masked)</p>
-                                <p className="text-sm font-bold text-emerald-800 tracking-wide">{kpPanApiName}</p>
-                                <p className="text-[10px] text-emerald-600 mt-0.5 flex items-center gap-1">
-                                  <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                    {/* Read-only person summary */}
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                      <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-wide mb-2">Personal Details (read-only)</p>
+                      <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs">
+                        <span><span className="text-slate-400">Name:</span> <span className="font-medium text-slate-800">{kpForm.name || "–"}</span></span>
+                        <span><span className="text-slate-400">PAN:</span> <span className="font-medium text-slate-800">{kpForm.pan || "–"}</span></span>
+                        <span><span className="text-slate-400">Aadhaar:</span> <span className="font-medium text-slate-800">{kpForm.aadhar || "–"}</span></span>
+                        <span><span className="text-slate-400">DOB:</span> <span className="font-medium text-slate-800">{kpForm.dob ? fmt(kpForm.dob) : "–"}</span></span>
+                        <span><span className="text-slate-400">Mobile:</span> <span className="font-medium text-slate-800">{kpForm.ct_no || "–"}</span></span>
+                        <span><span className="text-slate-400">Email:</span> <span className="font-medium text-slate-800">{kpForm.ct_email || "–"}</span></span>
+                      </div>
+                    </div>
+
+                    {/* Client-specific fields */}
+                    <div className="space-y-3">
+                      <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-wide">Client-Specific Details</p>
+                      <div className="grid grid-cols-2 gap-3">
+                        <FField label="Designation" span={2}>
+                          <SearchSelect value={kpForm.desiganation} options={lovKpDesig}
+                            onChange={v => setKpForm(f => ({ ...f, desiganation: v }))}
+                            placeholder="Select designation"
+                            readOnly={isIndividual} />
+                        </FField>
+                        {!isIndividual && (
+                          <>
+                            <FField label="Sharing Ratio (%)">
+                              <FInput value={kpForm.sharing_ratio} type="number"
+                                onChange={v => setKpForm(f => ({ ...f, sharing_ratio: v }))}
+                                placeholder="e.g. 25" />
+                            </FField>
+                            <FField label="Capital Contribution">
+                              <FInput value={kpForm.capital_contribution} type="number"
+                                onChange={v => setKpForm(f => ({ ...f, capital_contribution: v }))}
+                                placeholder="Amount" />
+                            </FField>
+                          </>
+                        )}
+                        <FField label="Bank Authorization" span={2}>
+                          <div className="flex items-center gap-3 mt-1">
+                            <FToggle value={kpForm.bank_authorization}
+                              onChange={v => setKpForm(f => ({ ...f, bank_authorization: v }))} />
+                            <span className="text-xs text-slate-700">
+                              {kpForm.bank_authorization ? "Authorised for bank dealings" : "Not authorised"}
+                            </span>
+                          </div>
+                        </FField>
+                      </div>
+                    </div>
+
+                    {/* Contact section */}
+                    <div className="space-y-3">
+                      <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-wide">Add to Contacts</p>
+                      <div className={`flex items-start gap-3 p-4 rounded-xl border-2 transition ${kpAddAsContact ? "border-indigo-300 bg-indigo-50" : "border-slate-200 bg-white"}`}>
+                        <input type="checkbox" id="kpAddAsContactLinked" checked={kpAddAsContact}
+                          onChange={e => setKpAddAsContact(e.target.checked)}
+                          className="mt-0.5 w-4 h-4 accent-indigo-600 shrink-0 cursor-pointer" />
+                        <label htmlFor="kpAddAsContactLinked" className="cursor-pointer flex-1">
+                          <p className="text-sm font-semibold text-slate-800">Add as client contact</p>
+                          <p className="text-xs text-slate-500 mt-0.5">Mobile and email will be saved to the client's Contacts list.</p>
+                        </label>
+                      </div>
+                      {kpAddAsContact && (
+                        <div className="grid grid-cols-2 gap-3">
+                          <FField label="Contact Type" span={2}>
+                            <SearchSelect value={kpContactTypeId} options={lovCtTypes}
+                              placeholder="Select type" onChange={v => setKpContactTypeId(v)} />
+                          </FField>
+                          <FField label="Is Primary Contact">
+                            <div className="flex items-center gap-2 mt-1">
+                              <FToggle value={kpContactIsPrimary} onChange={v => setKpContactIsPrimary(v)} />
+                              <span className="text-xs text-slate-600">{kpContactIsPrimary ? "Primary" : "Not primary"}</span>
+                            </div>
+                          </FField>
+                          <FField label="Is Active">
+                            <div className="flex items-center gap-2 mt-1">
+                              <FToggle value={kpContactIsActive} onChange={v => setKpContactIsActive(v)} />
+                              <span className="text-xs text-slate-600">{kpContactIsActive ? "Active" : "Inactive"}</span>
+                            </div>
+                          </FField>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* ══════════════════════════════════════════════════════════
+                    STEP 2B / EDIT — Full tabbed form
+                    ══════════════════════════════════════════════════════════ */}
+                {isFullForm && (
+                  <>
+                    {/* Edit warning for shared master */}
+                    {editingKpId && (
+                      <div className="mb-4 flex items-start gap-3 rounded-xl bg-amber-50 border border-amber-200 px-4 py-3">
+                        <svg className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                        </svg>
+                        <p className="text-xs text-amber-800">
+                          <span className="font-semibold">Shared profile.</span> Changes to personal details will apply to all clients linked to this person.
+                        </p>
+                      </div>
+                    )}
+
+                    {/* ── PERSONAL INFO ── */}
+                    {kpDialogTab === "personal" && (
+                      <div className="flex gap-5">
+                        {/* Left: fields */}
+                        <div className="flex-1 grid grid-cols-2 gap-3">
+                          <FField label="Full Name" span={2}>
+                            <FInput value={kpForm.name}
+                              onChange={v => setKpForm(f => ({ ...f, name: v }))}
+                              placeholder="Legal name" />
+                          </FField>
+                          <FField label="Father's Name" span={2}>
+                            <FInput value={kpForm.father_name}
+                              onChange={v => setKpForm(f => ({ ...f, father_name: v }))}
+                              placeholder="Father's name" />
+                          </FField>
+                          <FField label="Date of Birth">
+                            <FInput value={kpForm.dob} type="date"
+                              onChange={v => { setKpForm(f => ({ ...f, dob: v })); setKpDobAgeWarn(null); }}
+                              onBlur={() => {
+                                if (!kpForm.dob) return;
+                                const dob   = new Date(kpForm.dob);
+                                const today = new Date();
+                                let age     = today.getFullYear() - dob.getFullYear();
+                                const mDiff = today.getMonth() - dob.getMonth();
+                                if (mDiff < 0 || (mDiff === 0 && today.getDate() < dob.getDate())) age--;
+                                setKpDobAgeWarn(age < 18 ? age : null);
+                              }} />
+                            {kpDobAgeWarn !== null && (
+                              <p className="mt-1 flex items-center gap-1 text-[11px] text-amber-600 font-medium">
+                                <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                                </svg>
+                                Age {kpDobAgeWarn} — under 18. You can still save with a warning.
+                              </p>
+                            )}
+                          </FField>
+                          <FField label="Gender">
+                            <SearchSelect value={kpForm.gender}
+                              options={[{ label: "Male", value: "Male" }, { label: "Female", value: "Female" }, { label: "Other", value: "Other" }]}
+                              onChange={v => setKpForm(f => ({ ...f, gender: v }))}
+                              placeholder="Select gender" />
+                          </FField>
+                          <FField label="Designation" span={2}>
+                            <SearchSelect value={kpForm.desiganation} options={lovKpDesig}
+                              onChange={v => setKpForm(f => ({ ...f, desiganation: v }))}
+                              placeholder="Select designation"
+                              readOnly={isIndividual} />
+                          </FField>
+
+                          {/* Aadhaar row */}
+                          <div className="col-span-2">
+                            <FField label="Aadhaar No">
+                              <FInput value={kpForm.aadhar}
+                                onChange={v => setKpForm(f => ({ ...f, aadhar: v }))}
+                                placeholder="12-digit Aadhaar" />
+                            </FField>
+                            <div className="mt-2">
+                              <KpFileInput label="Upload Aadhaar" hint="Scanned copy of Aadhaar"
+                                file={kpAadhaarDocFile} checkState={kpAadhaarCheck}
+                                onChange={f => { setKpAadhaarDocFile(f); runFileCheck(f, "kp_master_t", setKpAadhaarCheck); }} />
+                            </div>
+                            {(() => {
+                              const att = kpExistingAttachments.find(a => kpAttType(a) === "Aadhar");
+                              if (!att) return null;
+                              const dlUrl = `/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`;
+                              return (
+                                <div className="mt-1 flex items-center gap-1.5 text-xs text-emerald-700">
+                                  <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
                                     <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
                                   </svg>
-                                  Verified via IT Portal
-                                </p>
+                                  Aadhaar copy uploaded.
+                                  <a href={dlUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-indigo-600 hover:underline">View ↗</a>
+                                </div>
+                              );
+                            })()}
+                          </div>
+                        </div>
+
+                        {/* Right: Photo */}
+                        <div className="w-40 shrink-0 flex flex-col items-center gap-3">
+                          <p className="text-xs font-semibold text-slate-600 w-full">Photo</p>
+                          <div className="w-32 h-32 rounded-2xl overflow-hidden border-2 border-slate-200 bg-slate-100 flex items-center justify-center">
+                            {kpPhotoPreview ? (
+                              <img src={kpPhotoPreview} alt="Preview" className="w-full h-full object-cover" />
+                            ) : (
+                              <svg className="w-12 h-12 text-slate-300" fill="none" stroke="currentColor" strokeWidth="1.2" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
+                              </svg>
+                            )}
+                          </div>
+                          <label className="cursor-pointer w-full text-center px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition border border-indigo-200">
+                            {kpPhotoFile ? "Change" : "Upload"}
+                            <input type="file" accept="image/*" className="hidden"
+                              onChange={e => {
+                                const fl = e.target.files?.[0] ?? null;
+                                setKpPhotoFile(fl);
+                                setKpPhotoPreview(fl ? URL.createObjectURL(fl) : "");
+                                runFileCheck(fl, "kp_master_t", setKpPhotoCheck);
+                              }} />
+                          </label>
+                          {kpPhotoFile && (
+                            <button onClick={() => { setKpPhotoFile(null); setKpPhotoPreview(""); }}
+                              className="text-xs text-red-500 hover:text-red-700">Remove</button>
+                          )}
+                          <p className="text-[10px] text-slate-400 text-center">JPG/PNG · max 5 MB</p>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* ── PAN ── */}
+                    {kpDialogTab === "pan" && (
+                      <div className="space-y-4">
+                        {/* PAN number + upload */}
+                        <div className="grid grid-cols-2 gap-3">
+                          <FField label="PAN Number">
+                            <FInput value={kpForm.pan}
+                              onChange={v => { setKpForm(f => ({ ...f, pan: v.toUpperCase() })); setKpPanVerified(false); setKpPanApiName(""); }}
+                              placeholder="ABCDE1234F" />
+                          </FField>
+                          <div className="flex flex-col justify-end gap-1">
+                            <KpFileInput label="Upload PAN copy" hint="Scanned PAN card"
+                              file={kpPanDocFile} checkState={kpPanCheck}
+                              onChange={f => { setKpPanDocFile(f); runFileCheck(f, "kp_master_t", setKpPanCheck); }} />
+                            {(() => {
+                              const att = kpExistingAttachments.find(a => kpAttType(a) === "PAN");
+                              if (!att) return null;
+                              const dlUrl = `/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`;
+                              return (
+                                <div className="flex items-center gap-1.5 text-xs text-emerald-700">
+                                  <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                                  </svg>
+                                  PAN copy uploaded.
+                                  <a href={dlUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-indigo-600 hover:underline">View ↗</a>
+                                </div>
+                              );
+                            })()}
+                          </div>
+                        </div>
+
+                        {/* OTP verify */}
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                          <p className="text-xs font-bold text-slate-600 uppercase tracking-wide">Verify via IT Portal OTP</p>
+                          <div className="grid grid-cols-2 gap-3 items-end">
+                            <FField label="Mobile No for OTP">
+                              <FInput value={kpOtpMobile}
+                                onChange={v => setKpOtpMobile(v.replace(/\D/g, "").slice(0, 10))}
+                                placeholder="10-digit mobile" />
+                            </FField>
+                            <button
+                              onClick={handleSendOtp}
+                              disabled={kpOtpSending || !kpForm.pan.trim() || !kpOtpMobile.trim() || kpPanVerified}
+                              className="flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 transition mb-0.5">
+                              {kpOtpSending
+                                ? <><span className="h-3.5 w-3.5 border-b-2 border-white rounded-full animate-spin" />Sending…</>
+                                : "Send OTP"}
+                            </button>
+                          </div>
+                          {kpOtpReqId && !kpPanVerified && (
+                            <FField label="Enter OTP (6 digits)">
+                              <div className="flex gap-2 items-center">
+                                <FInput value={kpOtpCode} onChange={handleKpOtpChange} placeholder="6-digit OTP" />
+                                {kpOtpValidating && <span className="h-4 w-4 border-b-2 border-indigo-600 rounded-full animate-spin shrink-0" />}
                               </div>
-                              {matched ? (
-                                <span className="text-[10px] px-2 py-1 rounded-full bg-emerald-100 text-emerald-700 font-bold shrink-0">MATCHED</span>
-                              ) : (
-                                <span className="text-[10px] px-2 py-1 rounded-full bg-amber-100 text-amber-700 font-bold shrink-0">MISMATCH</span>
-                              )}
-                            </div>
-                            <div className="border-t border-slate-100 pt-2">
-                              <p className="text-[10px] text-slate-500 mb-0.5">Name in Basic Info</p>
-                              <p className={`text-xs font-semibold ${matched ? "text-emerald-700" : "text-amber-700"}`}>
-                                {kpForm.name || <span className="italic text-slate-400">–</span>}
-                              </p>
-                            </div>
-                          </div>
-                        );
-                      })() : (
-                        <p className="text-xs text-slate-400 italic">Name will appear here after OTP verification</p>
-                      )}
-                    </div>
-
-                    <FField label="PAN Name (manual / override)">
-                      <FInput value={kpForm.pan_name}
-                        onChange={v => setKpForm(f => ({ ...f, pan_name: v }))}
-                        placeholder="Synced from IT Portal or enter manually"
-                        readOnly={kpPanVerified} />
-                    </FField>
-                  </div>
-                )}
-
-                {/* Ã¢â€¢ÂÃ¢â€¢Â FINANCE (hidden for Individual) Ã¢â€¢ÂÃ¢â€¢Â */}
-                {kpDialogTab === "finance" && !isIndividual && (
-                  <div className="grid grid-cols-2 gap-3">
-                    <FField label="Sharing Ratio (%)">
-                      <FInput value={kpForm.sharing_ratio} type="number"
-                        onChange={v => setKpForm(f => ({ ...f, sharing_ratio: v }))}
-                        placeholder="e.g. 25" />
-                    </FField>
-                    <FField label="Capital Contribution">
-                      <FInput value={kpForm.capital_contribution} type="number"
-                        onChange={v => setKpForm(f => ({ ...f, capital_contribution: v }))}
-                        placeholder="Amount" />
-                    </FField>
-                    <FField label="Bank Authorization" span={2}>
-                      <div className="flex items-center gap-3 mt-1">
-                        <FToggle value={kpForm.bank_authorization}
-                          onChange={v => setKpForm(f => ({ ...f, bank_authorization: v }))} />
-                        <span className="text-xs text-slate-700">
-                          {kpForm.bank_authorization ? "Authorised for bank dealings" : "Not authorised"}
-                        </span>
-                      </div>
-                    </FField>
-                  </div>
-                )}
-
-                {/* Ã¢â€¢ÂÃ¢â€¢Â ADDRESS Ã¢â€¢ÂÃ¢â€¢Â */}
-                {kpDialogTab === "address" && (
-                  <div className="space-y-4">
-                    {/* Address as per Aadhaar toggle */}
-                    <div className="flex items-center gap-2">
-                      <input
-                        id="kpSameAdrs"
-                        type="checkbox"
-                        checked={kpSameAdrs}
-                        onChange={e => setKpSameAdrs(e.target.checked)}
-                        className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                      />
-                      <label htmlFor="kpSameAdrs" className="text-xs font-medium text-slate-700 cursor-pointer select-none">
-                        Address as per Aadhaar
-                      </label>
-                    </div>
-                    {/* Pincode – top */}
-                    <div className="grid grid-cols-2 gap-3 items-end">
-                      <FField label="Pincode">
-                        <div className="flex gap-2">
-                          <FInput value={kpForm.pincode}
-                            onChange={v => {
-                              const p = v.replace(/\D/g, "").slice(0, 6);
-                              setKpForm(f => ({ ...f, pincode: p }));
-                              lookupPincode(p);
-                            }}
-                            placeholder="6-digit pincode" />
-                          {kpPincodeLoading && (
-                            <span className="h-4 w-4 border-b-2 border-indigo-600 rounded-full animate-spin self-center shrink-0" />
+                            </FField>
+                          )}
+                          {kpPanVerifyErr && (
+                            <p className="text-xs text-red-600 flex items-center gap-1">
+                              <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                              </svg>
+                              {kpPanVerifyErr}
+                            </p>
                           )}
                         </div>
-                      </FField>
-                      <FField label="State">
-                        {kpPincodeResults.length > 0 ? (
-                          <SearchSelect
-                            value={kpForm.state}
-                            options={[...new Set(kpPincodeResults.map(r => r.state))].map(s => ({ label: s, value: s }))}
-                            onChange={v => setKpForm(f => ({ ...f, state: v }))}
-                            placeholder="Select state" />
-                        ) : (
-                          <FInput value={kpForm.state}
-                            onChange={v => setKpForm(f => ({ ...f, state: v }))}
-                            placeholder="State" />
-                        )}
-                      </FField>
-                    </div>
 
-                    <div className="grid grid-cols-2 gap-3">
-                      <FField label="District">
-                        {kpPincodeResults.length > 0 ? (
-                          <SearchSelect
-                            value={kpForm.district}
-                            options={[...new Set(kpPincodeResults.map(r => r.district))].map(d => ({ label: d, value: d }))}
-                            onChange={v => setKpForm(f => ({ ...f, district: v }))}
-                            placeholder="Select district" />
-                        ) : (
-                          <FInput value={kpForm.district}
-                            onChange={v => setKpForm(f => ({ ...f, district: v }))}
-                            placeholder="District" />
-                        )}
-                      </FField>
-                      <FField label="Taluk / City">
-                        {kpPincodeResults.length > 0 ? (
-                          <SearchSelect
-                            value={kpForm.taluk_city}
-                            options={[...new Set(kpPincodeResults.map(r => r.taluk))].filter(Boolean).map(t => ({ label: t, value: t }))}
-                            onChange={v => setKpForm(f => ({ ...f, taluk_city: v }))}
-                            placeholder="Select taluk" />
-                        ) : (
-                          <FInput value={kpForm.taluk_city}
-                            onChange={v => setKpForm(f => ({ ...f, taluk_city: v }))}
-                            placeholder="Taluk or city" />
-                        )}
-                      </FField>
-                      <FField label="Area / Locality">
-                        {kpPincodeResults.length > 0 ? (
-                          <SearchSelect
-                            value={kpForm.area_locality}
-                            options={[...new Set(kpPincodeResults.map(r => r.village_locality))].filter(Boolean).map(a => ({ label: a, value: a }))}
-                            onChange={v => setKpForm(f => ({ ...f, area_locality: v }))}
-                            placeholder="Select area" />
-                        ) : (
-                          <FInput value={kpForm.area_locality}
-                            onChange={v => setKpForm(f => ({ ...f, area_locality: v }))}
-                            placeholder="Area or locality" />
-                        )}
-                      </FField>
-                      <FField label="Door No / Flat No">
-                        <FInput value={kpForm.door_no}
-                          onChange={v => setKpForm(f => ({ ...f, door_no: v }))}
-                          placeholder="Door / Flat no." />
-                      </FField>
-                      <FField label="Street">
-                        <FInput value={kpForm.street}
-                          onChange={v => setKpForm(f => ({ ...f, street: v }))}
-                          placeholder="Street name" />
-                      </FField>
-                      <FField label="Address Line 1">
-                        <FInput value={kpForm.address_line_1}
-                          onChange={v => setKpForm(f => ({ ...f, address_line_1: v }))}
-                          placeholder="Address line 1" />
-                      </FField>
-                      <FField label="Address Line 2">
-                        <FInput value={kpForm.address_line_2}
-                          onChange={v => setKpForm(f => ({ ...f, address_line_2: v }))}
-                          placeholder="Address line 2 (optional)" />
-                      </FField>
-                    </div>
-
-                    {/* Address Proof */}
-                    <div>
-                      <KpFileInput
-                        label="Address Proof"
-                        hint="Utility bill, bank statement, rental agreement, etc."
-                        file={kpAddrProofFile} checkState={kpAddrCheck}
-                        onChange={f => { setKpAddrProofFile(f); runFileCheck(f, "key_person_t", setKpAddrCheck); }} />
-                      {(() => {
-                        const att = kpExistingAttachments.find(a => kpAttType(a) === "AddressProof");
-                        if (!att) return null;
-                        const dlUrl = `/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`;
-                        return (
-                          <div className="mt-1 flex items-center gap-1.5 text-xs text-emerald-700">
-                            <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                            </svg>
-                            Address proof uploaded.
-                            <a href={dlUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-indigo-600 hover:underline">View â†—</a>
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  </div>
-                )}
-
-                {/* Ã¢â€¢ÂÃ¢â€¢Â CONTACTS Ã¢â€¢ÂÃ¢â€¢Â */}
-                {kpDialogTab === "contacts" && (
-                  <div className="space-y-5">
-
-                    {/* Name read-only summary */}
-                    <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center shrink-0">
-                        <svg className="w-4 h-4 text-indigo-600" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                        </svg>
-                      </div>
-                      <div>
-                        <p className="text-[10px] text-slate-400 font-medium">Name (from Basic Info)</p>
-                        <p className="text-sm font-semibold text-slate-800">{kpForm.name || "–"}</p>
-                      </div>
-                    </div>
-
-                    {/* Editable contact fields */}
-                    <div className="grid grid-cols-2 gap-3">
-                      <FField label="Mobile / CT No">
-                        <FInput value={kpForm.ct_no}
-                          onChange={v => setKpForm(f => ({ ...f, ct_no: v }))}
-                          placeholder="Mobile number" />
-                      </FField>
-                      <FField label="Email">
-                        <FInput value={kpForm.ct_email} type="email"
-                          onChange={v => setKpForm(f => ({ ...f, ct_email: v }))}
-                          placeholder="Email address" />
-                      </FField>
-                    </div>
-
-                    {/* Confirmation toggle */}
-                    <div className={`flex items-start gap-3 p-4 rounded-xl border-2 transition ${kpAddAsContact ? "border-indigo-300 bg-indigo-50" : "border-slate-200 bg-white"}`}>
-                      <input
-                        type="checkbox"
-                        id="kpAddAsContact"
-                        checked={kpAddAsContact}
-                        onChange={e => setKpAddAsContact(e.target.checked)}
-                        className="mt-0.5 w-4 h-4 accent-indigo-600 shrink-0 cursor-pointer"
-                      />
-                      <label htmlFor="kpAddAsContact" className="cursor-pointer flex-1">
-                        <div className="flex items-center gap-2">
-                          <p className="text-sm font-semibold text-slate-800">
-                            {kpExistingContactId ? "Sync to client contact" : "Add as client contact"}
-                          </p>
-                          {kpExistingContactId && (
-                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold">ALREADY LINKED</span>
+                        {/* PAN Name display */}
+                        <div className={`rounded-xl border p-4 transition ${kpPanVerified ? "border-emerald-200 bg-emerald-50" : "border-slate-200 bg-white"}`}>
+                          <p className="text-xs font-semibold text-slate-600 mb-2">Name as per PAN</p>
+                          {kpPanVerified ? (() => {
+                            const matched = nameMatchesMask(kpForm.name, kpPanApiName);
+                            return (
+                              <div className="space-y-2">
+                                <div className="flex items-start justify-between gap-3">
+                                  <div>
+                                    <p className="text-[10px] text-slate-500 mb-0.5">Name as per PAN (masked)</p>
+                                    <p className="text-sm font-bold text-emerald-800 tracking-wide">{kpPanApiName}</p>
+                                    <p className="text-[10px] text-emerald-600 mt-0.5 flex items-center gap-1">
+                                      <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                                      </svg>
+                                      Verified via IT Portal
+                                    </p>
+                                  </div>
+                                  {matched
+                                    ? <span className="text-[10px] px-2 py-1 rounded-full bg-emerald-100 text-emerald-700 font-bold shrink-0">MATCHED</span>
+                                    : <span className="text-[10px] px-2 py-1 rounded-full bg-amber-100 text-amber-700 font-bold shrink-0">MISMATCH</span>}
+                                </div>
+                                <div className="border-t border-slate-100 pt-2">
+                                  <p className="text-[10px] text-slate-500 mb-0.5">Name in Basic Info</p>
+                                  <p className={`text-xs font-semibold ${matched ? "text-emerald-700" : "text-amber-700"}`}>
+                                    {kpForm.name || <span className="italic text-slate-400">–</span>}
+                                  </p>
+                                </div>
+                              </div>
+                            );
+                          })() : (
+                            <p className="text-xs text-slate-400 italic">Name will appear here after OTP verification</p>
                           )}
                         </div>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          {kpExistingContactId
-                            ? "A contact linked to this key person already exists. Saving will update it with the current details."
-                            : "The name, mobile and email above will be saved to the client\u2019s Contacts list when you save."}
-                        </p>
-                      </label>
-                    </div>
 
-                    {/* Options – shown only when opted in */}
-                    {kpAddAsContact && (
-                      <div className="grid grid-cols-2 gap-4 pt-1">
-                        <FField label="Contact Type" span={2}>
-                          <SearchSelect
-                            value={kpContactTypeId}
-                            options={lovCtTypes}
-                            placeholder="Select type"
-                            onChange={v => setKpContactTypeId(v)}
-                          />
+                        <FField label="PAN Name (manual / override)">
+                          <FInput value={kpForm.pan_name}
+                            onChange={v => setKpForm(f => ({ ...f, pan_name: v }))}
+                            placeholder="Synced from IT Portal or enter manually"
+                            readOnly={kpPanVerified} />
                         </FField>
-                        <FField label="Is Primary Contact">
-                          <div className="flex items-center gap-2 mt-1">
-                            <FToggle value={kpContactIsPrimary} onChange={v => setKpContactIsPrimary(v)} />
-                            <span className="text-xs text-slate-600">{kpContactIsPrimary ? "Primary" : "Not primary"}</span>
-                          </div>
+                      </div>
+                    )}
+
+                    {/* ── FINANCE (hidden for Individual) ── */}
+                    {kpDialogTab === "finance" && !isIndividual && (
+                      <div className="grid grid-cols-2 gap-3">
+                        <FField label="Sharing Ratio (%)">
+                          <FInput value={kpForm.sharing_ratio} type="number"
+                            onChange={v => setKpForm(f => ({ ...f, sharing_ratio: v }))}
+                            placeholder="e.g. 25" />
                         </FField>
-                        <FField label="Is Active">
-                          <div className="flex items-center gap-2 mt-1">
-                            <FToggle value={kpContactIsActive} onChange={v => setKpContactIsActive(v)} />
-                            <span className="text-xs text-slate-600">{kpContactIsActive ? "Active" : "Inactive"}</span>
+                        <FField label="Capital Contribution">
+                          <FInput value={kpForm.capital_contribution} type="number"
+                            onChange={v => setKpForm(f => ({ ...f, capital_contribution: v }))}
+                            placeholder="Amount" />
+                        </FField>
+                        <FField label="Bank Authorization" span={2}>
+                          <div className="flex items-center gap-3 mt-1">
+                            <FToggle value={kpForm.bank_authorization}
+                              onChange={v => setKpForm(f => ({ ...f, bank_authorization: v }))} />
+                            <span className="text-xs text-slate-700">
+                              {kpForm.bank_authorization ? "Authorised for bank dealings" : "Not authorised"}
+                            </span>
                           </div>
                         </FField>
                       </div>
                     )}
 
-                  </div>
+                    {/* ── ADDRESS ── */}
+                    {kpDialogTab === "address" && (
+                      <div className="space-y-4">
+                        <div className="flex items-center gap-2">
+                          <input id="kpSameAdrs" type="checkbox" checked={kpSameAdrs}
+                            onChange={e => setKpSameAdrs(e.target.checked)}
+                            className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+                          <label htmlFor="kpSameAdrs" className="text-xs font-medium text-slate-700 cursor-pointer select-none">
+                            Address as per Aadhaar
+                          </label>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3 items-end">
+                          <FField label="Pincode">
+                            <div className="flex gap-2">
+                              <FInput value={kpForm.pincode}
+                                onChange={v => {
+                                  const p = v.replace(/\D/g, "").slice(0, 6);
+                                  setKpForm(f => ({ ...f, pincode: p }));
+                                  lookupPincode(p);
+                                }}
+                                placeholder="6-digit pincode" />
+                              {kpPincodeLoading && <span className="h-4 w-4 border-b-2 border-indigo-600 rounded-full animate-spin self-center shrink-0" />}
+                            </div>
+                          </FField>
+                          <FField label="State">
+                            {kpPincodeResults.length > 0 ? (
+                              <SearchSelect value={kpForm.state}
+                                options={[...new Set(kpPincodeResults.map(r => r.state))].map(s => ({ label: s, value: s }))}
+                                onChange={v => setKpForm(f => ({ ...f, state: v }))}
+                                placeholder="Select state" />
+                            ) : (
+                              <FInput value={kpForm.state} onChange={v => setKpForm(f => ({ ...f, state: v }))} placeholder="State" />
+                            )}
+                          </FField>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                          <FField label="District">
+                            {kpPincodeResults.length > 0 ? (
+                              <SearchSelect value={kpForm.district}
+                                options={[...new Set(kpPincodeResults.map(r => r.district))].map(d => ({ label: d, value: d }))}
+                                onChange={v => setKpForm(f => ({ ...f, district: v }))}
+                                placeholder="Select district" />
+                            ) : (
+                              <FInput value={kpForm.district} onChange={v => setKpForm(f => ({ ...f, district: v }))} placeholder="District" />
+                            )}
+                          </FField>
+                          <FField label="Taluk / City">
+                            {kpPincodeResults.length > 0 ? (
+                              <SearchSelect value={kpForm.taluk_city}
+                                options={[...new Set(kpPincodeResults.map(r => r.taluk))].filter(Boolean).map(t => ({ label: t, value: t }))}
+                                onChange={v => setKpForm(f => ({ ...f, taluk_city: v }))}
+                                placeholder="Select taluk" />
+                            ) : (
+                              <FInput value={kpForm.taluk_city} onChange={v => setKpForm(f => ({ ...f, taluk_city: v }))} placeholder="Taluk or city" />
+                            )}
+                          </FField>
+                          <FField label="Area / Locality">
+                            {kpPincodeResults.length > 0 ? (
+                              <SearchSelect value={kpForm.area_locality}
+                                options={[...new Set(kpPincodeResults.map(r => r.village_locality))].filter(Boolean).map(a => ({ label: a, value: a }))}
+                                onChange={v => setKpForm(f => ({ ...f, area_locality: v }))}
+                                placeholder="Select area" />
+                            ) : (
+                              <FInput value={kpForm.area_locality} onChange={v => setKpForm(f => ({ ...f, area_locality: v }))} placeholder="Area or locality" />
+                            )}
+                          </FField>
+                          <FField label="Door No / Flat No">
+                            <FInput value={kpForm.door_no} onChange={v => setKpForm(f => ({ ...f, door_no: v }))} placeholder="Door / Flat no." />
+                          </FField>
+                          <FField label="Street">
+                            <FInput value={kpForm.street} onChange={v => setKpForm(f => ({ ...f, street: v }))} placeholder="Street name" />
+                          </FField>
+                          <FField label="Address Line 1">
+                            <FInput value={kpForm.address_line_1} onChange={v => setKpForm(f => ({ ...f, address_line_1: v }))} placeholder="Address line 1" />
+                          </FField>
+                          <FField label="Address Line 2">
+                            <FInput value={kpForm.address_line_2} onChange={v => setKpForm(f => ({ ...f, address_line_2: v }))} placeholder="Address line 2 (optional)" />
+                          </FField>
+                        </div>
+                        <div>
+                          <KpFileInput label="Address Proof" hint="Utility bill, bank statement, rental agreement, etc."
+                            file={kpAddrProofFile} checkState={kpAddrCheck}
+                            onChange={f => { setKpAddrProofFile(f); runFileCheck(f, "kp_master_t", setKpAddrCheck); }} />
+                          {(() => {
+                            const att = kpExistingAttachments.find(a => kpAttType(a) === "AddressProof");
+                            if (!att) return null;
+                            const dlUrl = `/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`;
+                            return (
+                              <div className="mt-1 flex items-center gap-1.5 text-xs text-emerald-700">
+                                <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                                </svg>
+                                Address proof uploaded.
+                                <a href={dlUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-indigo-600 hover:underline">View ↗</a>
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* ── CONTACTS ── */}
+                    {kpDialogTab === "contacts" && (
+                      <div className="space-y-5">
+                        <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 flex items-center gap-3">
+                          <div className="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center shrink-0">
+                            <svg className="w-4 h-4 text-indigo-600" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                            </svg>
+                          </div>
+                          <div>
+                            <p className="text-[10px] text-slate-400 font-medium">Name (from Basic Info)</p>
+                            <p className="text-sm font-semibold text-slate-800">{kpForm.name || "–"}</p>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                          <FField label="Mobile / CT No">
+                            <FInput value={kpForm.ct_no} onChange={v => setKpForm(f => ({ ...f, ct_no: v }))} placeholder="Mobile number" />
+                          </FField>
+                          <FField label="Email">
+                            <FInput value={kpForm.ct_email} type="email" onChange={v => setKpForm(f => ({ ...f, ct_email: v }))} placeholder="Email address" />
+                          </FField>
+                        </div>
+                        <div className={`flex items-start gap-3 p-4 rounded-xl border-2 transition ${kpAddAsContact ? "border-indigo-300 bg-indigo-50" : "border-slate-200 bg-white"}`}>
+                          <input type="checkbox" id="kpAddAsContact" checked={kpAddAsContact}
+                            onChange={e => setKpAddAsContact(e.target.checked)}
+                            className="mt-0.5 w-4 h-4 accent-indigo-600 shrink-0 cursor-pointer" />
+                          <label htmlFor="kpAddAsContact" className="cursor-pointer flex-1">
+                            <div className="flex items-center gap-2">
+                              <p className="text-sm font-semibold text-slate-800">
+                                {kpExistingContactId ? "Sync to client contact" : "Add as client contact"}
+                              </p>
+                              {kpExistingContactId && (
+                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold">ALREADY LINKED</span>
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              {kpExistingContactId
+                                ? "A contact linked to this key person already exists. Saving will update it with the current details."
+                                : "The name, mobile and email above will be saved to the client\u2019s Contacts list when you save."}
+                            </p>
+                          </label>
+                        </div>
+                        {kpAddAsContact && (
+                          <div className="grid grid-cols-2 gap-4 pt-1">
+                            <FField label="Contact Type" span={2}>
+                              <SearchSelect value={kpContactTypeId} options={lovCtTypes}
+                                placeholder="Select type" onChange={v => setKpContactTypeId(v)} />
+                            </FField>
+                            <FField label="Is Primary Contact">
+                              <div className="flex items-center gap-2 mt-1">
+                                <FToggle value={kpContactIsPrimary} onChange={v => setKpContactIsPrimary(v)} />
+                                <span className="text-xs text-slate-600">{kpContactIsPrimary ? "Primary" : "Not primary"}</span>
+                              </div>
+                            </FField>
+                            <FField label="Is Active">
+                              <div className="flex items-center gap-2 mt-1">
+                                <FToggle value={kpContactIsActive} onChange={v => setKpContactIsActive(v)} />
+                                <span className="text-xs text-slate-600">{kpContactIsActive ? "Active" : "Inactive"}</span>
+                              </div>
+                            </FField>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
                 )}
 
               </div>
@@ -3493,7 +4057,7 @@ export default function ClientManagementPage() {
                     </p>
                   )}
                   {kpSaveErr && <p className="text-xs text-red-600 truncate">{kpSaveErr}</p>}
-                  {!kpPanVerified && kpForm.pan && (
+                  {isFullForm && !kpPanVerified && kpForm.pan && (
                     <p className="text-[10px] text-amber-600 flex items-center gap-1">
                       <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
@@ -3507,19 +4071,183 @@ export default function ClientManagementPage() {
                     className="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-200 text-slate-600 hover:bg-slate-50 transition">
                     Cancel
                   </button>
-                  <button
-                    onClick={handleKpSave}
-                    disabled={kpSaving || (!kpPanVerified && !!kpForm.pan && !editingKpId) ||
-                      [kpPhotoCheck, kpPanCheck, kpAadhaarCheck, kpAddrCheck].some(s => s === 'checking' || (typeof s === 'object' && s !== null && !s.ok))}
-                    title={!kpPanVerified && !!kpForm.pan && !editingKpId ? "Verify PAN before saving" : undefined}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed transition">
-                    {kpSaving ? (
-                      <><span className="h-3.5 w-3.5 border-b-2 border-white rounded-full animate-spin" />Saving…</>
-                    ) : (editingKpId ? "Update Key Person" : "Save Key Person")}
-                  </button>
+                  {/* Save button – hidden on lookup step */}
+                  {!isLookupStep && (
+                    <button
+                      onClick={handleKpSave}
+                      disabled={kpSaving ||
+                        (isFullForm && !kpPanVerified && !!kpForm.pan && !editingKpId) ||
+                        [kpPhotoCheck, kpPanCheck, kpAadhaarCheck, kpAddrCheck].some(s => s === 'checking' || (typeof s === 'object' && s !== null && !s.ok))}
+                      title={isFullForm && !kpPanVerified && !!kpForm.pan && !editingKpId ? "Verify PAN before saving" : undefined}
+                      className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed transition">
+                      {kpSaving
+                        ? <><span className="h-3.5 w-3.5 border-b-2 border-white rounded-full animate-spin" />Saving…</>
+                        : (editingKpId ? "Update Key Person" : "Save Key Person")}
+                    </button>
+                  )}
                 </div>
               </div>
 
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ══ Age Warning Dialog (under 18) ══════════════════════════════════ */}
+      {kpAgeWarningDialog && (() => {
+        const dob   = new Date(kpForm.dob);
+        const today = new Date();
+        let age     = today.getFullYear() - dob.getFullYear();
+        const mDiff = today.getMonth() - dob.getMonth();
+        if (mDiff < 0 || (mDiff === 0 && today.getDate() < dob.getDate())) age--;
+        return (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+            <div className="bg-white rounded-2xl shadow-xl border border-amber-200 w-full max-w-sm">
+              <div className="px-6 py-4 border-b border-amber-100 flex items-center gap-3">
+                <svg className="w-5 h-5 text-amber-500 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                </svg>
+                <h3 className="text-sm font-bold text-amber-800">Key Person Under 18 Years</h3>
+              </div>
+              <div className="px-6 py-5 space-y-2">
+                <p className="text-xs text-slate-700">
+                  <strong>{kpForm.name || "This person"}</strong> is{" "}
+                  <strong className="text-amber-700">{age} year{age !== 1 ? "s" : ""} old</strong>{" "}
+                  (DOB: {kpForm.dob}), which is below the minimum age of 18.
+                </p>
+                <p className="text-xs text-slate-500">
+                  This will be recorded as a warning log. Do you want to proceed anyway?
+                </p>
+              </div>
+              <div className="px-6 pb-5 flex gap-2 justify-end">
+                <button
+                  onClick={() => setKpAgeWarningDialog(false)}
+                  className="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-200 text-slate-600 hover:bg-slate-50 transition">
+                  Cancel
+                </button>
+                <button
+                  onClick={handleAgeWarningProceed}
+                  disabled={kpAgeWarningLoading}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50 transition">
+                  {kpAgeWarningLoading
+                    ? <><span className="h-3.5 w-3.5 border-b-2 border-white rounded-full animate-spin" />Proceeding…</>
+                    : "Proceed Anyway"}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ══ Share Redistribution Dialog (total > 100%) ══════════════════════ */}
+      {kpShareDialog && (() => {
+        const thisRatio         = parseFloat(kpForm.sharing_ratio) || 0;
+        const adjustedOthers    = keyPersons.filter(k => k.key_per_id !== editingKpId);
+        const adjustedTotal     = adjustedOthers.reduce((s, k) => s + (parseFloat(kpShareAdjusted[k.key_per_id] ?? (k.sharing_ratio ?? 0).toString()) || 0), 0);
+        const grandTotal        = parseFloat((adjustedTotal + thisRatio).toFixed(4));
+        const excess            = parseFloat((grandTotal - 100).toFixed(2));
+        const canCommit         = Math.abs(grandTotal - 100) <= 0.01;
+        return (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+            <div className="bg-white rounded-2xl shadow-xl border border-red-200 w-full max-w-md">
+              <div className="px-6 py-4 border-b border-red-100">
+                <h3 className="text-sm font-bold text-red-800">Sharing Ratio Exceeds 100%</h3>
+                <p className="text-xs text-red-600 mt-1">
+                  Total would be <strong>{grandTotal.toFixed(2)}%</strong> — excess of{" "}
+                  <strong>{excess > 0 ? `+${excess}` : excess}%</strong>.{" "}
+                  Reduce from existing partners below to proceed.
+                </p>
+              </div>
+              <div className="p-6 space-y-3 max-h-72 overflow-y-auto">
+                {/* New / current KP — read-only */}
+                <div className="flex items-center justify-between gap-3 p-3 rounded-lg bg-indigo-50 border border-indigo-200">
+                  <span className="text-xs font-semibold text-indigo-800 flex-1 truncate">
+                    {kpForm.name || "Current entry"} <span className="font-normal text-indigo-500">(this save)</span>
+                  </span>
+                  <span className="text-xs font-bold text-indigo-700 shrink-0">{thisRatio}%</span>
+                </div>
+                {/* Other partners — editable */}
+                {adjustedOthers.map(k => (
+                  <div key={k.key_per_id} className="flex items-center gap-3">
+                    <span className="text-xs text-slate-700 flex-1 truncate font-medium">{k.name || `Partner #${k.key_per_id}`}</span>
+                    <div className="w-24 shrink-0">
+                      <FInput
+                        value={kpShareAdjusted[k.key_per_id] ?? (k.sharing_ratio ?? 0).toString()}
+                        type="number"
+                        onChange={v => setKpShareAdjusted(prev => ({ ...prev, [k.key_per_id]: v }))}
+                      />
+                    </div>
+                    <span className="text-xs text-slate-400 w-3 shrink-0">%</span>
+                  </div>
+                ))}
+              </div>
+              {/* Running total */}
+              <div className={`mx-6 flex items-center justify-between py-2 border-t ${canCommit ? "border-green-200" : "border-red-200"}`}>
+                <span className="text-xs font-semibold text-slate-600">Total</span>
+                <span className={`text-sm font-bold ${canCommit ? "text-green-700" : "text-red-600"}`}>
+                  {grandTotal.toFixed(2)}%
+                  {!canCommit && <span className="text-[10px] ml-1.5 font-normal">({excess > 0 ? `+${excess}` : excess}% to resolve)</span>}
+                </span>
+              </div>
+              <div className="px-6 pb-5 pt-3 flex gap-2 justify-end">
+                <button
+                  onClick={() => setKpShareDialog(false)}
+                  className="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-200 text-slate-600 hover:bg-slate-50 transition">
+                  Cancel
+                </button>
+                <button
+                  onClick={handleShareRedistribute}
+                  disabled={!canCommit || kpSaving}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed transition">
+                  {kpSaving
+                    ? <><span className="h-3.5 w-3.5 border-b-2 border-white rounded-full animate-spin" />Saving…</>
+                    : "Confirm & Save"}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ══ Share Under-100% Warning Dialog ════════════════════════════════ */}
+      {kpShareWarningDialog && (() => {
+        const thisRatio  = parseFloat(kpForm.sharing_ratio) || 0;
+        const otherTotal = keyPersons.filter(k => k.key_per_id !== editingKpId).reduce((s, k) => s + (k.sharing_ratio ?? 0), 0);
+        const grandTotal = parseFloat((otherTotal + thisRatio).toFixed(4));
+        return (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+            <div className="bg-white rounded-2xl shadow-xl border border-amber-200 w-full max-w-sm">
+              <div className="px-6 py-4 border-b border-amber-100 flex items-center gap-3">
+                <svg className="w-5 h-5 text-amber-500 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                </svg>
+                <h3 className="text-sm font-bold text-amber-800">Sharing Ratio Under 100%</h3>
+              </div>
+              <div className="px-6 py-5 space-y-2">
+                <p className="text-xs text-slate-700">
+                  Total sharing ratio will be{" "}
+                  <strong className="text-amber-700">{grandTotal.toFixed(2)}%</strong>,
+                  which is less than 100%.
+                </p>
+                <p className="text-xs text-slate-500">
+                  This will be recorded as a warning log. Do you want to proceed anyway?
+                </p>
+              </div>
+              <div className="px-6 pb-5 flex gap-2 justify-end">
+                <button
+                  onClick={() => setKpShareWarningDialog(false)}
+                  className="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-200 text-slate-600 hover:bg-slate-50 transition">
+                  Cancel
+                </button>
+                <button
+                  onClick={handleShareWarningProceed}
+                  disabled={kpShareWarningLoading}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50 transition">
+                  {kpShareWarningLoading
+                    ? <><span className="h-3.5 w-3.5 border-b-2 border-white rounded-full animate-spin" />Proceeding…</>
+                    : "Proceed Anyway"}
+                </button>
+              </div>
             </div>
           </div>
         );
@@ -3618,7 +4346,7 @@ function FField({
 }
 
 function FInput({
-  value, onChange, placeholder, type = "text", hasError, onKeyDown, readOnly,
+  value, onChange, placeholder, type = "text", hasError, onKeyDown, onBlur, readOnly,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -3626,6 +4354,7 @@ function FInput({
   type?: string;
   hasError?: boolean;
   onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
+  onBlur?: (e: React.FocusEvent<HTMLInputElement>) => void;
   readOnly?: boolean;
 }) {
   return (
@@ -3635,6 +4364,7 @@ function FInput({
       onChange={e => { if (!readOnly) onChange(e.target.value); }}
       placeholder={readOnly ? undefined : placeholder}
       onKeyDown={onKeyDown}
+      onBlur={onBlur}
       readOnly={readOnly}
       className={`w-full px-3 py-1.5 text-xs text-slate-800 border rounded-lg transition
         ${readOnly

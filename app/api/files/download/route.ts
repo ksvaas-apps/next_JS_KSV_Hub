@@ -19,6 +19,7 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const key = url.searchParams.get('key');
     const bucketName = url.searchParams.get('bucket');
+    const view = url.searchParams.get('view') === '1';
     if (!key) return NextResponse.json({ error: 'key query param required' }, { status: 400 });
     if (!bucketName) return NextResponse.json({ error: 'bucket query param required' }, { status: 400 });
 
@@ -29,10 +30,11 @@ export async function GET(request: Request) {
     const buffer = await streamToBuffer(body);
 
     const safeName = (key.split('/').pop() ?? 'download').replace(/[^\w.\-]/g, '_');
+    const disposition = view ? `inline; filename="${safeName}"` : `attachment; filename="${safeName}"`;
     const headers: Record<string, string> = {
       'Content-Type': (resp.ContentType as string) || 'application/octet-stream',
       'Content-Length': String(buffer.byteLength),
-      'Content-Disposition': `attachment; filename="${safeName}"`,
+      'Content-Disposition': disposition,
     };
 
     return new Response(buffer, { status: 200, headers });

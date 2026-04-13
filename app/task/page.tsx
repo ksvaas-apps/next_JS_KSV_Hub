@@ -698,7 +698,7 @@ export default function TaskPage() {
   const formatDate = (d: string) => d ? new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—";
   const formatDateTime = (d: string) => d ? new Date(d).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
   const minsToHHMM = (mins: number) => { const h = Math.floor(mins / 60); const m = mins % 60; return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`; };
-  const getDownloadUrl = (att: any) => `/api/files/download?bucket=${encodeURIComponent(att.attach_bkt)}&key=${encodeURIComponent(att.attach_path)}`;
+  const getDownloadUrl = (att: any) => `/api/files/download?bucket=${encodeURIComponent(att.attach_bkt)}&key=${encodeURIComponent(att.attach_path)}&view=1`;
   const getFileName = (att: any) => { const parts = (att.attach_path || att.attach_url || "").split("/"); return decodeURIComponent(parts[parts.length - 1] || "File"); };
 
   const editServiceLabel = lovData["Services"]?.find((s: any) => String(s.value) === editService)?.label || "";

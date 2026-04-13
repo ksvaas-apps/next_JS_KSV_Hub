@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 
 interface SearchSelectProps {
   value: string;
@@ -33,17 +34,47 @@ export default function SearchSelect({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [activeIndex, setActiveIndex] = useState(-1);
+  const [portalStyle, setPortalStyle] = useState<React.CSSProperties>({});
+  const [mounted, setMounted] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // Close on outside click
+  // Guard against SSR (createPortal needs document)
+  useEffect(() => setMounted(true), []);
+
+  // Close on outside click — must check both trigger and portal list
   useEffect(() => {
     function handleClick(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (!ref.current?.contains(target) && !listRef.current?.contains(target)) {
+        setOpen(false);
+      }
     }
     document.addEventListener("mousedown", handleClick);
     return () => document.removeEventListener("mousedown", handleClick);
   }, []);
+
+  // Close dropdown when any ancestor scrolls (keeps portal positioned correctly)
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    window.addEventListener("scroll", close, true);
+    return () => window.removeEventListener("scroll", close, true);
+  }, [open]);
+
+  // Compute fixed position for portal dropdown when it opens
+  useEffect(() => {
+    if (open && ref.current) {
+      const rect = ref.current.getBoundingClientRect();
+      setPortalStyle({
+        position: "fixed",
+        top: rect.bottom + 2,
+        left: rect.left,
+        width: rect.width,
+        zIndex: 9999,
+      });
+    }
+  }, [open]);
 
   // Reset active index when filtered list changes
   const filtered = search
@@ -141,16 +172,16 @@ export default function SearchSelect({
         </span>
       </div>
 
-      {/* Options list */}
-      {open && !isDisabled && (
-        <div ref={listRef} className="absolute z-20 w-full bg-white border border-slate-200 rounded-lg shadow-lg max-h-48 overflow-y-auto mt-0.5">
+      {/* Options list — rendered via portal to escape overflow:hidden ancestors */}
+      {open && !isDisabled && mounted && createPortal(
+        <div ref={listRef} style={portalStyle} className="bg-white border border-slate-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
           {filtered.length === 0 ? (
             <div className="px-3 py-2 text-xs text-slate-400">No results</div>
           ) : (
             filtered.map((o, idx) => (
               <div
                 key={`${String(o.value)}_${idx}`}
-                onClick={() => { onChange(String(o.value)); setOpen(false); setSearch(""); }}
+                onMouseDown={(e) => { e.preventDefault(); onChange(String(o.value)); setOpen(false); setSearch(""); }}
                 className={`px-3 py-2 text-xs cursor-pointer transition
                   ${idx === activeIndex
                     ? "bg-indigo-100 text-indigo-700 font-semibold"
@@ -163,7 +194,8 @@ export default function SearchSelect({
               </div>
             ))
           )}
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
