@@ -248,7 +248,7 @@ export default function ViewReportPage() {
   const [datePreset, setDatePreset] = useState("D");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-  const [sortBy, setSortBy] = useState("C");
+  const [sortBy, setSortBy] = useState("U");
 
   // ─── Data ────────────────────────────────────────────────────────────────
   const [tasks, setTasks] = useState<TaskRow[]>([]);

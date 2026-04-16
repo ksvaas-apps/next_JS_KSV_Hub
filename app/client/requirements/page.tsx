@@ -6,9 +6,10 @@ import { gql } from "@/app/lib/gql";
 import { decrypt, encrypt } from "@/app/lib/crypto";
 import SearchSelect from "@/app/components/SearchSelect";
 import { nowTimestamp } from "@/app/lib/utils";
+import PageHeader from "@/app/components/PageHeader";
 
 async function attachPost(fd: FormData) {
-  const metaKeys = ['ref_id', 'ref_table', 'attachment_type', 'bucket'];
+  const metaKeys = ['ref_id', 'ref_table', 'attachment_type', 'bucket', 'doc_hash'];
   const meta: Record<string, string> = {};
   for (const key of metaKeys) { const v = fd.get(key); if (v !== null) meta[key] = v as string; }
   const file = fd.get('file') as File;
@@ -18,6 +19,23 @@ async function attachPost(fd: FormData) {
   const res = await fetch("/api/files/attach", { method: "POST", body: newFd });
   const json = JSON.parse(await decrypt(await res.text())) as { success: boolean; error?: string };
   return { ok: res.ok, ...json };
+}
+
+interface DupAttachment { attachment_id?: number; ref_table?: string; ref_id?: number; attach_path?: string; }
+interface HashCheckResult { status: boolean; message?: string; sha256_hash?: string; attachments?: DupAttachment[]; }
+
+function buildDupMsg(data: HashCheckResult, label?: string): string {
+  const first = (data.attachments ?? [])[0];
+  const fileName = first?.attach_path ? first.attach_path.split("/").pop() : null;
+  const attId    = first?.attachment_id;
+  const refTable = first?.ref_table ?? "";
+  const refId    = first?.ref_id;
+  const base = label ?? data.message ?? "This file has already been uploaded";
+  const fileInfo = fileName ? `File: "${fileName}"` : null;
+  const idInfo   = attId    ? `Attachment #${attId}` : null;
+  const refInfo  = refTable && refId != null ? `Record: ${refTable} #${refId}` : null;
+  const details  = [fileInfo, idInfo, refInfo].filter(Boolean).join(" · ");
+  return details ? `${base} — ${details}` : base;
 }
 // --- Queries ------------------------------------------------------------------
 
@@ -47,27 +65,36 @@ const Q_BUSINESS_TYPES = `
 `;
 
 const Q_DOC_REQS = `
-  query doc_reqs($b_ids: [Int!]) {
+  query doc_reqs($b_lov_ids: [Int!]) {
     party_doc_business_t(
-      where: { b_id: { _in: $b_ids }, active_flag: { _eq: true } }
+      where: { b_id: { _in: $b_lov_ids }, active_flag: { _eq: true } }
       distinct_on: doc_id
-    ) { doc_id lov_t { lov_id value } }
+    ) { id doc_id lov_t { lov_id value } }
+  }
+`;
+
+const M_DELETE_DOC_REQ = `
+  mutation del_doc_req($id: Int!) {
+    delete_party_doc_business_t(where: { id: { _eq: $id } }) { affected_rows }
   }
 `;
 
 const Q_ALL_DOC_TYPE_LOV = `
   query all_doc_type_lov {
     common_lov_t(
-      where: { field_name: { _eq: "Doc Type" }, active_flag: { _eq: true } }
+      where: { field_name: { _eq: "Document Required" }, active_flag: { _eq: true } }
       order_by: [{ value: asc }]
     ) { lov_id value }
   }
 `;
 
-const Q_EXISTING_DOC_IDS = `
-  query existing_doc_ids($b_id: Int!) {
-    party_doc_business_t(where: { b_id: { _eq: $b_id } }) {
-      doc_id
+const Q_DOC_NAMES_FOR_BIZ_LOV = `
+  query doc_names_for_biz_lov($b_lov_id: Int!) {
+    party_doc_business_t(
+      where: { b_id: { _eq: $b_lov_id } }
+      distinct_on: doc_id
+    ) {
+      lov_t { value }
     }
   }
 `;
@@ -263,6 +290,56 @@ const M_INSERT_OTHER_DOC = `
   }
 `;
 
+const Q_ASSET_RECORD_COUNT = `
+  query asset_rec_count($clientId: Int!, $typeIds: [Int!]!) {
+    party_client_asset_t_aggregate(where: { client_id: { _eq: $clientId }, asset_type_id: { _in: $typeIds }, active_flag: { _eq: true } }) {
+      aggregate { count }
+    }
+  }
+`;
+const Q_ALL_CLIENT_ASSET_COUNT = `
+  query all_client_asset_count($clientId: Int!) {
+    party_client_asset_t_aggregate(where: { client_id: { _eq: $clientId }, active_flag: { _eq: true } }) {
+      aggregate { count }
+    }
+  }
+`;
+const Q_ACCOUNT_RECORD_COUNT = `
+  query account_rec_count($clientId: Int!, $typeIds: [Int!]!) {
+    fins_account_t_aggregate(where: { client_id: { _eq: $clientId }, account_type_id: { _in: $typeIds }, active_flag: { _eq: true } }) {
+      aggregate { count }
+    }
+  }
+`;
+const Q_LEDGER_RECORD_COUNT = `
+  query ledger_rec_count($clientId: Int!) {
+    party_client_party_ledger_t_aggregate(where: { client_party_t: { client_id: { _eq: $clientId } }, active_flag: { _eq: true } }) {
+      aggregate { count }
+    }
+  }
+`;
+const Q_INVEST_RECORD_COUNT = `
+  query invest_rec_count($clientId: Int!, $typeIds: [Int!]!) {
+    party_client_investment_t_aggregate(where: { client_id: { _eq: $clientId }, investment_type_id: { _in: $typeIds }, active_flag: { _eq: true } }) {
+      aggregate { count }
+    }
+  }
+`;
+const Q_STOCK_RECORD_COUNT = `
+  query stock_rec_count($clientId: Int!) {
+    party_stock_t_aggregate(where: { client_id: { _eq: $clientId }, active_flag: { _eq: true } }) {
+      aggregate { count }
+    }
+  }
+`;
+const Q_OTHER_DOC_RECORD_COUNT = `
+  query other_doc_rec_count($clientId: Int!, $docId: Int!) {
+    party_other_document_t_aggregate(where: { client_id: { _eq: $clientId }, doc_type_id: { _eq: $docId } }) {
+      aggregate { count }
+    }
+  }
+`;
+
 const Q_PAYMENTS = `
   query payments($asset_id: Int!) {
     party_asset_payment_t(
@@ -288,15 +365,47 @@ const M_UPDATE_PAYMENT_MANY = `
   }
 `;
 
+
+const M_WARNING_LOG = `
+  mutation ins_warn_log($objects: [sysadmin_warninglog_insert_input!]!) {
+    insert_sysadmin_warninglog(objects: $objects) { returning { log_id } }
+  }
+`;
+
 const M_INSERT_LOAN_COLLATERAL = `
   mutation ins_loan_collateral($objects: [fins_loan_collateral_t_insert_input!]!) {
     insert_fins_loan_collateral_t(objects: $objects) { returning { map_id } }
   }
 `;
 
-const M_WARNING_LOG = `
-  mutation ins_warn_log($objects: [sysadmin_warninglog_insert_input!]!) {
-    insert_sysadmin_warninglog(objects: $objects) { returning { log_id } }
+const Q_DUP_COLLATERAL = `
+  query dup_collateral($account_id: Int!, $asset_id: Int!) {
+    fins_loan_collateral_t(where: { account_id: { _eq: $account_id }, asset_id: { _eq: $asset_id }, active_flag: { _eq: true } }) { map_id }
+  }
+`;
+
+const Q_ATTACHMENTS_FOR_REFS = `
+  query attachments_for_refs($ref_table: String!, $ref_ids: [Int!]!) {
+    common_attachment_t(
+      where: { ref_table: { _eq: $ref_table }, ref_id: { _in: $ref_ids }, removed_flag: { _eq: false } }
+    ) { ref_id }
+  }
+`;
+
+const Q_EXISTING_WARNINGS = `
+  query existing_warnings($ref_table: String!, $collide_ids: [String!]!) {
+    sysadmin_warninglog(
+      where: { ref_table: { _eq: $ref_table }, collide_id: { _in: $collide_ids }, active_flag: { _eq: true }, approve_flag: { _eq: false } }
+    ) { collide_id }
+  }
+`;
+
+const M_RESOLVE_DOC_WARNINGS = `
+  mutation resolve_doc_warnings($ref_table: String!, $collide_id: String!) {
+    update_sysadmin_warninglog(
+      where: { ref_table: { _eq: $ref_table }, collide_id: { _eq: $collide_id }, active_flag: { _eq: true }, approve_flag: { _eq: false } }
+      _set: { approve_flag: true }
+    ) { affected_rows }
   }
 `;
 
@@ -384,7 +493,7 @@ const Q_CLIENT_LOAN_ACCOUNTS = `
 interface LovItem { lov_id: number; value: string; field_name?: string; addl_value1?: string | null; }
 interface ClientRow { client_id: number; legal_name: string; }
 interface BizType { busisness_id: number; lov_t: { value: string; lov_id: number }; active_flag: boolean; }
-interface DocReq { doc_id: number; lov_t: { lov_id: number; value: string }; }
+interface DocReq { id: number; doc_id: number; lov_t: { lov_id: number; value: string }; }
 interface AssetRow { asset_id: number; asset_name: string; asset_type_id: number; purchase_date: string | null; sold_date: string | null; active_flag: boolean; lov_asset_type?: { value: string } | null; purchase_from?: string | null; gstn?: string | null; }
 interface AccountRow { account_id: number; account_number: string; acct_email: string | null; stmt_pwd: string | null; active_flag: boolean; ins_id: number; ins_branch_id: number | null; account_type_id: number; od_cc_limit: string | null; stmt_mail_sub: string | null; cv_loan_typ: number | null; vehicle_id: string | null; fin_ins_t?: { ins_name: string; lov_t?: { value: string } | null } | null; fin_ins_branch_t?: { branch_name: string } | null; lov_t?: { value: string } | null; }
 interface LedgerRow { balance_id: number; party_id: number; detail_id: number; balance_date: string; amount: number; client_party_t?: { name: string; pan_no: string | null; gst_no: string | null; start_date: string | null; end_date: string | null; active_flag: boolean } | null; lov_t?: { value: string } | null; }
@@ -497,6 +606,17 @@ const DOC_REQ_DISPLAY_NAMES: Record<string, string> = {
   "List of Loans /OD/CC": "List of Secured Loans",
 };
 
+// Mandatory attachment type per panel mode (for on-tab-leave check)
+const MANDATORY_ATTACH_TYPE: Record<string, string> = {
+  assets_vehicle: "RC Proof",
+  assets_other:   "TaxInv/PurchaseDeed",
+  investments:    "Investment Proof",
+  ledger_loan:    "Loan Report",
+  ledger_cd:      "Ledger Report",
+};
+
+interface MissingDocItem { ref_table: string; ref_id: number; record_name: string; missing_type: string; }
+
 // --- Toast --------------------------------------------------------------------
 
 type ToastType = "success" | "error" | "warning" | "info";
@@ -577,9 +697,9 @@ function FInput({ label, value, onChange, onBlur, placeholder = "", type = "text
 
 // --- Modal --------------------------------------------------------------------
 
-function Modal({ open, onClose, title, children, size = "md" }: {
+function Modal({ open, onClose, title, children, size = "md", hideClose = false }: {
   open: boolean; onClose: () => void; title: string;
-  children: React.ReactNode; size?: "sm" | "md" | "lg" | "xl";
+  children: React.ReactNode; size?: "sm" | "md" | "lg" | "xl"; hideClose?: boolean;
 }) {
   if (!open) return null;
   const widths = { sm: "max-w-sm", md: "max-w-lg", lg: "max-w-2xl", xl: "max-w-4xl" };
@@ -588,7 +708,7 @@ function Modal({ open, onClose, title, children, size = "md" }: {
       <div className={`bg-white rounded-2xl shadow-2xl w-full ${widths[size]} max-h-[92vh] flex flex-col`}>
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
           <h3 className="text-base font-bold text-gray-800">{title}</h3>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-700 transition-colors text-xl leading-none">&times;</button>
+          {!hideClose && <button onClick={onClose} className="text-gray-400 hover:text-gray-700 transition-colors text-xl leading-none">&times;</button>}
         </div>
         <div className="overflow-y-auto flex-1 px-6 py-4">{children}</div>
       </div>
@@ -618,12 +738,6 @@ function todayStr() {
 
 
 
-async function hashFile(file: File): Promise<string> {
-  const buf = await file.arrayBuffer();
-  const hash = await crypto.subtle.digest("SHA-256", buf);
-  return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, "0")).join("");
-}
-
 // --- Main Page ----------------------------------------------------------------
 
 export default function RequirementsPage() {
@@ -642,7 +756,6 @@ export default function RequirementsPage() {
   const [lovError, setLovError] = useState<string | null>(null);
   const [lovRetry, setLovRetry] = useState(0);
   const [finInsts, setFinInsts] = useState<FinInst[]>([]);
-  const [branches, setBranches] = useState<Branch[]>([]);
 
   // -- Business type state --
   const [bizTypes, setBizTypes] = useState<BizType[]>([]);
@@ -663,7 +776,7 @@ export default function RequirementsPage() {
   const [addReqBizId, setAddReqBizId] = useState<number | null>(null);
   const [addReqDocId, setAddReqDocId] = useState<number | null>(null);
   const [addReqSaving, setAddReqSaving] = useState(false);
-  const [addReqExistingDocIds, setAddReqExistingDocIds] = useState<number[]>([]);
+  const [addReqExistingDocNames, setAddReqExistingDocNames] = useState<string[]>([]);
   const [addReqLoadingDocs, setAddReqLoadingDocs] = useState(false);
 
   // -- Payments modal (for assets) --
@@ -706,9 +819,6 @@ export default function RequirementsPage() {
   const [rcpOtherIfsc, setRcpOtherIfsc] = useState("");
   const [rcpOtherPersonName, setRcpOtherPersonName] = useState("");
   const [rcpOtherPersonMobile, setRcpOtherPersonMobile] = useState("");
-  const [rcpIfscInfo, setRcpIfscInfo] = useState<{ bank: string; branch: string } | null>(null);
-  const [rcpIfscError, setRcpIfscError] = useState("");
-  const [rcpIfscLoading, setRcpIfscLoading] = useState(false);
   const [clientLoanAccounts, setClientLoanAccounts] = useState<LoanAccountRow[]>([]);
   const [savingReceipt, setSavingReceipt] = useState(false);
 
@@ -806,6 +916,20 @@ export default function RequirementsPage() {
   // Ref: if set after saveAsset, open sale receipts for this asset
   const pendingReceiptsAsset = useRef<{ id: number; name: string } | null>(null);
 
+  // -- PDF viewer modal --
+  const [pdfViewerModal, setPdfViewerModal] = useState(false);
+  const [pdfViewerKey, setPdfViewerKey] = useState("");
+  const [pdfViewerBucket, setPdfViewerBucket] = useState("");
+  const [pdfViewerTitle, setPdfViewerTitle] = useState("");
+
+  // -- Missing doc warning modal --
+  const [missingDocModal, setMissingDocModal] = useState(false);
+  const [missingDocItems, setMissingDocItems] = useState<MissingDocItem[]>([]);
+  const [missingDocReason, setMissingDocReason] = useState("");
+  const [missingDocPendingDocId, setMissingDocPendingDocId] = useState<number | null>(null);
+  const [missingDocPendingLabel, setMissingDocPendingLabel] = useState("");
+  const [savingMissingWarning, setSavingMissingWarning] = useState(false);
+
   // -- Branch add modal (IFSC) --
   const [showBranchModal, setShowBranchModal] = useState(false);
   const [branchIfsc, setBranchIfsc] = useState("");
@@ -901,38 +1025,60 @@ export default function RequirementsPage() {
     setDocReqs([]);
     setSelectedDocReq(null);
     setActivePanel(null);
-    const activeBizIds = bizTypes.filter(b => selectedBizIds.includes(b.lov_t.lov_id)).map(b => b.busisness_id);
-    if (!activeBizIds.length) return;
-    gql(Q_DOC_REQS, { b_ids: activeBizIds })
-      .then(d => setDocReqs(d.party_doc_business_t ?? []))
-      .catch(() => toast("Failed to load document requirements", "error"));
-  }, [selectedBizIds, bizTypes]);
+    if (!selectedBizIds.length || !selectedClient) return;
+    (async () => {
+      try {
+        const rows: DocReq[] = (await gql(Q_DOC_REQS, { b_lov_ids: selectedBizIds })).party_doc_business_t ?? [];
+        // Only show tabs where this client already has ≥1 record for that doc type
+        const counts = await Promise.all(rows.map(r => getDocRecordCount(r.doc_id, r.lov_t.value)));
+        setDocReqs(rows.filter((_, i) => counts[i] > 0));
+      } catch {
+        toast("Failed to load document requirements", "error");
+      }
+    })();
+  }, [selectedBizIds, bizTypes, selectedClient]);
 
   // --- Fetch existing doc types for selected biz type in Add Req modal ------
 
   useEffect(() => {
     setAddReqDocId(null);
-    setAddReqExistingDocIds([]);
+    setAddReqExistingDocNames([]);
     setAddReqFilteredDocTypes([]);
     if (!addReqBizId) return;
     setAddReqLoadingDocs(true);
-    Promise.all([
-      gql(Q_EXISTING_DOC_IDS, { b_id: addReqBizId }),
-      gql(Q_ALL_DOC_TYPE_LOV),
-    ])
-      .then(([existRes, lovRes]) => {
-        setAddReqExistingDocIds((existRes.party_doc_business_t ?? []).map((r: { doc_id: number }) => r.doc_id));
-        // Map common_lov_t rows to DocReq shape (doc_id = lov_id)
+    const bizLovId = bizTypes.find(b => b.busisness_id === addReqBizId)?.lov_t.lov_id;
+    if (!bizLovId) { setAddReqLoadingDocs(false); return; }
+    (async () => {
+      try {
+        // Query doc types already configured for this business TYPE + full LOV in parallel
+        const [scopedRes, lovRes] = await Promise.all([
+          gql(Q_DOC_NAMES_FOR_BIZ_LOV, { b_lov_id: bizLovId }),
+          gql(Q_ALL_DOC_TYPE_LOV),
+        ]);
+
+        // Names already configured for this specific business type (= already showing as tabs)
+        const scopedNames: string[] = (scopedRes.party_doc_business_t ?? [])
+          .map((r: { lov_t: { value: string } | null }) => r.lov_t?.value ?? "")
+          .filter(Boolean);
+
+        // Exclude only tabs already showing (those with ≥1 record) — not all configured types
+        const existingTabNames = docReqs.map(d => d.lov_t.value);
+        setAddReqExistingDocNames(existingTabNames);
+
+        // Show all doc types configured for this business type (dropdown filtered in JSX)
+        const allLovItems: { lov_id: number; value: string }[] = lovRes.common_lov_t ?? [];
         setAddReqFilteredDocTypes(
-          (lovRes.common_lov_t ?? []).map((l: { lov_id: number; value: string }) => ({
-            doc_id: l.lov_id,
-            lov_t: { lov_id: l.lov_id, value: l.value },
-          }))
+          allLovItems
+            .filter(l => scopedNames.includes(l.value))
+            .map(l => ({ id: 0, doc_id: l.lov_id, lov_t: { lov_id: l.lov_id, value: l.value } }))
         );
-      })
-      .catch(() => {})
-      .finally(() => setAddReqLoadingDocs(false));
-  }, [addReqBizId]);
+      } catch {
+        // silent
+      } finally {
+        setAddReqLoadingDocs(false);
+      }
+    })();
+  }, [addReqBizId, bizTypes, docReqs]);
 
   // --- Save business types ---------------------------------------------------
 
@@ -982,23 +1128,104 @@ export default function RequirementsPage() {
     if (!addReqBizId || !addReqDocId) { toast("Select a business type and document type", "warning"); return; }
     setAddReqSaving(true);
     try {
+      const bizLovId = bizTypes.find(b => b.busisness_id === addReqBizId)?.lov_t.lov_id;
+      if (!bizLovId) { toast("Could not resolve business type", "error"); return; }
       await gql(M_INSERT_DOC_REQ, {
-        objects: [{ b_id: addReqBizId, doc_id: addReqDocId, active_flag: true, created_by: session?.user?.userId ?? null }],
+        objects: [{ b_id: bizLovId, doc_id: addReqDocId, active_flag: true, created_by: session?.user?.userId ?? null }],
       });
       toast("Requirement added", "success");
       setShowAddReqModal(false);
+      const savedDocId = addReqDocId;
       setAddReqBizId(null);
       setAddReqDocId(null);
-      // Refresh doc reqs for current selection
-      const activeBizIds = bizTypes.filter(b => selectedBizIds.includes(b.lov_t.lov_id)).map(b => b.busisness_id);
-      if (activeBizIds.length) {
-        const d = await gql(Q_DOC_REQS, { b_ids: activeBizIds });
-        setDocReqs(d.party_doc_business_t ?? []);
+      // Refresh tabs: include all with ≥1 record PLUS the newly added one (0 records yet)
+      if (selectedBizIds.length && selectedClient) {
+        const rows: DocReq[] = (await gql(Q_DOC_REQS, { b_lov_ids: selectedBizIds })).party_doc_business_t ?? [];
+        const counts = await Promise.all(rows.map(r => getDocRecordCount(r.doc_id, r.lov_t.value)));
+        const visible = rows.filter((r, i) => counts[i] > 0 || r.doc_id === savedDocId);
+        setDocReqs(visible);
+        // Auto-open the newly added tab so user can add records immediately
+        const newRow = visible.find(r => r.doc_id === savedDocId);
+        if (newRow) {
+          setSelectedDocReq(newRow.doc_id);
+          loadPanel(newRow.lov_t.value);
+        }
       }
     } catch (e: any) {
       toast(e.message || "Failed to add requirement", "error");
     } finally {
       setAddReqSaving(false);
+    }
+  }
+
+  // --- Remove document requirement ------------------------------------------
+
+  async function getDocRecordCount(docId: number, docLabel: string): Promise<number> {
+    const clientId = selectedClient;
+    if (!clientId) return 0;
+    if (ASSET_MODE_MAP[docLabel]) {
+      const mode = ASSET_MODE_MAP[docLabel];
+      const typeLabels = ASSET_TYPE_LABELS[mode] ?? [];
+      const typeIds = allLov.filter(l => l.field_name === "Asset Type" && typeLabels.some(tl => l.value.toLowerCase().includes(tl.toLowerCase()))).map(l => l.lov_id);
+      if (!typeIds.length) {
+        // No matching LOV type entries — mirror loadPanel fallback: count all assets for client
+        const r = await gql(Q_ALL_CLIENT_ASSET_COUNT, { clientId });
+        return r.party_client_asset_t_aggregate?.aggregate?.count ?? 0;
+      }
+      const r = await gql(Q_ASSET_RECORD_COUNT, { clientId, typeIds });
+      return r.party_client_asset_t_aggregate?.aggregate?.count ?? 0;
+    } else if (ACCOUNT_MODE_MAP[docLabel]) {
+      const mode = ACCOUNT_MODE_MAP[docLabel];
+      const addl1 = ACCOUNT_TYPE_ADDL1_MAP[mode];
+      const typeLabels = ACCOUNT_TYPE_LABELS[mode] ?? [];
+      const typeIds = allLov.filter(l =>
+        l.field_name === "Account Type" &&
+        (addl1 ? l.addl_value1 === addl1 : typeLabels.some(tl => l.value.toLowerCase().includes(tl.toLowerCase())))
+      ).map(l => l.lov_id);
+      if (!typeIds.length) return 0;
+      const r = await gql(Q_ACCOUNT_RECORD_COUNT, { clientId, typeIds });
+      return r.fins_account_t_aggregate?.aggregate?.count ?? 0;
+    } else if (LEDGER_MODE_MAP[docLabel]) {
+      const r = await gql(Q_LEDGER_RECORD_COUNT, { clientId });
+      return r.party_client_party_ledger_t_aggregate?.aggregate?.count ?? 0;
+    } else if (INVEST_MODE_MAP[docLabel]) {
+      const mode = INVEST_MODE_MAP[docLabel];
+      const typeLabels = INVEST_TYPE_LABELS[mode] ?? [];
+      const typeIds = allLov.filter(l => l.field_name === "Investment Type" && typeLabels.some(tl => l.value.toLowerCase().includes(tl.toLowerCase()))).map(l => l.lov_id);
+      if (!typeIds.length) return 0;
+      const r = await gql(Q_INVEST_RECORD_COUNT, { clientId, typeIds });
+      return r.party_client_investment_t_aggregate?.aggregate?.count ?? 0;
+    } else if (docLabel === "Closing Stock") {
+      const r = await gql(Q_STOCK_RECORD_COUNT, { clientId });
+      return r.party_stock_t_aggregate?.aggregate?.count ?? 0;
+    } else {
+      const r = await gql(Q_OTHER_DOC_RECORD_COUNT, { clientId, docId });
+      return r.party_other_document_t_aggregate?.aggregate?.count ?? 0;
+    }
+  }
+
+  async function removeDocReq(id: number, docId: number, docLabel: string) {
+    try {
+      const count = await getDocRecordCount(docId, docLabel);
+      if (count > 0) {
+        toast(`Cannot remove "${docLabel}" — ${count} record${count !== 1 ? "s" : ""} already exist for this type`, "warning");
+        return;
+      }
+    } catch {
+      toast("Could not verify records — remove aborted", "error");
+      return;
+    }
+    if (!confirm(`Remove "${docLabel}" from this business type?`)) return;
+    try {
+      await gql(M_DELETE_DOC_REQ, { id });
+      setDocReqs(prev => prev.filter(d => d.id !== id));
+      if (selectedDocReq === docReqs.find(d => d.id === id)?.doc_id) {
+        setSelectedDocReq(null);
+        setActivePanel(null);
+      }
+      toast(`"${docLabel}" removed`, "success");
+    } catch (e: any) {
+      toast(e.message || "Failed to remove requirement", "error");
     }
   }
 
@@ -1033,12 +1260,9 @@ export default function RequirementsPage() {
         setActivePanel("accounts");
       } else if (LEDGER_MODE_MAP[docLabel]) {
         const mode = LEDGER_MODE_MAP[docLabel];
-        const typeLabels = LEDGER_TYPE_LABELS[mode] ?? [];
-        const typeIds = allLov.filter(l => l.field_name === "Client Party Type" && typeLabels.some(tl => l.value.toLowerCase().includes(tl.toLowerCase()))).map(l => l.lov_id);
         const where = {
           client_party_t: { client_id: { _eq: selectedClient } },
           active_flag: { _eq: true },
-          ...(typeIds.length ? { detail_id: { _in: typeIds } } : {}),
         };
         const [ledgerRes, partyRes] = await Promise.all([
           gql(Q_PARTY_LEDGER, { where }),
@@ -1103,13 +1327,27 @@ export default function RequirementsPage() {
     }
     setUploadingAttach(true);
     try {
+      // Hash-based duplicate check before upload
+      const hashFd = new FormData();
+      hashFd.append("file", attachFile);
+      hashFd.append("ref_table", attachModal.refTable);
+      hashFd.append("ref_id", String(attachModal.refId));
+      const hashRes = await fetch("/api/client/check-attachment-hash-with-ref", { method: "POST", body: hashFd });
+      const hashData = JSON.parse(await decrypt(await hashRes.text())) as HashCheckResult;
+      if (hashData.status === false) {
+        toast(buildDupMsg(hashData, "Duplicate file — already uploaded for this record"), "warning");
+        setUploadingAttach(false);
+        return;
+      }
+
       const attachTypeName = getLovLabel("Attachment Type", attachTypeId);
       const fd = new FormData();
       fd.append("file", attachFile);
       fd.append("ref_id", String(attachModal.refId));
       fd.append("ref_table", attachModal.refTable);
       fd.append("attachment_type", attachTypeName);
-      fd.append("bucket", "attachments");
+      fd.append("bucket", "master-docs");
+      if (hashData.sha256_hash) fd.append("doc_hash", hashData.sha256_hash);
       const j = await attachPost(fd);
       if (!j.success) throw new Error(j.error || "Upload failed");
       const d = await gql(Q_ATTACHMENTS, { ref_table: attachModal.refTable, ref_id: attachModal.refId });
@@ -1117,6 +1355,8 @@ export default function RequirementsPage() {
       setAttachFile(null);
       setAttachTypeId(null);
       toast("Attachment uploaded", "success");
+      // Resolve any pending missing-doc warnings for this record
+      gql(M_RESOLVE_DOC_WARNINGS, { ref_table: attachModal.refTable, collide_id: String(attachModal.refId) }).catch(() => null);
     } catch (e: any) {
       toast(e.message || "Upload failed", "error");
     } finally {
@@ -1233,15 +1473,47 @@ export default function RequirementsPage() {
         // Upload repayment schedule linked to fins_account_t
         if (payFile && loanAccountId) {
           try {
-            const fd = new FormData();
-            fd.append("file", payFile);
-            fd.append("ref_table", "fins_account_t");
-            fd.append("ref_id", String(loanAccountId));
-            fd.append("attachment_type", "Repayment Schedule");
-            fd.append("client_id", String(selectedClient));
-            const r = await attachPost(fd);
-            if (!r.ok) toast("Account saved but repayment schedule upload failed", "warning");
+            // Hash-based duplicate check
+            const phFd = new FormData();
+            phFd.append("file", payFile);
+            phFd.append("ref_table", "fins_account_t");
+            phFd.append("ref_id", String(loanAccountId));
+            const phRes = await fetch("/api/client/check-attachment-hash-with-ref", { method: "POST", body: phFd });
+            const phData = JSON.parse(await decrypt(await phRes.text())) as HashCheckResult;
+            if (phData.status === false) {
+              toast(buildDupMsg(phData, "Duplicate — repayment schedule already uploaded for this account"), "warning");
+            } else {
+              const fd = new FormData();
+              fd.append("file", payFile);
+              fd.append("ref_table", "fins_account_t");
+              fd.append("ref_id", String(loanAccountId));
+              fd.append("attachment_type", "Repayment Schedule");
+              fd.append("client_id", String(selectedClient));
+              if (phData.sha256_hash) fd.append("doc_hash", phData.sha256_hash);
+              const r = await attachPost(fd);
+              if (!r.ok) toast("Account saved but repayment schedule upload failed", "warning");
+            }
           } catch { toast("Repayment schedule upload failed", "warning"); }
+        }
+
+        // Create loan collateral mapping (asset ↔ account) if not already present
+        if (loanAccountId && paymentAssetId) {
+          try {
+            const dupColl = await gql(Q_DUP_COLLATERAL, { account_id: loanAccountId, asset_id: paymentAssetId });
+            if (!(dupColl.fins_loan_collateral_t ?? []).length) {
+              await gql(M_INSERT_LOAN_COLLATERAL, {
+                objects: [{
+                  account_id: loanAccountId,
+                  asset_id: paymentAssetId,
+                  active_flag: true,
+                  created_by: session?.user?.userId ?? null,
+                  created_at: nowTimestamp(),
+                  last_updated_by: session?.user?.userId ?? null,
+                  last_updated_at: nowTimestamp(),
+                }],
+              });
+            }
+          } catch { /* non-blocking — loan collateral is informational */ }
         }
       }
 
@@ -1267,6 +1539,8 @@ export default function RequirementsPage() {
       resetPayForm();
       const d = await gql(Q_PAYMENTS, { asset_id: paymentAssetId });
       setPayments(d.party_asset_payment_t ?? []);
+      // Trigger repayment schedule recalculation (fire-and-forget)
+      fetch("/api/client/process-repayment", { method: "GET" }).catch(() => null);
     } catch (e: any) {
       toast(e.message || "Save failed", "error");
     } finally {
@@ -1304,30 +1578,6 @@ export default function RequirementsPage() {
     setRcpAccId(null); setRcpRefNo("");
     setRcpIsOther(false); setRcpOtherAccNo(""); setRcpOtherIfsc("");
     setRcpOtherPersonName(""); setRcpOtherPersonMobile("");
-    setRcpIfscInfo(null); setRcpIfscError(""); setRcpIfscLoading(false);
-  }
-
-  async function lookupRcpIfsc(code: string) {
-    const ifsc = code.trim().toUpperCase();
-    setRcpIfscInfo(null);
-    setRcpIfscError("");
-    if (!ifsc) return;
-    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) {
-      setRcpIfscError("Invalid format — must be 4 letters + 0 + 6 alphanumeric (e.g. SBIN0001234)");
-      return;
-    }
-    setRcpIfscLoading(true);
-    try {
-      const res = await fetch(`/api/ifsc/${ifsc}`);
-      if (res.status === 404) { setRcpIfscError("IFSC code not found"); return; }
-      if (!res.ok) { setRcpIfscError("Lookup failed — check the code and try again"); return; }
-      const data = await res.json();
-      setRcpIfscInfo({ bank: data.BANK ?? "", branch: data.BRANCH ?? "" });
-    } catch {
-      setRcpIfscError("Could not reach IFSC lookup service");
-    } finally {
-      setRcpIfscLoading(false);
-    }
   }
 
   function openEditReceipt(row: SaleReceiptRow) {
@@ -1488,11 +1738,12 @@ export default function RequirementsPage() {
 
   function openAddAsset() {
     setAssetEditId(null); setAssetName("");
-    // Default to Vehicle type when panel is Commercial Vehicle
-    const vehicleLovId = panelMode === "C"
-      ? allLov.find(l => l.field_name === "Asset Type" && l.value.toLowerCase().includes("vehicle"))?.lov_id ?? null
+    // Auto-select first LOV type relevant to the current panel mode
+    const modeTypeLabels = ASSET_TYPE_LABELS[panelMode] ?? [];
+    const firstTypeId = modeTypeLabels.length
+      ? allLov.find(l => l.field_name === "Asset Type" && modeTypeLabels.some(tl => l.value.toLowerCase().includes(tl.toLowerCase())))?.lov_id ?? null
       : null;
-    setAssetTypeId(vehicleLovId);
+    setAssetTypeId(firstTypeId);
     setAssetPurchaseDate(""); setAssetSoldDate("");
     setAssetPurchaseFrom(""); setAssetGstn("");
     setAssetModal(true);
@@ -1677,7 +1928,6 @@ export default function RequirementsPage() {
             client_id: selectedClient, name: ledgerPartyName.trim(),
             pan_no: ledgerPartyPan.trim().toUpperCase() || null,
             gst_no: ledgerPartyGst.trim().toUpperCase() || null,
-            detail_id: ledgerPartyType ?? null,
             start_date: ledgerPartyStart || null,
             end_date: ledgerPartyEnd || null,
             active_flag: true,
@@ -1689,7 +1939,7 @@ export default function RequirementsPage() {
       const base = {
         party_id: partyId!, detail_id: ledgerDetailId,
         balance_date: ledgerDate, amount: Number(ledgerAmount),
-        client_id: selectedClient, updated_by: session?.user?.userId ?? null, updated_at: nowTimestamp(),
+        client_id: selectedClient, active_flag: true, updated_by: session?.user?.userId ?? null, updated_at: nowTimestamp(),
       };
       if (ledgerEditId) {
         await gql(M_UPDATE_PARTY_LEDGER, { balance_id: ledgerEditId, _set: base });
@@ -1734,10 +1984,26 @@ export default function RequirementsPage() {
     if (!selectedClient) return;
     setUploadingDirect(true);
     try {
+      // Hash-based duplicate check (no ref_id yet — record created after upload)
+      const dhFd = new FormData();
+      dhFd.append("file", directFile);
+      const dhRes = await fetch("/api/client/check-attachment-hash", { method: "POST", body: dhFd });
+      const dhData = JSON.parse(await decrypt(await dhRes.text())) as HashCheckResult;
+      if (dhData.status === false) {
+        toast(buildDupMsg(dhData, "Duplicate — this file already exists in the system"), "warning");
+        setUploadingDirect(false);
+        return;
+      }
+
       const ext = directFile.name.split(".").pop() ?? "pdf";
-      const bucket = "client-assets";
-      const filePath = `client_other_doc/${selectedClient}/${panelMode}_${Date.now()}.${ext}`;
-      const docTypeId = allLov.find(l => l.field_name === "Attachment Type" && l.value.toLowerCase().includes(panelMode === "Part" ? "partner" : "other"))?.lov_id ?? null;
+      const bucket = "master-docs";
+      const docTypeLov = allLov.find(l => l.field_name === "Attachment Type" && l.value.toLowerCase().includes(panelMode === "Part" ? "partner" : "other"));
+      const docTypeId = docTypeLov?.lov_id ?? null;
+      const cleanTypeDirect = (docTypeLov?.value ?? (panelMode === "Part" ? "Partnership Deed" : "Other")).replace(/\s+/g, '');
+      const _dnow = new Date();
+      const _dpad = (n: number) => String(n).padStart(2, '0');
+      const _dts = `${_dnow.getFullYear()}${_dpad(_dnow.getMonth()+1)}${_dpad(_dnow.getDate())}_${_dpad(_dnow.getHours())}${_dpad(_dnow.getMinutes())}${_dpad(_dnow.getSeconds())}`;
+      const filePath = `other_document_t/${selectedClient}/${cleanTypeDirect}_${_dts}.${ext}`;
 
       // 1. Upload file to MinIO
       const fd = new FormData();
@@ -1769,6 +2035,7 @@ export default function RequirementsPage() {
           attach_bkt: bucket,
           removed_flag: false,
           created_by: session?.user?.userId ?? null,
+          ...(dhData.sha256_hash ? { doc_hash: dhData.sha256_hash } : {}),
         },
       });
 
@@ -1788,6 +2055,154 @@ export default function RequirementsPage() {
     if (!selectedDocReq) return;
     const docLabel = docReqs.find(d => d.doc_id === selectedDocReq)?.lov_t.value ?? "";
     await loadPanel(docLabel);
+    // Refresh tabs in case the first record was just added (new tab should appear)
+    if (selectedBizIds.length && selectedClient) {
+      const rows: DocReq[] = (await gql(Q_DOC_REQS, { b_lov_ids: selectedBizIds })).party_doc_business_t ?? [];
+      const counts = await Promise.all(rows.map(r => getDocRecordCount(r.doc_id, r.lov_t.value)));
+      // Always keep the currently active tab visible (prevents tab disappearing after saving first record)
+      setDocReqs(rows.filter((r, i) => counts[i] > 0 || r.doc_id === selectedDocReq));
+    }
+  }
+
+  // --- Missing doc check (on tab leave) ------------------------------------
+
+  async function checkMissingDocs(): Promise<MissingDocItem[]> {
+    if (!activePanel || !selectedClient) return [];
+
+    let refTable = "";
+    let records: { id: number; name: string; isVehicle?: boolean; ledgerMode?: string }[] = [];
+
+    if (activePanel === "assets") {
+      refTable = "client_asset_t";
+      records = assets.map(a => ({
+        id: a.asset_id,
+        name: a.asset_name,
+        isVehicle: a.lov_asset_type?.value?.toLowerCase().includes("vehicle"),
+      }));
+    } else if (activePanel === "investments") {
+      refTable = "client_investment_t";
+      records = investments.map(i => ({
+        id: i.investment_id,
+        name: i.invst_name ?? i.account_no ?? `Investment #${i.investment_id}`,
+      }));
+    } else if (activePanel === "ledger") {
+      refTable = "client_party_ledger_t";
+      records = ledger.map(l => ({
+        id: l.balance_id,
+        name: l.client_party_t?.name ?? `Entry #${l.balance_id}`,
+        ledgerMode: panelMode,
+      }));
+    } else {
+      return [];
+    }
+
+    if (!records.length) return [];
+
+    const refIds = records.map(r => r.id);
+    const attRes = await gql(Q_ATTACHMENTS_FOR_REFS, { ref_table: refTable, ref_ids: refIds });
+    const attachedIds = new Set<number>((attRes.common_attachment_t ?? []).map((a: { ref_id: number }) => a.ref_id));
+
+    const missing: MissingDocItem[] = [];
+    for (const rec of records) {
+      if (!attachedIds.has(rec.id)) {
+        let missingType: string;
+        if (activePanel === "assets") {
+          missingType = rec.isVehicle ? MANDATORY_ATTACH_TYPE.assets_vehicle : MANDATORY_ATTACH_TYPE.assets_other;
+        } else if (activePanel === "investments") {
+          missingType = MANDATORY_ATTACH_TYPE.investments;
+        } else {
+          missingType = (rec.ledgerMode === "L&A") ? MANDATORY_ATTACH_TYPE.ledger_loan : MANDATORY_ATTACH_TYPE.ledger_cd;
+        }
+        missing.push({ ref_table: refTable, ref_id: rec.id, record_name: rec.name, missing_type: missingType });
+      }
+    }
+    return missing;
+  }
+
+  async function handleTabClick(docId: number, docLabel: string) {
+    if (docId === selectedDocReq) return;
+    // Check for missing mandatory attachments before leaving asset / investment / ledger panels
+    if (activePanel === "assets" || activePanel === "investments" || activePanel === "ledger") {
+      try {
+        const missing = await checkMissingDocs();
+        if (missing.length > 0) {
+          // Filter out records that already have an active unresolved warning logged
+          const refTable = missing[0].ref_table;
+          const collideIds = missing.map(m => String(m.ref_id));
+          let alreadyWarned = new Set<string>();
+          try {
+            const warnRes = await gql(Q_EXISTING_WARNINGS, { ref_table: refTable, collide_ids: collideIds });
+            alreadyWarned = new Set<string>((warnRes.sysadmin_warninglog ?? []).map((w: { collide_id: string }) => w.collide_id));
+          } catch { /* ignore */ }
+          const newMissing = missing.filter(m => !alreadyWarned.has(String(m.ref_id)));
+          if (newMissing.length > 0) {
+            setMissingDocItems(newMissing);
+            setMissingDocReason("");
+            setMissingDocPendingDocId(docId);
+            setMissingDocPendingLabel(docLabel);
+            setMissingDocModal(true);
+            return; // hold tab switch until user responds
+          }
+        }
+      } catch { /* ignore check errors — don't block navigation */ }
+    }
+    setSelectedDocReq(docId);
+    loadPanel(docLabel);
+  }
+
+  function proceedTabSwitch() {
+    const pendingId = missingDocPendingDocId;
+    const pendingLabel = missingDocPendingLabel;
+    setMissingDocModal(false);
+    setMissingDocItems([]);
+    setMissingDocReason("");
+    setMissingDocPendingDocId(null);
+    setMissingDocPendingLabel("");
+    setSavingMissingWarning(false);
+    if (pendingId !== null) { setSelectedDocReq(pendingId); loadPanel(pendingLabel); }
+  }
+
+  async function saveMissingDocWarnings() {
+    if (!missingDocReason.trim()) { toast("Please provide a reason", "warning"); return; }
+    setSavingMissingWarning(true);
+    try {
+      const userId = session?.user?.userId ?? -1;
+      // Re-check which items already have a warning to avoid duplicates
+      const refTable = missingDocItems[0]?.ref_table ?? "";
+      const collideIds = missingDocItems.map(m => String(m.ref_id));
+      let alreadyWarned = new Set<string>();
+      if (refTable && collideIds.length) {
+        try {
+          const warnRes = await gql(Q_EXISTING_WARNINGS, { ref_table: refTable, collide_ids: collideIds });
+          alreadyWarned = new Set<string>((warnRes.sysadmin_warninglog ?? []).map((w: { collide_id: string }) => w.collide_id));
+        } catch { /* ignore */ }
+      }
+      const objects = missingDocItems
+        .filter(item => !alreadyWarned.has(String(item.ref_id)))
+        .map(item => ({
+          ref_table: item.ref_table,
+          collide_id: String(item.ref_id),
+          description: `Missing ${item.missing_type} for ${item.record_name}`,
+          collide_with: missingDocReason,
+          approve_flag: false,
+          active_flag: true,
+          created_by: userId,
+        }));
+      if (objects.length) {
+        await gql(M_WARNING_LOG, { objects });
+        toast(`Logged ${objects.length} missing-document warning${objects.length > 1 ? "s" : ""}`, "info");
+      }
+    } catch { /* non-blocking */ }
+    proceedTabSwitch();
+  }
+
+  // --- PDF Viewer -----------------------------------------------------------
+
+  function viewAttachment(att: AttachRow) {
+    setPdfViewerKey(att.attach_path);
+    setPdfViewerBucket(att.attach_bkt);
+    setPdfViewerTitle(getLovLabel("Attachment Type", att.attachment_type_id));
+    setPdfViewerModal(true);
   }
 
   // --- Bank Account helpers -------------------------------------------------
@@ -1885,14 +2300,28 @@ export default function RequirementsPage() {
         toast("Account saved", "success");
       }
       if (panelMode === "All" && bankAccRepayFile) {
-        const fd = new FormData();
-        fd.append("file", bankAccRepayFile);
-        fd.append("ref_id", String(savedAccountId));
-        fd.append("ref_table", "fins_account_t");
-        fd.append("attachment_type", "Repayment Schedule");
-        fd.append("bucket", "attachments");
-        const upRes = await attachPost(fd);
-        if (!upRes.ok) toast("Account saved but repayment schedule upload failed", "warning");
+        try {
+          // Hash-based duplicate check
+          const bhFd = new FormData();
+          bhFd.append("file", bankAccRepayFile);
+          bhFd.append("ref_table", "fins_account_t");
+          bhFd.append("ref_id", String(savedAccountId));
+          const bhRes = await fetch("/api/client/check-attachment-hash-with-ref", { method: "POST", body: bhFd });
+          const bhData = JSON.parse(await decrypt(await bhRes.text())) as HashCheckResult;
+          if (bhData.status === false) {
+            toast(buildDupMsg(bhData, "Duplicate — repayment schedule already uploaded for this account"), "warning");
+          } else {
+            const fd = new FormData();
+            fd.append("file", bankAccRepayFile);
+            fd.append("ref_id", String(savedAccountId));
+            fd.append("ref_table", "fins_account_t");
+            fd.append("attachment_type", "Repayment Schedule");
+            fd.append("bucket", "master-docs");
+            if (bhData.sha256_hash) fd.append("doc_hash", bhData.sha256_hash);
+            const upRes = await attachPost(fd);
+            if (!upRes.ok) toast("Account saved but repayment schedule upload failed", "warning");
+          }
+        } catch { toast("Repayment schedule upload failed", "warning"); }
       }
       closeBankAccModal();
       await refreshCurrentPanel();
@@ -1989,19 +2418,11 @@ export default function RequirementsPage() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-50 via-white to-gray-100">
-      {/* -- Sticky Header (title + filter bar + doc req tabs) -- */}
-      <div className="sticky top-0 z-20 backdrop-blur-xl bg-white/80 shadow-sm">
-
-        {/* Row 1: title + client/biz chips */}
-        <div className="max-w-7xl mx-auto px-6 py-3 flex items-center justify-between gap-6 border-b border-gray-200/60">
-          <div>
-            <h1 className="text-xl font-bold bg-gradient-to-r from-indigo-900 to-indigo-600 bg-clip-text text-transparent leading-tight">
-              Document Requirements
-            </h1>
-            <p className="text-xs text-gray-500 mt-0.5">Manage client business types and document requirements</p>
-          </div>
+      {/* -- Sticky Header -- */}
+      <div className="sticky top-0 z-20">
+        <PageHeader category="Client" title="Document Requirements" sticky>
           {!filterEditMode && (
-            <div className="shrink-0 flex items-center gap-2 flex-wrap justify-end">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                 {groupOptions.find(g => Number(g.value) === selectedGroup)?.label}
               </span>
@@ -2036,12 +2457,12 @@ export default function RequirementsPage() {
               )}
             </div>
           )}
-        </div>
+        </PageHeader>
 
         {/* Row 2: filter dropdowns (only while selecting) */}
         {filterEditMode && (
           <div className="border-b border-slate-100 px-6 py-3">
-            <div className="max-w-7xl mx-auto flex items-end gap-3">
+            <div className="w-full flex items-end gap-3">
               <div className="w-44">
                 <FSelect label="Group" value={selectedGroup} options={groupOptions}
                   onChange={v => setSelectedGroup(v as number | null)}
@@ -2063,29 +2484,34 @@ export default function RequirementsPage() {
         {/* Row 3: document requirement tabs (after biz saved) */}
         {!filterEditMode && !bizEditMode && selectedBizIds.length > 0 && (
           <div className="border-b border-slate-100">
-            <div className="max-w-7xl mx-auto px-6 flex items-center justify-between">
+            <div className="w-full px-6 flex items-center justify-between">
               {docReqs.length === 0 ? (
                 <p className="text-xs text-amber-600 py-2.5">No requirements yet — use &ldquo;+ Add&rdquo; to configure one.</p>
               ) : (
                 <div className="flex items-end gap-0 overflow-x-auto flex-1">
                   {docReqs.map(d => {
                     const isActive = selectedDocReq === d.doc_id;
+                    const label = DOC_REQ_DISPLAY_NAMES[d.lov_t.value] ?? d.lov_t.value;
                     return (
-                      <button
-                        key={d.doc_id}
-                        onClick={() => { setSelectedDocReq(d.doc_id); loadPanel(d.lov_t.value); }}
-                        disabled={loadingPanel}
-                        className={`shrink-0 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap
-                          ${isActive
-                            ? "border-indigo-600 text-indigo-700 bg-indigo-50/60"
-                            : "border-transparent text-slate-500 hover:text-indigo-600 hover:border-indigo-300"
-                          }`}
-                      >
-                        {isActive && loadingPanel
-                          ? <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded-full border-2 border-indigo-400 border-t-transparent animate-spin inline-block" />{DOC_REQ_DISPLAY_NAMES[d.lov_t.value] ?? d.lov_t.value}</span>
-                          : DOC_REQ_DISPLAY_NAMES[d.lov_t.value] ?? d.lov_t.value
-                        }
-                      </button>
+                      <div key={d.doc_id} className={`group relative shrink-0 flex items-center border-b-2 transition-colors
+                        ${isActive ? "border-indigo-600 bg-indigo-50/60" : "border-transparent hover:border-indigo-300"}`}>
+                        <button
+                          onClick={() => handleTabClick(d.doc_id, d.lov_t.value)}
+                          disabled={loadingPanel}
+                          className={`px-4 py-2.5 text-xs font-semibold whitespace-nowrap
+                            ${isActive ? "text-indigo-700" : "text-slate-500 hover:text-indigo-600"}`}
+                        >
+                          {isActive && loadingPanel
+                            ? <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded-full border-2 border-indigo-400 border-t-transparent animate-spin inline-block" />{label}</span>
+                            : label
+                          }
+                        </button>
+                        <button
+                          onClick={e => { e.stopPropagation(); removeDocReq(d.id, d.doc_id, d.lov_t.value); }}
+                          className="hidden group-hover:flex items-center justify-center w-4 h-4 rounded-full bg-slate-200 hover:bg-red-100 text-slate-400 hover:text-red-500 mr-1.5 transition-colors text-[10px] leading-none"
+                          title="Remove"
+                        >×</button>
+                      </div>
                     );
                   })}
                 </div>
@@ -2106,7 +2532,7 @@ export default function RequirementsPage() {
 
       </div>
 
-      <div className="max-w-7xl mx-auto px-6 py-6 space-y-6">
+      <div className="w-full px-6 py-6 space-y-6">
 
         {selectedClient && (
           <>
@@ -2291,7 +2717,16 @@ export default function RequirementsPage() {
                 <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
                   <h2 className="font-bold text-gray-800 text-sm">Investments</h2>
                   <button
-                    onClick={() => { closeInvestModal(); setInvestModal(true); }}
+                    onClick={() => {
+                      closeInvestModal();
+                      // Auto-select first mode-relevant investment type
+                      const modeLabels = INVEST_TYPE_LABELS[panelMode] ?? [];
+                      const firstTypeId = modeLabels.length
+                        ? allLov.find(l => l.field_name === "Investment Type" && modeLabels.some(tl => l.value.toLowerCase().includes(tl.toLowerCase())))?.lov_id ?? null
+                        : null;
+                      setInvestTypeId(firstTypeId);
+                      setInvestModal(true);
+                    }}
                     className="bg-indigo-600 text-white text-xs font-semibold px-3 py-1.5 rounded-lg hover:bg-indigo-700 transition-colors"
                   >
                     + Add Investment
@@ -2428,7 +2863,7 @@ export default function RequirementsPage() {
                         <p className="text-xs text-gray-400 truncate max-w-xs">{att.attach_path}</p>
                       </div>
                     </div>
-                    <a href={att.attach_url} target="_blank" rel="noreferrer" className="text-xs text-indigo-600 hover:underline">View</a>
+                    <button onClick={() => viewAttachment(att)} className="text-xs text-indigo-600 hover:underline">View</button>
                   </div>
                 ))}
               </div>
@@ -2475,9 +2910,15 @@ export default function RequirementsPage() {
                     <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Asset Type</p>
                     <p className="text-sm font-medium text-gray-700 py-2 px-3 bg-gray-50 rounded-lg border border-gray-200">Commercial Vehicle</p>
                   </div>
-                ) : (
-                  <FSelect label="Asset Type" value={assetTypeId} options={assetTypeOptions} onChange={v => setAssetTypeId(v as number | null)} required />
-                )}
+                ) : (() => {
+                  const modeLabels = ASSET_TYPE_LABELS[panelMode] ?? [];
+                  const filteredOpts = modeLabels.length
+                    ? assetTypeOptions.filter(o => modeLabels.some(tl => o.label.toLowerCase().includes(tl.toLowerCase())))
+                    : assetTypeOptions;
+                  return (
+                    <FSelect label="Asset Type" value={assetTypeId} options={filteredOpts.length ? filteredOpts : assetTypeOptions} onChange={v => setAssetTypeId(v as number | null)} required />
+                  );
+                })()}
               </div>
               <FInput label={assetNameLabel} value={assetName} onChange={setAssetName} placeholder={assetNamePlaceholder} required />
               <div className="grid grid-cols-2 gap-3">
@@ -2507,7 +2948,15 @@ export default function RequirementsPage() {
       {/* -- Investment Modal -- */}
       <Modal open={investModal} onClose={closeInvestModal} title={investEditId ? "Edit Investment" : "Add Investment"} size="lg">
         <div className="space-y-4">
-          <FSelect label="Investment Type" value={investTypeId} options={investTypeOptions} onChange={v => setInvestTypeId(v as number | null)} required />
+          {(() => {
+            const modeInvestLabels = INVEST_TYPE_LABELS[panelMode] ?? [];
+            const filteredInvestOpts = modeInvestLabels.length
+              ? investTypeOptions.filter(o => modeInvestLabels.some(tl => o.label.toLowerCase().includes(tl.toLowerCase())))
+              : investTypeOptions;
+            return (
+              <FSelect label="Investment Type" value={investTypeId} options={filteredInvestOpts.length ? filteredInvestOpts : investTypeOptions} onChange={v => setInvestTypeId(v as number | null)} required />
+            );
+          })()}
           {investTypeId && (
             <>
               {(getLovLabel("Investment Type", investTypeId).toLowerCase().includes("fd") || getLovLabel("Investment Type", investTypeId).toLowerCase().includes("fixed")) ? (
@@ -2871,9 +3320,9 @@ export default function RequirementsPage() {
           <FSelect
             label="Document Type"
             value={addReqDocId}
-            options={addReqFilteredDocTypes.filter(d => !addReqExistingDocIds.includes(d.doc_id)).map(d => ({ label: d.lov_t.value, value: d.doc_id }))}
+            options={addReqFilteredDocTypes.filter(d => !addReqExistingDocNames.includes(d.lov_t.value)).map(d => ({ label: d.lov_t.value, value: d.doc_id }))}
             onChange={v => setAddReqDocId(v as number | null)}
-            placeholder={!addReqBizId ? "Select a business type first..." : addReqLoadingDocs ? "Loading..." : addReqFilteredDocTypes.filter(d => !addReqExistingDocIds.includes(d.doc_id)).length === 0 ? "No more types available" : "Select a document type..."}
+            placeholder={!addReqBizId ? "Select a business type first..." : addReqLoadingDocs ? "Loading..." : addReqFilteredDocTypes.filter(d => !addReqExistingDocNames.includes(d.lov_t.value)).length === 0 ? "No more types available" : "Select a document type..."}
             disabled={!addReqBizId || addReqLoadingDocs}
           />
           <div className="flex gap-3 pt-1">
@@ -2919,7 +3368,7 @@ export default function RequirementsPage() {
                         <td className="px-3 py-2 text-gray-600">{r.fin_ins_branch_t?.branch_name ?? "—"}</td>
                         <td className="px-3 py-2 font-mono text-gray-700">
                           {r.account_t
-                            ? <span>{r.account_t.lov_t?.value ?? ""} · {r.account_t.account_number}</span>
+                            ? <span>{r.account_t.lov_t?.value ? `${r.account_t.lov_t.value} · ` : ""}{r.account_t.account_number}</span>
                             : r.other_account_no
                               ? <span>{r.other_account_no}{r.other_person_name && <span className="text-gray-400 ml-1">({r.other_person_name})</span>}</span>
                               : "—"}
@@ -3041,6 +3490,53 @@ export default function RequirementsPage() {
             <button onClick={() => { setSaleReceiptModal(false); resetRcpForm(); }} className="flex-1 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50">Close</button>
             <button onClick={saveSaleReceipt} disabled={savingReceipt} className="flex-1 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 disabled:opacity-50">
               {savingReceipt ? "Saving..." : rcpEditId ? "Update Receipt" : "Save Receipt"}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* -- PDF Viewer Modal -- */}
+      <Modal open={pdfViewerModal} onClose={() => setPdfViewerModal(false)} title={pdfViewerTitle || "Document Viewer"} size="xl">
+        <div style={{ height: "70vh" }}>
+          <iframe
+            src={`/api/files/download?key=${encodeURIComponent(pdfViewerKey)}&bucket=${encodeURIComponent(pdfViewerBucket)}&view=1`}
+            className="w-full h-full border-0 rounded-lg"
+            title={pdfViewerTitle}
+          />
+        </div>
+      </Modal>
+
+      {/* -- Missing Document Warning Modal -- */}
+      <Modal open={missingDocModal} onClose={() => {}} hideClose title="Missing Documents" size="md">
+        <div className="space-y-4">
+          <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-4 py-3">
+            The following records have no attachment uploaded. You must provide a reason and log a warning before switching tabs.
+          </p>
+          <div className="space-y-2 max-h-48 overflow-y-auto">
+            {missingDocItems.map((item, i) => (
+              <div key={i} className="flex items-start gap-2 p-2.5 bg-amber-50 rounded-lg border border-amber-100">
+                <span className="text-amber-500 text-base mt-0.5">&#9888;</span>
+                <div>
+                  <p className="text-xs font-semibold text-gray-700">{item.record_name}</p>
+                  <p className="text-xs text-amber-600">Missing: {item.missing_type}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+          <FInput
+            label="Reason for missing document(s)"
+            value={missingDocReason}
+            onChange={setMissingDocReason}
+            placeholder="e.g. Document not yet received from client"
+            required
+          />
+          <div className="flex gap-3 pt-2">
+            <button
+              onClick={saveMissingDocWarnings}
+              disabled={savingMissingWarning || !missingDocReason.trim()}
+              className="w-full py-2 bg-amber-600 text-white text-sm font-semibold rounded-lg hover:bg-amber-700 transition-colors disabled:opacity-50"
+            >
+              {savingMissingWarning ? "Logging..." : "Log Warning & Continue"}
             </button>
           </div>
         </div>

@@ -33,7 +33,7 @@ export async function POST(request: NextRequest) {
     const ref_id          = meta.ref_id;
     const ref_table       = meta.ref_table;
     const attachment_type = meta.attachment_type;
-    const bucket          = meta.bucket || 'attachments';
+    const bucket          = meta.bucket || 'master-docs';
     const doc_hash        = meta.doc_hash || null;
 
     if (!ref_id || !ref_table || !attachment_type) {
@@ -43,10 +43,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // ── Step 1: Build S3 key ────────────────────────────────────────────────
+    // ── Step 1: Build S3 key (matches Appsmith pattern: cleanType_YYYYMMDD_HHmmss.ext) ─────
     const fileExtension = file.name.split('.').pop() || 'bin';
-    const fileName    = `${attachment_type}.${fileExtension}`;
-    const attach_path = `${ref_table}/${ref_id}/${fileName}`;   // e.g. "key_person_t/35/Aadhar.pdf"
+    const cleanType   = attachment_type.replace(/\s+/g, '');
+    const _now        = new Date();
+    const _pad        = (n: number) => String(n).padStart(2, '0');
+    const _ts         = `${_now.getFullYear()}${_pad(_now.getMonth()+1)}${_pad(_now.getDate())}_${_pad(_now.getHours())}${_pad(_now.getMinutes())}${_pad(_now.getSeconds())}`;
+    const fileName    = `${cleanType}_${_ts}.${fileExtension}`;
+    const attach_path = `${ref_table}/${ref_id}/${fileName}`;   // e.g. "client_asset_t/35/RCProof_20240101_120000.pdf"
     const attach_bkt  = bucket;
 
     // ── Step 2: Upload directly to Minio ────────────────────────────────────

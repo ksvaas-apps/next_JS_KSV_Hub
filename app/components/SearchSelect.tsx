@@ -54,10 +54,14 @@ export default function SearchSelect({
     return () => document.removeEventListener("mousedown", handleClick);
   }, []);
 
-  // Close dropdown when any ancestor scrolls (keeps portal positioned correctly)
+  // Close dropdown when an ancestor (outside the list) scrolls
   useEffect(() => {
     if (!open) return;
-    const close = () => setOpen(false);
+    const close = (e: Event) => {
+      // Don't close if the scroll happened inside the portal dropdown list itself
+      if (listRef.current?.contains(e.target as Node)) return;
+      setOpen(false);
+    };
     window.addEventListener("scroll", close, true);
     return () => window.removeEventListener("scroll", close, true);
   }, [open]);

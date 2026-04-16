@@ -46,16 +46,14 @@ export default function PageHeader({
           </div>
         </div>
 
-        {/* Middle: Optional children (filters, etc.) */}
-        {children && (
-          <>
-            <div className="h-5 w-px bg-slate-200 mx-1 shrink-0" />
-            {children}
-          </>
-        )}
-
-        {/* Right: User info + CA logo (pushed to far right) */}
+        {/* Right: children + User info + CA logo (pushed to far right) */}
         <div className="flex items-center gap-3 ml-auto shrink-0">
+          {children && (
+            <>
+              {children}
+              <div className="h-5 w-px bg-slate-200 mx-1 shrink-0" />
+            </>
+          )}
           {showUserInfo && (
             <div className="text-right">
               <p className="text-xs text-slate-400">Logged in as</p>
