@@ -620,7 +620,8 @@ export default function GstReconciliationPage() {
 
       if (!isEditMode) {
         // ── INSERT ──
-        object.created_by = (session?.user as any)?.id ?? 1;
+        object.created_by = (session?.user as any)?.userId ?? null;
+        object.created_at = nowTimestamp();
         const res = await gql(MUTATION_INSERT, { object });
         gstRecId = res?.insert_inv_processing_gst_reconciliation_t_one?.gst_rec_id;
         if (!gstRecId) throw new Error("Insert failed");
@@ -641,7 +642,7 @@ export default function GstReconciliationPage() {
           showToast("info", "No changes detected.");
           return;
         }
-        changes.last_updated_by = (session?.user as any)?.id ?? 1;
+        changes.last_updated_by = (session?.user as any)?.userId ?? null;
         changes.last_updated_at = nowTimestamp();
         await gql(MUTATION_UPDATE, { gst_rec_id: gstRecId, _set: changes });
         showToast("success", "GST Reconciliation record updated.");

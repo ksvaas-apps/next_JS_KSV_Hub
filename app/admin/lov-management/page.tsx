@@ -1,13 +1,15 @@
 ﻿"use client";
 
 import { useState, useEffect } from "react";
+import { useSecureSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
-import { formatDate } from "@/app/lib/utils";
+import { formatDate, nowTimestamp } from "@/app/lib/utils";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 export default function LOVManagementPage() {
+  const { data: session } = useSecureSession();
   // ===== Field Selection =====
   const [fieldNames, setFieldNames] = useState<any[]>([]);
   const [selectedField, setSelectedField] = useState("");
@@ -130,6 +132,8 @@ export default function LOVManagementPage() {
               active_flag: activeFlag,
               start_date: startDate || null,
               end_date: endDate || null,
+              created_by: (session?.user as any)?.userId ?? null,
+              creation_date: nowTimestamp(),
             },
           }
         );
@@ -160,6 +164,8 @@ export default function LOVManagementPage() {
               active_flag: activeFlag,
               start_date: startDate || null,
               end_date: endDate || null,
+              last_updated_by: (session?.user as any)?.userId ?? null,
+              last_updated_date: nowTimestamp(),
             },
           }
         );

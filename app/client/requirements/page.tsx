@@ -55,10 +55,19 @@ const Q_DOC_REQS = `
   }
 `;
 
-const Q_ALL_DOC_TYPES = `
-  query all_doc_types {
-    party_doc_business_t(distinct_on: doc_id, where: { active_flag: { _eq: true } }) {
-      doc_id lov_t { lov_id value }
+const Q_ALL_DOC_TYPE_LOV = `
+  query all_doc_type_lov {
+    common_lov_t(
+      where: { field_name: { _eq: "Doc Type" }, active_flag: { _eq: true } }
+      order_by: [{ value: asc }]
+    ) { lov_id value }
+  }
+`;
+
+const Q_EXISTING_DOC_IDS = `
+  query existing_doc_ids($b_id: Int!) {
+    party_doc_business_t(where: { b_id: { _eq: $b_id } }) {
+      doc_id
     }
   }
 `;
@@ -333,6 +342,43 @@ const Q_DUP_PAYMENT = `
   }
 `;
 
+const Q_SALE_RECEIPTS = `
+  query sale_receipts($asset_id: Int!) {
+    party_asset_sale_receipt_t(
+      where: { asset_id: { _eq: $asset_id }, active_flag: { _eq: true } }
+      order_by: [{ receipt_date: desc }]
+    ) {
+      receipt_id receipt_date receipt_mode amount account_id ref_no
+      ins_id ins_branch_id
+      other_account_no other_ifsc_code other_person_name other_person_mobile
+      fin_ins_t { ins_name }
+      fin_ins_branch_t { branch_name }
+      account_t { account_id account_number lov_t { value } }
+    }
+  }
+`;
+
+const M_INSERT_SALE_RECEIPT = `
+  mutation ins_sale_receipt($objects: [party_asset_sale_receipt_t_insert_input!]!) {
+    insert_party_asset_sale_receipt_t(objects: $objects) { returning { receipt_id } }
+  }
+`;
+
+const M_UPDATE_SALE_RECEIPT = `
+  mutation upd_sale_receipt($receipt_id: Int!, $_set: party_asset_sale_receipt_t_set_input = {}) {
+    update_party_asset_sale_receipt_t_by_pk(pk_columns: { receipt_id: $receipt_id }, _set: $_set) { receipt_id }
+  }
+`;
+
+const Q_CLIENT_LOAN_ACCOUNTS = `
+  query client_loan_accounts($client_id: Int!) {
+    fins_account_t(
+      where: { client_id: { _eq: $client_id }, active_flag: { _eq: true } }
+      order_by: [{ fin_ins_t: { ins_name: asc } }, { account_number: asc }]
+    ) { account_id account_number ins_id ins_branch_id fin_ins_t { ins_name } lov_t { value } }
+  }
+`;
+
 // --- Types --------------------------------------------------------------------
 
 interface LovItem { lov_id: number; value: string; field_name?: string; addl_value1?: string | null; }
@@ -354,6 +400,15 @@ interface PaymentRow {
   fin_ins_t?: { ins_name: string } | null; fin_ins_branch_t?: { branch_name: string } | null;
   lov_t?: { value: string } | null; fins_account_t?: { cv_loan_typ: string | null } | null;
 }
+interface SaleReceiptRow {
+  receipt_id: number; receipt_date: string; receipt_mode: "CASH" | "EFT"; amount: number;
+  account_id: number | null; ref_no: string | null; ins_id: number | null; ins_branch_id: number | null;
+  other_account_no: string | null; other_ifsc_code: string | null;
+  other_person_name: string | null; other_person_mobile: string | null;
+  fin_ins_t?: { ins_name: string } | null; fin_ins_branch_t?: { branch_name: string } | null;
+  account_t?: { account_id: number; account_number: string; lov_t?: { value: string } | null } | null;
+}
+interface LoanAccountRow { account_id: number; account_number: string; ins_id: number | null; ins_branch_id: number | null; fin_ins_t?: { ins_name: string } | null; lov_t?: { value: string } | null; }
 
 type ActivePanel = "assets" | "accounts" | "ledger" | "investments" | "stocks" | "direct-upload" | null;
 
@@ -437,6 +492,11 @@ const INVEST_TYPE_LABELS: Record<string, string[]> = {
   FD: ["FD", "Fixed Deposit"],
 };
 
+// Doc requirement tab display name overrides (DB value → display label)
+const DOC_REQ_DISPLAY_NAMES: Record<string, string> = {
+  "List of Loans /OD/CC": "List of Secured Loans",
+};
+
 // --- Toast --------------------------------------------------------------------
 
 type ToastType = "success" | "error" | "warning" | "info";
@@ -497,8 +557,8 @@ function FSelect({ label, value, options, onChange, placeholder = "Select...", d
 
 // --- FInput -------------------------------------------------------------------
 
-function FInput({ label, value, onChange, placeholder = "", type = "text", disabled = false, required = false }: {
-  label: string; value: string; onChange: (v: string) => void;
+function FInput({ label, value, onChange, onBlur, placeholder = "", type = "text", disabled = false, required = false }: {
+  label: string; value: string; onChange: (v: string) => void; onBlur?: () => void;
   placeholder?: string; type?: string; disabled?: boolean; required?: boolean;
 }) {
   return (
@@ -507,7 +567,7 @@ function FInput({ label, value, onChange, placeholder = "", type = "text", disab
         {label}{required && <span className="text-red-500 ml-1">*</span>}
       </label>
       <input
-        type={type} value={value} onChange={e => onChange(e.target.value)}
+        type={type} value={value} onChange={e => onChange(e.target.value)} onBlur={onBlur}
         placeholder={placeholder} disabled={disabled}
         className="px-2.5 py-1.5 text-xs text-slate-800 border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition disabled:bg-slate-50 disabled:text-slate-400"
       />
@@ -598,7 +658,7 @@ export default function RequirementsPage() {
   const [panelMode, setPanelMode] = useState<string>("");
 
   // -- Add requirement modal --
-  const [allDocTypes, setAllDocTypes] = useState<DocReq[]>([]);
+  const [addReqFilteredDocTypes, setAddReqFilteredDocTypes] = useState<DocReq[]>([]);
   const [showAddReqModal, setShowAddReqModal] = useState(false);
   const [addReqBizId, setAddReqBizId] = useState<number | null>(null);
   const [addReqDocId, setAddReqDocId] = useState<number | null>(null);
@@ -625,6 +685,32 @@ export default function RequirementsPage() {
   const [payAccTypeId, setPayAccTypeId] = useState<number | null>(null);
   const [payFile, setPayFile] = useState<File | null>(null);
   const [savingPayment, setSavingPayment] = useState(false);
+
+  // -- Sale Receipt modal (for sold assets) --
+  const [saleReceiptModal, setSaleReceiptModal] = useState(false);
+  const [saleReceiptAssetId, setSaleReceiptAssetId] = useState<number | null>(null);
+  const [saleReceiptAssetName, setSaleReceiptAssetName] = useState("");
+  const [receipts, setReceipts] = useState<SaleReceiptRow[]>([]);
+  const [loadingReceipts, setLoadingReceipts] = useState(false);
+  const [rcpEditId, setRcpEditId] = useState<number | null>(null);
+  const [rcpMode, setRcpMode] = useState<"CASH" | "EFT">("CASH");
+  const [rcpDate, setRcpDate] = useState("");
+  const [rcpAmount, setRcpAmount] = useState("");
+  const [rcpBankId, setRcpBankId] = useState<number | null>(null);
+  const [rcpBranchId, setRcpBranchId] = useState<number | null>(null);
+  const [rcpBranches, setRcpBranches] = useState<Branch[]>([]);
+  const [rcpAccId, setRcpAccId] = useState<number | null>(null);
+  const [rcpRefNo, setRcpRefNo] = useState("");
+  const [rcpIsOther, setRcpIsOther] = useState(false);
+  const [rcpOtherAccNo, setRcpOtherAccNo] = useState("");
+  const [rcpOtherIfsc, setRcpOtherIfsc] = useState("");
+  const [rcpOtherPersonName, setRcpOtherPersonName] = useState("");
+  const [rcpOtherPersonMobile, setRcpOtherPersonMobile] = useState("");
+  const [rcpIfscInfo, setRcpIfscInfo] = useState<{ bank: string; branch: string } | null>(null);
+  const [rcpIfscError, setRcpIfscError] = useState("");
+  const [rcpIfscLoading, setRcpIfscLoading] = useState(false);
+  const [clientLoanAccounts, setClientLoanAccounts] = useState<LoanAccountRow[]>([]);
+  const [savingReceipt, setSavingReceipt] = useState(false);
 
   // -- Data panels --
   const [assets, setAssets] = useState<AssetRow[]>([]);
@@ -716,6 +802,9 @@ export default function RequirementsPage() {
   const [bankAccBranches, setBankAccBranches] = useState<Branch[]>([]);
   const [savingBankAcc, setSavingBankAcc] = useState(false);
   const [bankAccRepayFile, setBankAccRepayFile] = useState<File | null>(null);
+
+  // Ref: if set after saveAsset, open sale receipts for this asset
+  const pendingReceiptsAsset = useRef<{ id: number; name: string } | null>(null);
 
   // -- Branch add modal (IFSC) --
   const [showBranchModal, setShowBranchModal] = useState(false);
@@ -824,10 +913,23 @@ export default function RequirementsPage() {
   useEffect(() => {
     setAddReqDocId(null);
     setAddReqExistingDocIds([]);
+    setAddReqFilteredDocTypes([]);
     if (!addReqBizId) return;
     setAddReqLoadingDocs(true);
-    gql(Q_DOC_REQS, { b_ids: [addReqBizId] })
-      .then(d => setAddReqExistingDocIds((d.party_doc_business_t ?? []).map((r: DocReq) => r.doc_id)))
+    Promise.all([
+      gql(Q_EXISTING_DOC_IDS, { b_id: addReqBizId }),
+      gql(Q_ALL_DOC_TYPE_LOV),
+    ])
+      .then(([existRes, lovRes]) => {
+        setAddReqExistingDocIds((existRes.party_doc_business_t ?? []).map((r: { doc_id: number }) => r.doc_id));
+        // Map common_lov_t rows to DocReq shape (doc_id = lov_id)
+        setAddReqFilteredDocTypes(
+          (lovRes.common_lov_t ?? []).map((l: { lov_id: number; value: string }) => ({
+            doc_id: l.lov_id,
+            lov_t: { lov_id: l.lov_id, value: l.value },
+          }))
+        );
+      })
       .catch(() => {})
       .finally(() => setAddReqLoadingDocs(false));
   }, [addReqBizId]);
@@ -1105,8 +1207,8 @@ export default function RequirementsPage() {
         const norm = normalizeStr(payAccNo);
         const accTypeLabel = allLov.find(l => l.lov_id === payAccTypeId)?.value ?? "";
         const isCvLoanType = accTypeLabel === "CV Loan";
-        // Check for existing account
-        const dupAcc = await gql(Q_DUP_ACCOUNT, { normalized: norm, account_id: payEditId ? -1 : undefined });
+        // Check for existing account (account_id: -1 ensures _neq is never null)
+        const dupAcc = await gql(Q_DUP_ACCOUNT, { normalized: norm, account_id: -1 });
         if ((dupAcc.fins_account_t ?? []).length > 0) {
           loanAccountId = dupAcc.fins_account_t[0].account_id;
         } else {
@@ -1169,6 +1271,141 @@ export default function RequirementsPage() {
       toast(e.message || "Save failed", "error");
     } finally {
       setSavingPayment(false);
+    }
+  }
+
+  // --- Sale Receipts (for sold assets) -------------------------------------
+
+  async function openSaleReceipts(assetId: number, assetName: string) {
+    setSaleReceiptAssetId(assetId);
+    setSaleReceiptAssetName(assetName);
+    setReceipts([]);
+    resetRcpForm();
+    setSaleReceiptModal(true);
+    setLoadingReceipts(true);
+    if (selectedClient && clientLoanAccounts.length === 0) {
+      gql(Q_CLIENT_LOAN_ACCOUNTS, { client_id: selectedClient })
+        .then(d => setClientLoanAccounts(d.fins_account_t ?? []))
+        .catch(() => {});
+    }
+    try {
+      const d = await gql(Q_SALE_RECEIPTS, { asset_id: assetId });
+      setReceipts(d.party_asset_sale_receipt_t ?? []);
+    } catch (e: any) {
+      toast(e.message || "Failed to load receipts", "error");
+    } finally {
+      setLoadingReceipts(false);
+    }
+  }
+
+  function resetRcpForm() {
+    setRcpEditId(null); setRcpMode("CASH"); setRcpDate(""); setRcpAmount("");
+    setRcpBankId(null); setRcpBranchId(null); setRcpBranches([]);
+    setRcpAccId(null); setRcpRefNo("");
+    setRcpIsOther(false); setRcpOtherAccNo(""); setRcpOtherIfsc("");
+    setRcpOtherPersonName(""); setRcpOtherPersonMobile("");
+    setRcpIfscInfo(null); setRcpIfscError(""); setRcpIfscLoading(false);
+  }
+
+  async function lookupRcpIfsc(code: string) {
+    const ifsc = code.trim().toUpperCase();
+    setRcpIfscInfo(null);
+    setRcpIfscError("");
+    if (!ifsc) return;
+    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) {
+      setRcpIfscError("Invalid format — must be 4 letters + 0 + 6 alphanumeric (e.g. SBIN0001234)");
+      return;
+    }
+    setRcpIfscLoading(true);
+    try {
+      const res = await fetch(`/api/ifsc/${ifsc}`);
+      if (res.status === 404) { setRcpIfscError("IFSC code not found"); return; }
+      if (!res.ok) { setRcpIfscError("Lookup failed — check the code and try again"); return; }
+      const data = await res.json();
+      setRcpIfscInfo({ bank: data.BANK ?? "", branch: data.BRANCH ?? "" });
+    } catch {
+      setRcpIfscError("Could not reach IFSC lookup service");
+    } finally {
+      setRcpIfscLoading(false);
+    }
+  }
+
+  function openEditReceipt(row: SaleReceiptRow) {
+    setRcpEditId(row.receipt_id);
+    setRcpMode(row.receipt_mode);
+    setRcpDate(row.receipt_date?.split("T")[0] ?? "");
+    setRcpAmount(String(row.amount));
+    setRcpBankId(row.ins_id);
+    setRcpBranchId(row.ins_branch_id);
+    setRcpRefNo(row.ref_no ?? "");
+    const isOther = !!row.other_account_no;
+    setRcpIsOther(isOther);
+    if (isOther) {
+      setRcpAccId(null);
+      setRcpOtherAccNo(row.other_account_no ?? "");
+      setRcpOtherIfsc(row.other_ifsc_code ?? "");
+      setRcpOtherPersonName(row.other_person_name ?? "");
+      setRcpOtherPersonMobile(row.other_person_mobile ?? "");
+    } else {
+      setRcpAccId(row.account_id);
+      setRcpOtherAccNo(""); setRcpOtherIfsc(""); setRcpOtherPersonName(""); setRcpOtherPersonMobile("");
+    }
+    if (row.ins_id) loadRcpBranches(row.ins_id);
+  }
+
+  async function loadRcpBranches(insId: number) {
+    try {
+      const d = await gql(Q_BRANCHES, { ins_id: insId });
+      setRcpBranches(d.fins_fin_ins_branch_t ?? []);
+    } catch { setRcpBranches([]); }
+  }
+
+  async function saveSaleReceipt() {
+    if (!rcpDate || !rcpAmount || !saleReceiptAssetId) {
+      toast("Date and amount are required", "warning");
+      return;
+    }
+    if (rcpMode === "EFT" && !rcpIsOther && !rcpBankId) {
+      toast("Bank is required for own-account EFT receipts", "warning");
+      return;
+    }
+    if (rcpMode === "EFT" && rcpIsOther && !rcpOtherAccNo.trim()) {
+      toast("Account number is required for other-person receipts", "warning");
+      return;
+    }
+    setSavingReceipt(true);
+    try {
+      const base = {
+        receipt_date: rcpDate,
+        receipt_mode: rcpMode,
+        amount: Number(rcpAmount),
+        ins_id: rcpMode === "EFT" && !rcpIsOther ? rcpBankId : null,
+        ins_branch_id: rcpMode === "EFT" && !rcpIsOther ? rcpBranchId : null,
+        ref_no: rcpRefNo.trim() || null,
+        account_id: rcpMode === "EFT" && !rcpIsOther ? rcpAccId : null,
+        other_account_no: rcpMode === "EFT" && rcpIsOther ? rcpOtherAccNo.trim().toUpperCase() || null : null,
+        other_ifsc_code: rcpMode === "EFT" && rcpIsOther ? rcpOtherIfsc.trim().toUpperCase() || null : null,
+        other_person_name: rcpMode === "EFT" && rcpIsOther ? rcpOtherPersonName.trim() || null : null,
+        other_person_mobile: rcpMode === "EFT" && rcpIsOther ? rcpOtherPersonMobile.trim() || null : null,
+        updated_by: session?.user?.userId ?? null,
+        updated_at: nowTimestamp(),
+      };
+      if (rcpEditId) {
+        await gql(M_UPDATE_SALE_RECEIPT, { receipt_id: rcpEditId, _set: base });
+        toast("Receipt updated", "success");
+      } else {
+        await gql(M_INSERT_SALE_RECEIPT, {
+          objects: [{ ...base, asset_id: saleReceiptAssetId, active_flag: true, created_by: session?.user?.userId ?? null, created_at: nowTimestamp() }],
+        });
+        toast("Receipt saved", "success");
+      }
+      resetRcpForm();
+      const d = await gql(Q_SALE_RECEIPTS, { asset_id: saleReceiptAssetId });
+      setReceipts(d.party_asset_sale_receipt_t ?? []);
+    } catch (e: any) {
+      toast(e.message || "Save failed", "error");
+    } finally {
+      setSavingReceipt(false);
     }
   }
 
@@ -1237,7 +1474,12 @@ export default function RequirementsPage() {
 
       closeAssetModal();
       await refreshCurrentPanel();
+      // If triggered by sold-date blur, open receipts automatically
+      const pending = pendingReceiptsAsset.current;
+      pendingReceiptsAsset.current = null;
+      if (pending) openSaleReceipts(pending.id, pending.name);
     } catch (e: any) {
+      pendingReceiptsAsset.current = null;
       toast(e.message || "Save failed", "error");
     } finally {
       setSavingAsset(false);
@@ -1564,9 +1806,13 @@ export default function RequirementsPage() {
 
   function openAddBankAcc() {
     setBankAccEditId(null); setBankAccInsId(null); setBankAccBranchId(null);
-    setBankAccTypeId(null); setBankAccNum(""); setBankAccEmail(""); setBankAccPwd("");
+    setBankAccNum(""); setBankAccEmail(""); setBankAccPwd("");
     setBankAccOdLimit(""); setBankAccStmtSub(""); setBankAccVehicleNo(""); setBankAccCvLoan(null);
     setBankAccBranches([]); setBankAccRepayFile(null);
+    // Auto-select the single account type for Fastag / Fuel panels
+    const addl1 = ACCOUNT_TYPE_ADDL1_MAP[panelMode];
+    const singleTypes = addl1 ? allLov.filter(l => l.field_name === "Account Type" && l.addl_value1 === addl1) : [];
+    setBankAccTypeId(singleTypes.length === 1 ? singleTypes[0].lov_id : null);
     setBankAccModal(true);
   }
 
@@ -1836,8 +2082,8 @@ export default function RequirementsPage() {
                           }`}
                       >
                         {isActive && loadingPanel
-                          ? <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded-full border-2 border-indigo-400 border-t-transparent animate-spin inline-block" />{d.lov_t.value}</span>
-                          : d.lov_t.value
+                          ? <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded-full border-2 border-indigo-400 border-t-transparent animate-spin inline-block" />{DOC_REQ_DISPLAY_NAMES[d.lov_t.value] ?? d.lov_t.value}</span>
+                          : DOC_REQ_DISPLAY_NAMES[d.lov_t.value] ?? d.lov_t.value
                         }
                       </button>
                     );
@@ -1849,11 +2095,6 @@ export default function RequirementsPage() {
                   setAddReqBizId(null);
                   setAddReqDocId(null);
                   setShowAddReqModal(true);
-                  if (allDocTypes.length === 0) {
-                    gql(Q_ALL_DOC_TYPES)
-                      .then(d => setAllDocTypes(d.party_doc_business_t ?? []))
-                      .catch((e: any) => toast(e.message || "Failed to load document types", "error"));
-                  }
                 }}
                 className="shrink-0 text-[10px] font-semibold text-indigo-600 hover:text-indigo-800 border border-indigo-200 hover:border-indigo-400 px-3 py-1 rounded-lg transition-colors ml-4 my-2"
               >
@@ -1937,6 +2178,9 @@ export default function RequirementsPage() {
                             <div className="flex items-center gap-2">
                               <button onClick={() => openEditAsset(row)} className="text-xs text-indigo-600 hover:text-indigo-800 font-medium">Edit</button>
                               <button onClick={() => openPayments(row.asset_id, row.asset_name)} className="text-xs text-emerald-600 hover:text-emerald-800 font-medium">Payments</button>
+                              {row.sold_date && (
+                                <button onClick={() => openSaleReceipts(row.asset_id, row.asset_name)} className="text-xs text-amber-600 hover:text-amber-800 font-medium">Sale Receipt</button>
+                              )}
                               <button onClick={() => openAttachments("client_asset_t", row.asset_id, "A")} className="text-xs text-gray-500 hover:text-gray-700 font-medium">Attachments</button>
                             </div>
                           </td>
@@ -2240,7 +2484,15 @@ export default function RequirementsPage() {
                 <FInput label="Purchase From Party" value={assetPurchaseFrom} onChange={setAssetPurchaseFrom} placeholder="Seller / dealer name" />
                 <FInput label="Seller GSTN" value={assetGstn} onChange={setAssetGstn} placeholder="e.g. 27AAAAA0000A1Z5" />
               </div>
-              <FInput label="Sold Date (if sold)" value={assetSoldDate} onChange={setAssetSoldDate} type="date" />
+              <FInput
+                label="Sold Date (if sold)" value={assetSoldDate} onChange={setAssetSoldDate} type="date"
+                onBlur={() => {
+                  if (!assetSoldDate || !/^\d{4}-\d{2}-\d{2}$/.test(assetSoldDate)) return;
+                  if (!assetEditId) return; // new asset — let user save manually
+                  pendingReceiptsAsset.current = { id: assetEditId, name: assetName };
+                  saveAsset();
+                }}
+              />
               <div className="flex gap-3 pt-2">
                 <button onClick={closeAssetModal} className="flex-1 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50 transition-colors">Cancel</button>
                 <button onClick={saveAsset} disabled={savingAsset} className="flex-1 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50">
@@ -2527,7 +2779,14 @@ export default function RequirementsPage() {
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-4">
-                <FSelect label="Account Type" value={bankAccTypeId} options={accTypeOptions} onChange={v => setBankAccTypeId(v as number | null)} required />
+                {accTypeOptions.length > 1 ? (
+                  <FSelect label="Account Type" value={bankAccTypeId} options={accTypeOptions} onChange={v => setBankAccTypeId(v as number | null)} required />
+                ) : (
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Account Type</label>
+                    <div className="px-2.5 py-1.5 text-xs text-slate-600 border border-slate-100 rounded-lg bg-slate-50">{accTypeOptions[0]?.label ?? "—"}</div>
+                  </div>
+                )}
                 <FInput label="Account Number" value={bankAccNum} onChange={setBankAccNum} placeholder="e.g. 123456789012" required />
               </div>
               {showCvLoan && (
@@ -2599,7 +2858,8 @@ export default function RequirementsPage() {
         </div>
       </Modal>
 
-      {/* -- Add Requirement Modal -- */}      <Modal open={showAddReqModal} onClose={() => setShowAddReqModal(false)} title="Add Document Requirement" size="sm">
+      {/* -- Add Requirement Modal -- */}
+      <Modal open={showAddReqModal} onClose={() => setShowAddReqModal(false)} title="Add Document Requirement" size="md">
         <div className="space-y-4">
           <FSelect
             label="Business Type"
@@ -2611,18 +2871,176 @@ export default function RequirementsPage() {
           <FSelect
             label="Document Type"
             value={addReqDocId}
-            options={allDocTypes.filter(d => !addReqExistingDocIds.includes(d.doc_id)).map(d => ({ label: d.lov_t.value, value: d.doc_id }))}
+            options={addReqFilteredDocTypes.filter(d => !addReqExistingDocIds.includes(d.doc_id)).map(d => ({ label: d.lov_t.value, value: d.doc_id }))}
             onChange={v => setAddReqDocId(v as number | null)}
-            placeholder={!addReqBizId ? "Select a business type first..." : addReqLoadingDocs ? "Loading..." : "Select a document type..."}
+            placeholder={!addReqBizId ? "Select a business type first..." : addReqLoadingDocs ? "Loading..." : addReqFilteredDocTypes.filter(d => !addReqExistingDocIds.includes(d.doc_id)).length === 0 ? "No more types available" : "Select a document type..."}
             disabled={!addReqBizId || addReqLoadingDocs}
           />
-          {allDocTypes.length === 0 && (
-            <p className="text-xs text-gray-400">No document types configured yet. Add LOV entries under the relevant field first.</p>
-          )}
           <div className="flex gap-3 pt-1">
             <button onClick={() => setShowAddReqModal(false)} className="flex-1 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50">Cancel</button>
             <button onClick={addDocReq} disabled={addReqSaving || !addReqBizId || !addReqDocId} className="flex-1 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 disabled:opacity-50">
               {addReqSaving ? "Saving..." : "Add Requirement"}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* -- Sale Receipt Modal (for sold assets) -- */}
+      <Modal open={saleReceiptModal} onClose={() => { setSaleReceiptModal(false); resetRcpForm(); }} title={`Sale Receipts — ${saleReceiptAssetName}`} size="xl">
+        <div className="space-y-5">
+          {/* Receipt history */}
+          <div>
+            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Receipt History</p>
+            {loadingReceipts ? (
+              <p className="text-sm text-gray-400 py-4 text-center animate-pulse">Loading...</p>
+            ) : receipts.length === 0 ? (
+              <p className="text-sm text-gray-400 text-center py-4">No receipts recorded yet</p>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-gray-100">
+                <table className="w-full text-xs">
+                  <thead className="bg-gray-50">
+                    <tr>
+                      {["Date", "Mode", "Amount", "Bank", "Branch", "Account / Ref", ""].map(h => (
+                        <th key={h} className="px-3 py-2 text-left font-semibold text-gray-500 uppercase tracking-wide">{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-50">
+                    {receipts.map(r => (
+                      <tr key={r.receipt_id} className="hover:bg-gray-50">
+                        <td className="px-3 py-2 text-gray-700">{fmtDate(r.receipt_date)}</td>
+                        <td className="px-3 py-2">
+                          <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-semibold ${r.receipt_mode === "CASH" ? "bg-emerald-100 text-emerald-700" : "bg-blue-100 text-blue-700"}`}>
+                            {r.receipt_mode}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-right font-semibold text-gray-800">{fmtAmt(r.amount)}</td>
+                        <td className="px-3 py-2 text-gray-600">{r.fin_ins_t?.ins_name ?? "—"}</td>
+                        <td className="px-3 py-2 text-gray-600">{r.fin_ins_branch_t?.branch_name ?? "—"}</td>
+                        <td className="px-3 py-2 font-mono text-gray-700">
+                          {r.account_t
+                            ? <span>{r.account_t.lov_t?.value ?? ""} · {r.account_t.account_number}</span>
+                            : r.other_account_no
+                              ? <span>{r.other_account_no}{r.other_person_name && <span className="text-gray-400 ml-1">({r.other_person_name})</span>}</span>
+                              : "—"}
+                          {r.ref_no && <span className="text-gray-400 ml-1">/ {r.ref_no}</span>}
+                        </td>
+                        <td className="px-3 py-2">
+                          <button onClick={() => openEditReceipt(r)} className="text-indigo-600 hover:text-indigo-800 font-medium">Edit</button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Add / Edit receipt form */}
+          <div className="border-t border-gray-100 pt-4">
+            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">{rcpEditId ? "Edit Receipt" : "Add Receipt"}</p>
+            <div className="space-y-3">
+              {/* Mode selector */}
+              <div className="flex items-center gap-4">
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Receipt Mode *</p>
+                {(["CASH", "EFT"] as const).map(m => (
+                  <label key={m} className={`flex items-center gap-1.5 cursor-pointer px-4 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                    rcpMode === m ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-gray-600 border-gray-200 hover:border-indigo-300"
+                  }`}>
+                    <input type="radio" className="sr-only" checked={rcpMode === m} onChange={() => {
+                      setRcpMode(m);
+                      if (m === "CASH") { setRcpBankId(null); setRcpBranchId(null); setRcpBranches([]); setRcpAccId(null); setRcpIsOther(false); setRcpOtherAccNo(""); setRcpOtherIfsc(""); setRcpOtherPersonName(""); setRcpOtherPersonMobile(""); }
+                    }} />
+                    {m}
+                  </label>
+                ))}
+              </div>
+
+              {/* Date + Amount */}
+              <div className="grid grid-cols-2 gap-3">
+                <FInput label="Receipt Date" value={rcpDate} onChange={setRcpDate} type="date" required />
+                <FInput label="Amount (Rs.)" value={rcpAmount} onChange={setRcpAmount} type="number" placeholder="0.00" required />
+              </div>
+
+              {/* EFT fields */}
+              {rcpMode === "EFT" && (
+                <>
+                  {/* Own account vs other person toggle */}
+                  <div className="flex items-center gap-3">
+                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Received In</p>
+                    {([{ label: "Own Account", val: false }, { label: "Other Person's Account", val: true }] as const).map(opt => (
+                      <label key={String(opt.val)} className={`flex items-center gap-1.5 cursor-pointer px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                        rcpIsOther === opt.val ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-gray-600 border-gray-200 hover:border-indigo-300"
+                      }`}>
+                        <input type="radio" className="sr-only" checked={rcpIsOther === opt.val} onChange={() => {
+                          setRcpIsOther(opt.val);
+                          setRcpAccId(null); setRcpBankId(null); setRcpBranchId(null); setRcpBranches([]);
+                          setRcpOtherAccNo(""); setRcpOtherIfsc(""); setRcpOtherPersonName(""); setRcpOtherPersonMobile("");
+                        }} />
+                        {opt.label}
+                      </label>
+                    ))}
+                  </div>
+
+                  {!rcpIsOther ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-3">
+                        <FSelect
+                          label="Bank Name" value={rcpBankId}
+                          options={finInsts.map(i => ({ label: i.ins_name, value: i.ins_id }))}
+                          onChange={v => { setRcpBankId(v as number | null); setRcpBranchId(null); setRcpAccId(null); if (v) loadRcpBranches(Number(v)); }}
+                          required
+                        />
+                        <FSelect
+                          label="Branch" value={rcpBranchId}
+                          options={rcpBranches.map(b => ({ label: b.branch_name, value: b.ins_branch_id }))}
+                          onChange={v => { setRcpBranchId(v as number | null); setRcpAccId(null); }}
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <FSelect
+                          label="Account No (Received In)"
+                          value={rcpAccId}
+                          options={clientLoanAccounts
+                            .filter(a =>
+                              (!rcpBankId || a.ins_id === rcpBankId) &&
+                              (!rcpBranchId || a.ins_branch_id === rcpBranchId)
+                            )
+                            .map(a => ({
+                              label: `${a.lov_t?.value ?? ""} · ${a.account_number}`,
+                              value: a.account_id,
+                            }))}
+                          onChange={v => setRcpAccId(v as number | null)}
+                          placeholder={!rcpBankId ? "Select a bank first..." : "Select account..."}
+                          disabled={!rcpBankId}
+                        />
+                        <FInput label="Ref / UTR No" value={rcpRefNo} onChange={setRcpRefNo} placeholder="Transaction reference" />
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 gap-3">
+                        <FInput label="Account No" value={rcpOtherAccNo} onChange={setRcpOtherAccNo} placeholder="Other person's account number" required />
+                        <FInput label="IFSC Code" value={rcpOtherIfsc} onChange={v => setRcpOtherIfsc(v.toUpperCase())} placeholder="e.g. SBIN0001234" />
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <FInput label="Person Name" value={rcpOtherPersonName} onChange={setRcpOtherPersonName} placeholder="Account holder name" />
+                        <FInput label="Mobile No" value={rcpOtherPersonMobile} onChange={setRcpOtherPersonMobile} placeholder="Mobile number" />
+                      </div>
+                      <FInput label="Ref / UTR No" value={rcpRefNo} onChange={setRcpRefNo} placeholder="Transaction reference" />
+                    </>
+                  )}
+
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="flex gap-3 pt-1">
+            {rcpEditId && <button onClick={resetRcpForm} className="py-2 px-4 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50">Clear</button>}
+            <button onClick={() => { setSaleReceiptModal(false); resetRcpForm(); }} className="flex-1 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50">Close</button>
+            <button onClick={saveSaleReceipt} disabled={savingReceipt} className="flex-1 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 disabled:opacity-50">
+              {savingReceipt ? "Saving..." : rcpEditId ? "Update Receipt" : "Save Receipt"}
             </button>
           </div>
         </div>

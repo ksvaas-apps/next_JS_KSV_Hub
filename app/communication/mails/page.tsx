@@ -1416,7 +1416,8 @@ export default function MailsPage() {
               period: taskPeriod || null,
               created_by: currentUserId,
               last_updated_by: currentUserId,
-              creation_date: nowTimestamp()
+              creation_date: nowTimestamp(),
+              last_updated_date: nowTimestamp()
             }]
           });
 
@@ -2048,7 +2049,8 @@ export default function MailsPage() {
                 period: taskPeriod || null,
                 created_by: currentUserId,
                 last_updated_by: currentUserId,
-                creation_date: nowTimestamp()
+                creation_date: nowTimestamp(),
+                last_updated_date: nowTimestamp()
               }
             ]
           });

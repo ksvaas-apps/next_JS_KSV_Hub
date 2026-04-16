@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { decrypt, encrypt } from "@/app/lib/crypto";
@@ -421,6 +421,13 @@ export default function ClientManagementPage() {
   const [kpAgeWarningDialog, setKpAgeWarningDialog]       = useState(false);
   const [kpAgeWarningLoading, setKpAgeWarningLoading]     = useState(false);
   const [kpDobAgeWarn, setKpDobAgeWarn]                   = useState<number | null>(null); // age when < 18, else null
+  const [kpMissingFieldsDialog, setKpMissingFieldsDialog] = useState(false);
+  const [kpMissingFields, setKpMissingFields]             = useState<string[]>([]);
+  const [kpForceFullForm, setKpForceFullForm]             = useState(false);
+
+  // GST Filing service prompt
+  const [gstServicePromptDialog, setGstServicePromptDialog] = useState(false);
+  const [gstServicePromptLoading, setGstServicePromptLoading] = useState(false);
 
   // KP dialog tabs + file uploads
   const [kpDialogTab, setKpDialogTab]             = useState<"personal" | "pan" | "finance" | "address" | "contacts">("personal");
@@ -803,9 +810,12 @@ export default function ClientManagementPage() {
     if (!clientForm.group_id)          errs.group_id = "Required";
     if (!clientForm.date_of_birth)     errs.date_of_birth = "Required";
     if (!clientForm.contact_no.trim()) errs.contact_no = "Required";
+    else if (!/^\d{10}$/.test(clientForm.contact_no.trim())) errs.contact_no = "Must be 10 digits";
     if (Object.keys(errs).length) { setClientErrors(errs); return; }
     setClientErrors({}); setClientSaving(true); setClientSaveErr(null);
     try {
+      const userId = session?.user?.userId ?? null;
+      const now = nowTimestamp();
       const obj = {
         legal_name:    clientForm.legal_name.trim(),
         trade_name:    clientForm.trade_name.trim() || null,
@@ -814,6 +824,8 @@ export default function ClientManagementPage() {
         date_of_birth: clientForm.date_of_birth || null,
         group_id:      clientForm.group_id ? parseInt(clientForm.group_id) : null,
         org_type_id:   parseInt(clientForm.org_type_id),
+        last_updated_by:   userId,
+        last_updated_date: now,
       };
       if (clientId === 0) {
         const data = await gql(`
@@ -825,7 +837,7 @@ export default function ClientManagementPage() {
               }
             }
           }
-        `, { objects: [obj] });
+        `, { objects: [{ ...obj, created_by: userId, creation_date: now }] });
         const saved: Client = data.insert_party_client_t.returning[0];
         setClientId(saved.client_id);
         setSelectedClient(saved);
@@ -945,6 +957,7 @@ export default function ClientManagementPage() {
     setKpExistingContactId(null);
     setKpSameAdrs(false);
     setKpMasterId(null); setKpMasterLookup(null); setKpLookupDone(false); setKpLookupSearched(false); setKpLookupErr(null); setKpAlreadyLinked(false); setKpDobAgeWarn(null);
+    setKpForceFullForm(false);
     setKpDialog(true);
   };
   const openKpEdit = (kp: KeyPerson) => {
@@ -983,6 +996,7 @@ export default function ClientManagementPage() {
     setKpPanDocFile(null); setKpAadhaarDocFile(null); setKpAddrProofFile(null);
     setKpPhotoCheck(null); setKpPanCheck(null); setKpAadhaarCheck(null); setKpAddrCheck(null);
     setKpUploadMsg(""); resetKpOtpState();
+    setKpForceFullForm(false);
     // If editing and KP already has a name, treat as pre-verified
     if (kp.pan_name) { setKpPanApiName(kp.pan_name); setKpPanVerified(true); }
     // Pre-populate existing attachments
@@ -1016,6 +1030,16 @@ export default function ClientManagementPage() {
     if (!clientId) return;
     const userId = session?.user?.userId ?? null;
     const now = nowTimestamp();
+
+    // Format validations — safety net for all save paths (Save Anyway, age warning, share warning)
+    const _fmtAadhar = String(kpForm.aadhar ?? "").trim();
+    if (_fmtAadhar && !/^\d{12}$/.test(_fmtAadhar)) { setKpSaveErr("Aadhaar No must be exactly 12 digits."); setKpDialogTab("personal"); return; }
+    const _fmtPan = String(kpForm.pan ?? "").trim();
+    if (_fmtPan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(_fmtPan)) { setKpSaveErr("PAN Number must be in format ABCDE1234F (e.g. ABCDE1234F)."); setKpDialogTab("pan"); return; }
+    const _fmtEmail = String(kpForm.ct_email ?? "").trim();
+    if (_fmtEmail && !/^\S+@\S+\.\S+$/.test(_fmtEmail)) { setKpSaveErr("Invalid email format."); setKpDialogTab("contacts"); return; }
+    const _fmtCtNo = String(kpForm.ct_no ?? "").trim();
+    if (_fmtCtNo && !/^\d{10}$/.test(_fmtCtNo)) { setKpSaveErr("Mobile number must be exactly 10 digits."); setKpDialogTab("contacts"); return; }
 
     // File requirements — only for brand-new person (not when linking existing master)
     if (editingKpId === null && !kpMasterId) {
@@ -1117,13 +1141,13 @@ export default function ClientManagementPage() {
             mutation($aid: Int!, $set: common_location_t_set_input!) {
               update_common_location_t(where: { address_id: { _eq: $aid } }, _set: $set) { affected_rows }
             }
-          `, { aid: parseInt(kpForm.kp_add_id), set: addObj }).catch(() => {});
+          `, { aid: parseInt(kpForm.kp_add_id), set: { ...addObj, last_updated_by: userId, last_updated_date: now } }).catch(() => {});
         } else {
           await gql(`
             mutation($objects: [common_location_t_insert_input!]!) {
               insert_common_location_t(objects: $objects) { affected_rows }
             }
-          `, { objects: [{ ...addObj, ref_table: "kp_master_t", ref_id: resolvedMasterId, created_by: userId, creation_date: now }] }).catch(() => {});
+          `, { objects: [{ ...addObj, ref_table: "kp_master_t", ref_id: resolvedMasterId, created_by: userId, creation_date: now, last_updated_by: userId, last_updated_date: now }] }).catch(() => {});
         }
       }
 
@@ -1144,6 +1168,17 @@ export default function ClientManagementPage() {
       if (kpAddrProofFile) { setKpUploadMsg("Uploading address proof…");    await uploadKpFile(kpAddrProofFile, "AddressProof",_getHash(kpAddrCheck));    }
 
       if (kpAddAsContact) {
+        // Clear existing primary flags before applying new primary status
+        if (kpContactIsPrimary) {
+          await gql(`
+            mutation($ref_id: Int!) {
+              update_common_contact_t(
+                where: { ref_id: { _eq: $ref_id }, ref_table: { _eq: "client_t" }, primary_flag: { _eq: true } }
+                _set: { primary_flag: false }
+              ) { affected_rows }
+            }
+          `, { ref_id: clientId });
+        }
         if (kpExistingContactId) {
           await gql(`
             mutation($id: Int!, $set: common_contact_t_set_input!) {
@@ -1189,6 +1224,7 @@ export default function ClientManagementPage() {
 
       await loadKeyPersons(clientId);
       setKpDialog(false);
+      setKpMissingFields([]); setKpForceFullForm(false);
       setKpSaved(true);
       setTimeout(() => setKpSaved(false), 3000);
     } catch (err: any) { setKpSaveErr(err.message ?? "Save failed"); }
@@ -1206,7 +1242,7 @@ export default function ClientManagementPage() {
     if (!String(kpForm.father_name   ?? "").trim()) _missing.push("Father's Name");
     if (!kpForm.dob)                                _missing.push("Date of Birth");
     if (!kpForm.gender)                              _missing.push("Gender");
-    if (!kpForm.desiganation)                        _missing.push("Designation");
+    if (!isIndividual && !kpForm.desiganation)        _missing.push("Designation");
     if (!String(kpForm.aadhar        ?? "").trim()) _missing.push("Aadhaar No");
     // PAN
     if (!String(kpForm.pan           ?? "").trim()) _missing.push("PAN Number");
@@ -1215,6 +1251,7 @@ export default function ClientManagementPage() {
       if (!String(kpForm.sharing_ratio        ?? "").trim()) _missing.push("Sharing Ratio");
       if (!String(kpForm.capital_contribution ?? "").trim()) _missing.push("Capital Contribution");
     }
+    // Address — all except address_line_1 and address_line_2 (hard-required even on edit)
     // Address — all except address_line_1 and address_line_2
     if (!String(kpForm.pincode       ?? "").trim()) _missing.push("Pincode");
     if (!String(kpForm.state         ?? "").trim()) _missing.push("State");
@@ -1223,19 +1260,61 @@ export default function ClientManagementPage() {
     if (!String(kpForm.area_locality ?? "").trim()) _missing.push("Area / Locality");
     if (!String(kpForm.door_no       ?? "").trim()) _missing.push("Door No / Flat No");
     if (!String(kpForm.street        ?? "").trim()) _missing.push("Street");
+
+    const _personal = ["Full Name", "Father's Name", "Date of Birth", "Gender", "Designation", "Aadhaar No"];
+    const _pan      = ["PAN Number"];
+    const _finance  = ["Sharing Ratio", "Capital Contribution"];
+
+    const _navigateToFirstMissingTab = (list: string[]) => {
+      if      (list.some(f => _personal.includes(f))) setKpDialogTab("personal");
+      else if (list.some(f => _pan.includes(f)))      setKpDialogTab("pan");
+      else if (list.some(f => _finance.includes(f)))  setKpDialogTab("finance");
+      else                                             setKpDialogTab("address");
+    };
+
     if (_missing.length > 0) {
+      if (editingKpId !== null || kpMasterId !== null) {
+        // Existing / linked KP — offer choice: fill in fields or save anyway
+        setKpSaveErr(null);
+        setKpMissingFields(_missing);
+        setKpMissingFieldsDialog(true);
+        _navigateToFirstMissingTab(_missing);
+        return;
+      }
+      // New KP — hard block
       setKpSaveErr("Required: " + _missing.join(", "));
-      // Navigate to the first tab with a missing field
-      const _personal  = ["Full Name", "Father's Name", "Date of Birth", "Gender", "Designation", "Aadhaar No"];
-      const _pan       = ["PAN Number"];
-      const _finance   = ["Sharing Ratio", "Capital Contribution"];
-      if      (_missing.some(f => _personal.includes(f)))  setKpDialogTab("personal");
-      else if (_missing.some(f => _pan.includes(f)))       setKpDialogTab("pan");
-      else if (_missing.some(f => _finance.includes(f)))   setKpDialogTab("finance");
-      else                                                  setKpDialogTab("address");
+      _navigateToFirstMissingTab(_missing);
       return;
     }
 
+    // Aadhaar format validation (12 digits)
+    const cleanAadharVal = String(kpForm.aadhar ?? "").trim();
+    if (cleanAadharVal && !/^\d{12}$/.test(cleanAadharVal)) {
+      setKpSaveErr("Aadhaar No must be exactly 12 digits.");
+      setKpDialogTab("personal");
+      return;
+    }
+    // Email format validation
+    const cleanEmailVal = String(kpForm.ct_email ?? "").trim();
+    if (cleanEmailVal && !/^\S+@\S+\.\S+$/.test(cleanEmailVal)) {
+      setKpSaveErr("Invalid email format.");
+      setKpDialogTab("contacts");
+      return;
+    }
+    // PAN format validation
+    const cleanPanVal = String(kpForm.pan ?? "").trim();
+    if (cleanPanVal && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanPanVal)) {
+      setKpSaveErr("PAN Number must be in format ABCDE1234F.");
+      setKpDialogTab("pan");
+      return;
+    }
+    // Mobile number validation
+    const cleanCtNoVal = String(kpForm.ct_no ?? "").trim();
+    if (cleanCtNoVal && !/^\d{10}$/.test(cleanCtNoVal)) {
+      setKpSaveErr("Mobile number must be exactly 10 digits.");
+      setKpDialogTab("contacts");
+      return;
+    }
     // Duplicate guard — block if PAN or Aadhaar already belongs to an existing KP of this client
     if (editingKpId === null) {
       const cleanPan    = kpForm.pan.trim().toUpperCase();
@@ -1670,7 +1749,7 @@ export default function ClientManagementPage() {
   };
   const openAddressEdit = (a: Address) => {
     setEditingAddressId(a.address_id);
-    const wasRental = !!(a.rent_amount || a.name);
+    const wasRental = !!(a.rent_amount !== null || a.name);
     setAddrWasRental(wasRental);
     setAddressForm({
       address_type_id: a.address_type_id?.toString() ?? "",
@@ -1709,9 +1788,9 @@ export default function ClientManagementPage() {
     if (!addressForm.street.trim()) addrErrs.push("Street is required");
     if (!addressForm.door_no.trim()) addrErrs.push("Door Number is required");
     if (addrErrs.length > 0) { setAddressSaveErr(addrErrs.join("; ")); return; }
-    // Rental agreement mandatory on update if first time marking as rental
-    if (editingAddressId !== null && addressForm.is_rental && !addrWasRental && !addrRentalAgreementFile) {
-      setAddressSaveErr("Rental Agreement is required when marking an address as rental for the first time.");
+    // Rental agreement mandatory: always for new rental addresses, or when first time marking existing as rental
+    if (addressForm.is_rental && !addrRentalAgreementFile && (editingAddressId === null || !addrWasRental)) {
+      setAddressSaveErr("Rental Agreement is required for rental addresses.");
       return;
     }
     setAddressSaving(true); setAddressSaveErr(null);
@@ -1830,11 +1909,15 @@ export default function ClientManagementPage() {
     const noticeFileHash: string | null = (typeof _noticeCheck === 'object' && _noticeCheck !== null) ? _noticeCheck.hash : null;
         setNoticeSaving(true); setNoticeSaveErr(null);
     try {
+      const userId = session?.user?.userId ?? null;
+      const now = nowTimestamp();
       const obj = {
-        client_id:      clientId,
-        notice_from_id: noticeForm.notice_from_id ? parseInt(noticeForm.notice_from_id) : null,
-        status_id:      noticeForm.status_id ? parseInt(noticeForm.status_id) : null,
-        description:    noticeForm.description.trim() || null,
+        client_id:         clientId,
+        notice_from_id:    noticeForm.notice_from_id ? parseInt(noticeForm.notice_from_id) : null,
+        status_id:         noticeForm.status_id ? parseInt(noticeForm.status_id) : null,
+        description:       noticeForm.description.trim() || null,
+        last_updated_by:   userId,
+        last_updated_date: now,
       };
       let savedNoticeId: number | null = editingNoticeId;
       if (editingNoticeId === null) {
@@ -1842,7 +1925,7 @@ export default function ClientManagementPage() {
           mutation($objects: [common_notice_t_insert_input!]!) {
             insert_common_notice_t(objects: $objects) { returning { notice_id } }
           }
-        `, { objects: [obj] });
+        `, { objects: [{ ...obj, created_by: userId, creation_date: now }] });
         savedNoticeId = result.insert_common_notice_t.returning[0]?.notice_id ?? null;
       } else {
         await gql(`
@@ -1901,19 +1984,30 @@ export default function ClientManagementPage() {
       if (_regNoRule && !_regNoRule.pattern.test(regForm.reg_no.trim().toUpperCase())) {
         throw new Error(`Invalid ${_regTypeLabel} number format. Expected: ${_regNoRule.hint}`);
       }
+      // Duplicate reg_no check: same reg type + same reg number for this client
+      const _dupReg = registrations.find(r =>
+        r.reg_typ_id !== editingRegId &&
+        r.reg_type_lov_id === parseInt(regForm.reg_type_lov_id) &&
+        r.reg_no.toUpperCase() === regForm.reg_no.trim().toUpperCase()
+      );
+      if (_dupReg) throw new Error(`A ${_regTypeLabel} registration with this number already exists for this client.`);
       if (editingRegId === null && !regProofFile) throw new Error("Proof document is required for new registrations");
 
       // Use pre-computed hash from file-select check
       const _regCheck = regFileCheck;
       const regProofHash: string | null = (typeof _regCheck === 'object' && _regCheck !== null) ? _regCheck.hash : null;
+      const userId = session?.user?.userId ?? null;
+      const now = nowTimestamp();
       const obj = {
-        client_id:       clientId,
-        reg_type_lov_id: regForm.reg_type_lov_id ? parseInt(regForm.reg_type_lov_id) : null,
-        reg_no:          regForm.reg_no.trim().toUpperCase(),
-        reg_date:        regForm.reg_date || null,
-        start_date:      regForm.start_date || null,
-        end_date:        regForm.end_date || null,
-        active_flag:     regForm.active_flag,
+        client_id:         clientId,
+        reg_type_lov_id:   regForm.reg_type_lov_id ? parseInt(regForm.reg_type_lov_id) : null,
+        reg_no:            regForm.reg_no.trim().toUpperCase(),
+        reg_date:          regForm.reg_date || null,
+        start_date:        regForm.start_date || null,
+        end_date:          regForm.end_date || null,
+        active_flag:       regForm.active_flag,
+        last_updated_by:   userId,
+        last_updated_date: now,
       };
 
       let savedRegId: number | null = editingRegId;
@@ -1922,7 +2016,7 @@ export default function ClientManagementPage() {
           mutation($objects: [party_reg_typ_t_insert_input!]!) {
             insert_party_reg_typ_t(objects: $objects) { returning { reg_typ_id } }
           }
-        `, { objects: [obj] });
+        `, { objects: [{ ...obj, created_by: userId, creation_date: now }] });
         savedRegId = result.insert_party_reg_typ_t.returning[0]?.reg_typ_id ?? null;
       } else {
         await gql(`
@@ -1962,10 +2056,53 @@ export default function ClientManagementPage() {
       }
 
       setRegDialog(false);
-      setRegSaved(true);
-      setTimeout(() => setRegSaved(false), 3000);
+
+      // Prompt to add GST Filing service when a new GST registration is saved
+      const isGstReg = _regTypeLabel.toLowerCase().includes("gst");
+      const gstFilingLov = lovServices.find(s => s.label.toLowerCase().includes("gst filing"));
+      const alreadyHasGstFiling = services.some(s => s.service_lov_id === Number(gstFilingLov?.value));
+      if (editingRegId === null && isGstReg && gstFilingLov && !alreadyHasGstFiling) {
+        setGstServicePromptDialog(true);
+      } else {
+        setRegSaved(true);
+        setTimeout(() => setRegSaved(false), 3000);
+      }
     } catch (err: any) { setRegSaveErr(err.message ?? "Save failed"); }
     finally { setRegSaving(false); }
+  };
+
+  // GST Filing service prompt handler
+  const handleGstServicePromptYes = async () => {
+    if (!clientId) return;
+    setGstServicePromptLoading(true);
+    try {
+      const userId = session?.user?.userId ?? null;
+      const now = nowTimestamp();
+      const gstFilingLov = lovServices.find(s => s.label.toLowerCase().includes("gst filing"));
+      if (gstFilingLov) {
+        await gql(
+          `mutation($objects: [party_sub_services_t_insert_input!]!) {
+            insert_party_sub_services_t(objects: $objects) { affected_rows }
+          }`,
+          { objects: [{
+            client_id:         clientId,
+            service_lov_id:    gstFilingLov.value,
+            start_date:        null,
+            end_date:          null,
+            active_flag:       true,
+            created_by:        userId,
+            creation_date:     now,
+            last_updated_by:   userId,
+            last_updated_date: now,
+          }] }
+        );
+        await loadServices(clientId);
+      }
+    } catch { /* ignore - registration was already saved */ }
+    finally { setGstServicePromptLoading(false); }
+    setGstServicePromptDialog(false);
+    setRegSaved(true);
+    setTimeout(() => setRegSaved(false), 3000);
   };
 
   // â”€â”€ Filtered client list â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -1981,7 +2118,6 @@ export default function ClientManagementPage() {
 
   const isEditing = clientId > 0 && !viewMode;
   const isViewing = clientId > 0 && viewMode;
-  const showForm  = clientId >= 0; // always show form (0 = new)
 
   // â”€â”€ Loading / error screens â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   if (lovLoading) return (
@@ -2152,7 +2288,7 @@ export default function ClientManagementPage() {
 
               {/* â”€â”€ Tabs â”€â”€ */}
               <div className="flex border-b border-slate-100 overflow-x-auto">
-                {(["basic", "keypersons", "contacts", "services", "addresses", "registrations", "notices"] as Tab[]).map(tab => {
+                {(["basic", "keypersons", "registrations", "services", "addresses", "contacts", "notices"] as Tab[]).map(tab => {
                   const tabLabels: Record<Tab, string> = {
                     basic: "Basic Info",
                     keypersons: "Key Persons",
@@ -3135,14 +3271,14 @@ export default function ClientManagementPage() {
                   {/* Rental Agreement */}
                   <div>
                     <KpFileInput
-                      label={`Rental Agreement${editingAddressId !== null && !addrWasRental ? " *" : ""}`}
-                      hint={editingAddressId !== null && !addrWasRental
+                      label={`Rental Agreement${(editingAddressId === null || !addrWasRental) ? " *" : ""}`}
+                      hint={(editingAddressId === null || !addrWasRental)
                         ? "Required – attach signed rental agreement"
                         : "Rental agreement / lease deed"}
                       file={addrRentalAgreementFile}
                       onChange={setAddrRentalAgreementFile} />
-                    {editingAddressId !== null && !addrWasRental && !addrRentalAgreementFile && (
-                      <p className="text-[10px] text-amber-600 mt-1">Rental agreement is required when marking an address as rental.</p>
+                    {(editingAddressId === null || !addrWasRental) && !addrRentalAgreementFile && (
+                      <p className="text-[10px] text-amber-600 mt-1">Rental agreement is required for rental addresses.</p>
                     )}
                   </div>
                 </div>
@@ -3278,7 +3414,7 @@ export default function ClientManagementPage() {
                 onChange={e => setNoticeForm(f => ({ ...f, description: e.target.value }))}
                 rows={3}
                 placeholder="Notice description…"
-                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 resize-none"
+                className="w-full px-3 py-2 text-xs text-slate-800 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 resize-none"
               />
             </FField>
             <FField label={editingNoticeId ? "Replace Document" : "Attach Document"} span={2}>
@@ -3379,9 +3515,9 @@ export default function ClientManagementPage() {
         // ── Lookup step (new KP, before deciding new/existing) ────────────────
         const isLookupStep = !editingKpId && !kpLookupDone;
         // ── Linked-existing step (new KP, existing master found/chosen) ───────
-        const isLinkedStep = !editingKpId && kpLookupDone && !!kpMasterId;
+        const isLinkedStep = !editingKpId && kpLookupDone && !!kpMasterId && !kpForceFullForm;
         // ── Full-form step (new brand-new person, or editing existing) ────────
-        const isFullForm   = editingKpId !== null || (kpLookupDone && !kpMasterId);
+        const isFullForm   = editingKpId !== null || (kpLookupDone && !kpMasterId) || kpForceFullForm;
 
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
@@ -3415,7 +3551,7 @@ export default function ClientManagementPage() {
                       Back
                     </button>
                   )}
-                  <button onClick={() => setKpDialog(false)} className="text-slate-400 hover:text-slate-600 transition">
+                  <button onClick={() => { setKpDialog(false); setKpMissingFields([]); setKpForceFullForm(false); }} className="text-slate-400 hover:text-slate-600 transition">
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
                     </svg>
@@ -3669,6 +3805,30 @@ export default function ClientManagementPage() {
                       </div>
                     )}
 
+                    {/* Missing fields banner — shows after "Fill In Now" is clicked */}
+                    {kpMissingFields.length > 0 && (() => {
+                      const _tabFields: Record<string, string[]> = {
+                        personal: ["Full Name", "Father's Name", "Date of Birth", "Gender", "Designation", "Aadhaar No"],
+                        pan:      ["PAN Number"],
+                        finance:  ["Sharing Ratio", "Capital Contribution"],
+                        address:  ["Pincode", "State", "District", "Taluk / City", "Area / Locality", "Door No / Flat No", "Street"],
+                        contacts: [],
+                      };
+                      const tabMissing = kpMissingFields.filter(f => (_tabFields[kpDialogTab] ?? []).includes(f));
+                      if (tabMissing.length === 0) return null;
+                      return (
+                        <div className="mb-4 flex items-start gap-3 rounded-xl bg-red-50 border border-red-200 px-4 py-3">
+                          <svg className="w-4 h-4 text-red-500 mt-0.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                          </svg>
+                          <div>
+                            <p className="text-xs font-semibold text-red-700 mb-1">Please fill in the following required fields:</p>
+                            <p className="text-xs text-red-600">{tabMissing.join(", ")}</p>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     {/* ── PERSONAL INFO ── */}
                     {kpDialogTab === "personal" && (
                       <div className="flex gap-5">
@@ -3711,7 +3871,7 @@ export default function ClientManagementPage() {
                               onChange={v => setKpForm(f => ({ ...f, gender: v }))}
                               placeholder="Select gender" />
                           </FField>
-                          <FField label="Designation" required span={2}>
+                          <FField label="Designation" required={!isIndividual} span={2}>
                             <SearchSelect value={kpForm.desiganation} options={lovKpDesig}
                               onChange={v => setKpForm(f => ({ ...f, desiganation: v }))}
                               placeholder="Select designation"
@@ -4104,7 +4264,7 @@ export default function ClientManagementPage() {
                   )}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <button onClick={() => setKpDialog(false)}
+                  <button onClick={() => { setKpDialog(false); setKpMissingFields([]); setKpForceFullForm(false); }}
                     className="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-200 text-slate-600 hover:bg-slate-50 transition">
                     Cancel
                   </button>
@@ -4129,6 +4289,87 @@ export default function ClientManagementPage() {
           </div>
         );
       })()}
+
+      {/* ══ Missing Fields Dialog (edit mode) ══════════════════════════════ */}
+      {kpMissingFieldsDialog && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-amber-200 w-full max-w-sm">
+            <div className="px-6 py-4 border-b border-amber-100 flex items-center gap-3">
+              <svg className="w-5 h-5 text-amber-500 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+              </svg>
+              <h3 className="text-sm font-bold text-amber-800">Mandatory Fields Incomplete</h3>
+            </div>
+            <div className="px-6 py-5 space-y-3">
+              <p className="text-xs text-slate-700">
+                The following mandatory fields are missing for{" "}
+                <strong>{kpForm.name || "this key person"}</strong>:
+              </p>
+              <ul className="space-y-1">
+                {kpMissingFields.map(f => (
+                  <li key={f} className="flex items-center gap-2 text-xs text-red-700 font-medium">
+                    <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
+                    {f}
+                  </li>
+                ))}
+              </ul>
+              <p className="text-xs text-slate-500 pt-1">
+                You can fill them in now, or save the existing data and complete them later.
+              </p>
+            </div>
+            <div className="px-6 pb-5 flex gap-2 justify-end">
+              <button
+                onClick={() => {
+                  setKpMissingFieldsDialog(false);
+                  setKpForceFullForm(true);
+                }}
+                className="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-200 text-slate-600 hover:bg-slate-50 transition">
+                Fill In Now
+              </button>
+              <button
+                onClick={async () => { setKpMissingFieldsDialog(false); setKpMissingFields([]); setKpSaveErr(null); await doKpSave(); }}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-amber-600 text-white hover:bg-amber-700 transition">
+                Save Anyway
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ══ GST Filing Service Prompt ════════════════════════════════════════ */}
+      {gstServicePromptDialog && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-indigo-200 w-full max-w-sm">
+            <div className="px-6 py-4 border-b border-indigo-100 flex items-center gap-3">
+              <svg className="w-5 h-5 text-indigo-500 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+              <h3 className="text-sm font-bold text-indigo-800">GST Registration Saved</h3>
+            </div>
+            <div className="px-6 py-5 space-y-2">
+              <p className="text-xs text-slate-700">
+                Would you also like to add <strong>GST Filing</strong> as a service for this client?
+              </p>
+              <p className="text-xs text-slate-500">You can always add it later from the Services tab.</p>
+            </div>
+            <div className="px-6 pb-5 flex gap-2 justify-end">
+              <button
+                onClick={() => { setGstServicePromptDialog(false); setRegSaved(true); setTimeout(() => setRegSaved(false), 3000); }}
+                className="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-200 text-slate-600 hover:bg-slate-50 transition">
+                Skip
+              </button>
+              <button
+                onClick={handleGstServicePromptYes}
+                disabled={gstServicePromptLoading}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 transition">
+                {gstServicePromptLoading
+                  ? <><span className="h-3.5 w-3.5 border-b-2 border-white rounded-full animate-spin" />Adding…</>
+                  : "Yes, Add GST Filing"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ══ Age Warning Dialog (under 18) ══════════════════════════════════ */}
       {kpAgeWarningDialog && (() => {

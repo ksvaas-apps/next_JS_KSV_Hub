@@ -499,11 +499,13 @@ export default function TaskPage() {
             attach_path: upJson.filePath ? `${upJson.filePath}/${upJson.fileName}` : upJson.fileName,
             attach_url: upJson.url,
             attachment_type_id: att.type ? parseInt(att.type) : null,
+            added_by: session?.user?.userId ?? null,
+            added_at: nowTimestamp(),
           },
         }
       );
     }
-  }, []);
+  }, [session]);
 
   // ── Create new task ──────────────────────────────────────────────────────────
   const createTask = useCallback(async () => {
@@ -542,6 +544,7 @@ export default function TaskPage() {
             created_by: session?.user?.userId ?? null,
             creation_date: nowTimestamp(),
             last_updated_by: session?.user?.userId ?? null,
+            last_updated_date: nowTimestamp(),
           }],
         }
       );

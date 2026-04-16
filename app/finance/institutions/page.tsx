@@ -169,7 +169,7 @@ export default function FinInstitutionsPage() {
               returning { ins_id ins_name ins_short_name ins_type_id stmt_email }
             }
           }`,
-          { objects: [{ ...obj, created_by: userId, last_updated_by: userId, last_updated_date: nowTimestamp() }] }
+          { objects: [{ ...obj, created_by: userId, creation_date: nowTimestamp(), last_updated_by: userId, last_updated_date: nowTimestamp() }] }
         );
         const saved: Institution = data.insert_fins_fin_ins_t.returning[0];
         setInsId(saved.ins_id);

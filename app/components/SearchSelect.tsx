@@ -174,7 +174,7 @@ export default function SearchSelect({
 
       {/* Options list — rendered via portal to escape overflow:hidden ancestors */}
       {open && !isDisabled && mounted && createPortal(
-        <div ref={listRef} style={portalStyle} className="bg-white border border-slate-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
+        <div ref={listRef} style={portalStyle} onScroll={(e) => e.stopPropagation()} className="bg-white border border-slate-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
           {filtered.length === 0 ? (
             <div className="px-3 py-2 text-xs text-slate-400">No results</div>
           ) : (
