@@ -527,6 +527,7 @@ const ATTACH_TYPE_FILTER: Record<string, string[]> = {
   A: ["TaxInv/PurchaseDeed", "RC Proof"],
   P: ["Payment Proof"],
   L: ["Ledger Report", "Loan Report"],
+  RL: ["Repayment Schedule"],
   I: ["Investment Proof"],
   Part: ["Partnership Deed"],
   Other: ["Other"],
@@ -838,6 +839,7 @@ export default function RequirementsPage() {
   const [attachFile, setAttachFile] = useState<File | null>(null);
   const [attachTypeId, setAttachTypeId] = useState<number | null>(null);
   const [uploadingAttach, setUploadingAttach] = useState(false);
+  const [attachFileKey, setAttachFileKey] = useState(0);
 
   // -- Asset modal --
   const [assetModal, setAssetModal] = useState(false);
@@ -1303,10 +1305,13 @@ export default function RequirementsPage() {
 
   // --- Open attachment modal ------------------------------------------------
 
-  async function openAttachments(refTable: string, refId: number, attachMode: string) {
+  async function openAttachments(refTable: string, refId: number, attachMode: string, defaultTypeLabel?: string) {
+    const defaultId = defaultTypeLabel
+      ? (attachTypeOptions.find(o => o.label.toLowerCase().includes(defaultTypeLabel.toLowerCase()))?.value as number ?? null)
+      : null;
     setAttachModal({ open: true, refTable, refId, attachMode });
     setAttachFile(null);
-    setAttachTypeId(null);
+    setAttachTypeId(defaultId);
     setLoadingAttach(true);
     try {
       const d = await gql(Q_ATTACHMENTS, { ref_table: refTable, ref_id: refId });
@@ -1354,6 +1359,7 @@ export default function RequirementsPage() {
       setAttachments(d.common_attachment_t ?? []);
       setAttachFile(null);
       setAttachTypeId(null);
+      setAttachFileKey(k => k + 1);
       toast("Attachment uploaded", "success");
       // Resolve any pending missing-doc warnings for this record
       gql(M_RESOLVE_DOC_WARNINGS, { ref_table: attachModal.refTable, collide_id: String(attachModal.refId) }).catch(() => null);
@@ -2381,7 +2387,9 @@ export default function RequirementsPage() {
 
   function filteredAttachTypes() {
     const allowedLabels = ATTACH_TYPE_FILTER[attachModal.attachMode] ?? [];
-    return attachTypeOptions.filter(o => allowedLabels.some(al => o.label.toLowerCase().includes(al.toLowerCase())));
+    if (!allowedLabels.length) return attachTypeOptions;
+    const filtered = attachTypeOptions.filter(o => allowedLabels.some(al => o.label.toLowerCase().includes(al.toLowerCase())));
+    return filtered.length ? filtered : attachTypeOptions;
   }
 
   // -------------------------------------------------------------------------
@@ -2654,7 +2662,9 @@ export default function RequirementsPage() {
                           <td className="px-4 py-3">
                             <div className="flex items-center gap-2">
                               <button onClick={() => openEditBankAcc(row)} className="text-xs text-indigo-600 hover:text-indigo-800 font-medium">Edit</button>
-                              <button onClick={() => openAttachments("fins_account_t", row.account_id, "L")} className="text-xs text-gray-500 hover:text-gray-700 font-medium">Attachments</button>
+                              {panelMode === "All" && (
+                                <button onClick={() => openAttachments("fins_account_t", row.account_id, "RL", "Repayment Schedule")} className="text-xs text-gray-500 hover:text-gray-700 font-medium">Attachments</button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -2880,7 +2890,7 @@ export default function RequirementsPage() {
               />
               <div>
                 <label className="text-xs font-semibold text-gray-600 uppercase tracking-wide block mb-1">File</label>
-                <input type="file" onChange={e => setAttachFile(e.target.files?.[0] ?? null)} className="border border-gray-200 rounded-lg px-3 py-2 text-sm w-full text-gray-900" />
+                <input key={attachFileKey} type="file" onChange={e => setAttachFile(e.target.files?.[0] ?? null)} className="border border-gray-200 rounded-lg px-3 py-2 text-sm w-full text-gray-900" />
               </div>
               <button
                 onClick={uploadAttachment}
