@@ -47,7 +47,7 @@ function getRegNoRule(typeLabel: string): { placeholder: string; hint: string; p
 async function checkDuplicateFileHash(
   file: File,
   refTable: string,
-): Promise<{ ok: boolean; str?: string; hash: string | null }> {
+): Promise<{ ok: boolean; err?: string; hash: string | null }> {
   try {
     const fd = new FormData();
     fd.append("file", file);
@@ -65,7 +65,7 @@ async function checkDuplicateFileHash(
       const ids = Array.isArray(data.attachments)
         ? data.attachments.map(a => a.attachment_id).join(", ")
         : "N/A";
-      return { ok: false, str: `${data.message} Attachment ID(s): ${ids}`, hash: null };
+      return { ok: false, err: `${data.message} Attachment ID(s): ${ids}`, hash: null };
     }
     return { ok: true, hash: data?.sha256_hash ?? null };
   } catch {
@@ -880,6 +880,15 @@ export default function ClientManagementPage() {
     const cleanPan = pan.trim().toUpperCase();
     const cleanAadhar = aadhar.trim();
     if (!cleanPan && !cleanAadhar) return;
+    // Format validation before hitting the API
+    if (cleanPan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanPan)) {
+      setKpLookupErr("Invalid PAN format. Expected: ABCDE1234F (5 letters + 4 digits + 1 letter).");
+      return;
+    }
+    if (cleanAadhar && !/^[0-9]{12}$/.test(cleanAadhar)) {
+      setKpLookupErr("Invalid Aadhaar format. Must be exactly 12 digits.");
+      return;
+    }
     setKpMasterLookupLoading(true);
     setKpMasterLookup(null);
     setKpLookupSearched(true);
@@ -3930,8 +3939,11 @@ export default function ClientManagementPage() {
                               }} />
                           </label>
                           {kpPhotoFile && (
-                            <button onClick={() => { setKpPhotoFile(null); setKpPhotoPreview(""); }}
+                            <button onClick={() => { setKpPhotoFile(null); setKpPhotoPreview(""); setKpPhotoCheck(null); }}
                               className="text-xs text-red-500 hover:text-red-700">Remove</button>
+                          )}
+                          {typeof kpPhotoCheck === 'object' && kpPhotoCheck !== null && !kpPhotoCheck.ok && (
+                            <p className="text-[10px] text-red-500 text-center">⚠ {kpPhotoCheck.err ?? "Duplicate file detected"}</p>
                           )}
                           <p className="text-[10px] text-slate-400 text-center">JPG/PNG · max 5 MB</p>
                         </div>
