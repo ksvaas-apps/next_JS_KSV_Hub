@@ -23,7 +23,7 @@ export async function POST(
     return NextResponse.json({ error: "Invalid path" }, { status: 400 });
   }
   const endpoint = `${process.env.API_URL}/${path.join("/")}`;
-  console.log("[ext proxy] endpoint:", endpoint, "| auth user:", process.env.API_USERNAME ?? "(not set)");
+  // console.log("[ext proxy] endpoint:", endpoint, "| auth user:", process.env.API_USERNAME ?? "(not set)");
   const contentType = req.headers.get("content-type") ?? "";
 
   // Pass multipart/form-data through as-is (e.g. file uploads)

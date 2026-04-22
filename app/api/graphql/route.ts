@@ -1,3 +1,13 @@
+import { auth } from "@/auth";
+import type { PermLevel } from "@/proxy";
+
+// perm_level hierarchy used for API-level enforcement
+const PERM_LEVELS: PermLevel[] = ["view", "edit", "admin"];
+
+function hasPermLevel(actual: string, required: PermLevel): boolean {
+  return PERM_LEVELS.indexOf(actual as PermLevel) >= PERM_LEVELS.indexOf(required);
+}
+
 const _KEY_SRC =
   process.env.GQL_PROXY_KEY ||
   process.env.NEXT_PUBLIC_GQL_PROXY_KEY;
@@ -55,6 +65,30 @@ export async function POST(request: Request) {
     return new Response(text, { status, headers: { 'Content-Type': 'application/json' } });
   }
 
+  // ── Auth enforcement ────────────────────────────────────────────────────────
+  const session = await auth();
+  if (!session?.user?.userId) {
+    return respond({ errors: [{ message: 'Unauthorised' }] }, 401);
+  }
+
+  // ── Per-route permission check (defence-in-depth, in addition to middleware) ─
+  // The client attaches X-Form-Route: <pathname> automatically via gql().
+  const formRoute = request.headers.get('x-form-route');
+  if (formRoute) {
+    const permissions = session.user.permissions ?? [];
+    const grant = permissions.find(
+      (p) => formRoute === p.form_route || formRoute.startsWith(p.form_route + '/')
+    );
+    if (!grant) {
+      return respond({ errors: [{ message: 'Forbidden: no access to this form' }] }, 403);
+    }
+    // Detect mutation vs query so we can require edit/admin for writes
+    // (body is not yet parsed here — we check after decryption below)
+    // Store the grant for later use
+    (request as any)._rbacGrant = grant;
+  }
+  // ────────────────────────────────────────────────────────────────────────────
+
   try {
     let body: object;
     if (isEncrypted) {
@@ -63,6 +97,18 @@ export async function POST(request: Request) {
     } else {
       body = await request.json();
     }
+
+    // ── Mutation gate: mutations require edit or admin perm_level ─────────────
+    const rbacGrant = (request as any)._rbacGrant as { perm_level: string } | undefined;
+    if (rbacGrant) {
+      const operationStr: string = ((body as any).query ?? '').trimStart();
+      const isMutation = operationStr.startsWith('mutation');
+      if (isMutation && !hasPermLevel(rbacGrant.perm_level, 'edit')) {
+        return respond({ errors: [{ message: 'Forbidden: edit permission required for this action' }] }, 403);
+      }
+    }
+    // ─────────────────────────────────────────────────────────────────────────
+
     const gqlUrl = process.env.GQL_URL;
     const gqlPwd = process.env.GQL_PWD;
 

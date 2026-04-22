@@ -3,6 +3,19 @@ import { getS3Client, s3PublicUrl } from '@/app/lib/s3';
 import { encrypt } from '@/app/lib/crypto';
 import { auth } from '@/auth';
 
+const ALLOWED_BUCKETS = new Set(['master-docs', 'bank-statements', 'inv-processing', 'gst-reconciliation']);
+const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
+const ALLOWED_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/jpeg', 'image/png', 'image/gif', 'image/webp',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'text/csv',
+  'application/zip',
+  'application/json',
+  'text/plain',
+]);
+
 async function encRes(data: object, status = 200): Promise<Response> {
   const text = await encrypt(JSON.stringify(data));
   return new Response(text, { status, headers: { 'Content-Type': 'text/plain' } });
@@ -22,8 +35,17 @@ export async function POST(request: Request) {
     if (!file) {
       return encRes({ error: 'No file provided' }, 400);
     }
+    if (file.size > MAX_FILE_SIZE) {
+      return encRes({ error: 'File too large (max 50 MB)' }, 400);
+    }
+    if (!ALLOWED_MIME_TYPES.has(file.type)) {
+      return encRes({ error: 'File type not allowed' }, 400);
+    }
     if (!bucketName) {
       return encRes({ error: 'bucket required in formData' }, 400);
+    }
+    if (!ALLOWED_BUCKETS.has(bucketName)) {
+      return encRes({ error: 'Invalid bucket' }, 400);
     }
     
     // Use custom fileName if provided, otherwise use original file.name
@@ -45,14 +67,14 @@ export async function POST(request: Request) {
       ContentType: file.type,
     });
 
-    console.log('Uploading with S3 client. Bucket:', bucketName, 'Key:', fullKey, 'ContentType:', file.type, 'Size:', body.byteLength);
+    // console.log('Uploading with S3 client. Bucket:', bucketName, 'Key:', fullKey, 'ContentType:', file.type, 'Size:', body.byteLength);
     try {
       const result = await getS3Client().send(cmd);
-      console.log('S3 put object result:', result);
+      // console.log('S3 put object result:', result);
     } catch (sendErr) {
       const sendMsg = sendErr instanceof Error ? sendErr.message : String(sendErr);
       console.error('S3 upload failed:', sendMsg, sendErr);
-      return encRes({ error: 'Upload failed', details: sendMsg }, 500);
+      return encRes({ error: 'Upload failed' }, 500);
     }
 
     const url = s3PublicUrl(bucketName, fullKey.split('/').map(part => encodeURIComponent(part)).join('/'));
@@ -60,6 +82,6 @@ export async function POST(request: Request) {
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : String(err);
     console.error('Upload error:', errorMessage, err);
-    return encRes({ error: 'Internal server error', details: errorMessage }, 500);
+    return encRes({ error: 'Internal server error' }, 500);
   }
 }

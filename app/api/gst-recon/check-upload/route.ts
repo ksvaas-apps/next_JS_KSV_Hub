@@ -1,7 +1,9 @@
 import { NextRequest } from 'next/server';
 import { encrypt } from '@/app/lib/crypto';
+import { auth } from '@/auth';
 
-const PY_API_URL = process.env.PY_API_URL || 'https://dev-api.ksvca.com';
+const PY_API_URL = process.env.PY_API_URL;
+if (!PY_API_URL) throw new Error("PY_API_URL environment variable is not configured");
 
 async function encRes(data: object, status = 200): Promise<Response> {
   const text = await encrypt(JSON.stringify(data));
@@ -9,6 +11,8 @@ async function encRes(data: object, status = 200): Promise<Response> {
 }
 
 export async function POST(request: NextRequest) {
+  const session = await auth();
+  if (!session) return encRes({ error: 'Unauthorized' }, 401);
   try {
     const formData = await request.formData();
 

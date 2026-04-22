@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import DOMPurify from "dompurify";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { useLOV } from "@/app/hooks/useLOV";
 import { useFlowsApi } from "@/app/hooks/useFlowsApi";
@@ -562,7 +563,7 @@ export default function MailsPage() {
         method: "GET"
       });
       
-      console.log("Attachments API Response:", result);
+      // console.log("Attachments API Response:", result);
       
       // Check different possible response structures
       if (result && result.attachments) {
@@ -747,7 +748,7 @@ export default function MailsPage() {
         created_by: currentUserId,
       };
 
-      console.log("Task Update Objects:", updateObject);
+      // console.log("Task Update Objects:", updateObject);
 
       const result = await gqlFetch(`
             mutation MyMutation($objects: [comms_email_repy_upts_t_insert_input!] = {}) {
@@ -799,7 +800,7 @@ export default function MailsPage() {
           reader.onload = () => {
             try {
               const result = reader.result as string;
-              console.log(`[FileConvert] ${file.name} - readAsDataURL result type: ${typeof result}, starts with: ${result.substring(0, 50)}`);
+              // console.log(`[FileConvert] ${file.name} - readAsDataURL result type: ${typeof result}, starts with: ${result.substring(0, 50)}`);
               
               // Extract base64 from data URL
               if (!result.startsWith('data:')) {
@@ -812,7 +813,7 @@ export default function MailsPage() {
               }
               
               const base64String = result.substring(base64Index + 7);
-              console.log(`[FileConvert] ${file.name} - extracted base64 length: ${base64String.length}`);
+              // console.log(`[FileConvert] ${file.name} - extracted base64 length: ${base64String.length}`);
               
               if (!base64String || base64String.trim().length === 0) {
                 reject(new Error('Base64 string is empty after extraction'));
@@ -832,7 +833,7 @@ export default function MailsPage() {
             reject(new Error('FileReader aborted'));
           };
           
-          console.log(`[FileConvert] Starting readAsDataURL for: ${file.name} (${file.size} bytes)`);
+          // console.log(`[FileConvert] Starting readAsDataURL for: ${file.name} (${file.size} bytes)`);
           reader.readAsDataURL(file);
         });
         
@@ -843,12 +844,12 @@ export default function MailsPage() {
           data: base64String,
         };
         
-        console.log(`[FileConvert] Successfully converted ${file.name}:`, {
-          name: attachment.name,
-          type: attachment.type,
-          size: attachment.size,
-          dataLength: attachment.data.length,
-        });
+        // console.log(`[FileConvert] Successfully converted ${file.name}:`, {
+        //   name: attachment.name,
+        //   type: attachment.type,
+        //   size: attachment.size,
+        //   dataLength: attachment.data.length,
+        // });
         
         results.push(attachment);
       } catch (error) {
@@ -858,7 +859,7 @@ export default function MailsPage() {
       }
     }
     
-    console.log(`[FileConvert] Total files converted: ${results.length} out of ${files.length}`);
+    // console.log(`[FileConvert] Total files converted: ${results.length} out of ${files.length}`);
     return results;
   };
 
@@ -885,7 +886,7 @@ export default function MailsPage() {
       if (replyAttachments.length > 0) {
         try {
           attachmentsData = await convertFilesToBase64(replyAttachments);
-          console.log("Converted attachments:", attachmentsData);
+          // console.log("Converted attachments:", attachmentsData);
         } catch (err) {
           console.warn("Failed to convert attachments:", err);
           // Continue without attachments if conversion fails
@@ -903,17 +904,17 @@ export default function MailsPage() {
         attachment: attachmentsData.length > 0 ? attachmentsData : [],
       };
 
-      console.log("Reply Payload:", replyPayload);
-      console.log("Attachment count:", attachmentsData.length);
-      if (attachmentsData.length > 0) {
-        console.log("First attachment data length:", attachmentsData[0].data?.length || "N/A");
-        console.log("First attachment structure:", {
-          name: attachmentsData[0].name,
-          type: attachmentsData[0].type,
-          size: attachmentsData[0].size,
-          hasData: !!attachmentsData[0].data,
-        });
-      }
+      // console.log("Reply Payload:", replyPayload);
+      // console.log("Attachment count:", attachmentsData.length);
+      // if (attachmentsData.length > 0) {
+      //   console.log("First attachment data length:", attachmentsData[0].data?.length || "N/A");
+      //   console.log("First attachment structure:", {
+      //     name: attachmentsData[0].name,
+      //     type: attachmentsData[0].type,
+      //     size: attachmentsData[0].size,
+      //     hasData: !!attachmentsData[0].data,
+      //   });
+      // }
 
       // Call flows API to send reply
       const result = await callFlowsApi("mail_reply", {
@@ -921,13 +922,12 @@ export default function MailsPage() {
         body: replyPayload,
       });
 
-      console.log("Mail Reply API Response:", result);
-      console.log("Result type:", typeof result);
-      console.log("Result keys:", result ? Object.keys(result) : "null");
+      // console.log("Mail Reply API Response:", result);
+      // console.log("Result type:", typeof result);
+      // console.log("Result keys:", result ? Object.keys(result) : "null");
 
       // Check if reply was successful - accept any non-null response or explicitly check for success
       if (result) {
-        console.log("Reply API returned success");
         // Reload mail updates
         if (selectedMailDetail?.id) {
           await fetchMailUpdates(selectedMailDetail.id);
@@ -2662,7 +2662,7 @@ export default function MailsPage() {
                         <div className="border border-slate-200 rounded-lg p-3 bg-slate-50 max-h-56 overflow-y-auto">
                           {selectedMailDetail.body_html ? (
                             <div className="text-slate-800 text-xs prose prose-sm max-w-none"
-                              dangerouslySetInnerHTML={{ __html: selectedMailDetail.body_html }}
+                              dangerouslySetInnerHTML={{ __html: typeof window !== 'undefined' ? DOMPurify.sanitize(selectedMailDetail.body_html ?? '') : '' }}
                             />
                           ) : selectedMailDetail.body_preview ? (
                             <p className="text-slate-800 text-xs whitespace-pre-wrap">{selectedMailDetail.body_preview}</p>
@@ -2715,7 +2715,7 @@ export default function MailsPage() {
                         <div key={update.mail_upt_id} className="border-b border-slate-100 pb-3">
                           <div className="text-xs text-slate-400 mb-1">{formatUpdateDate(update.creation_date)}</div>
                           <div className="border border-slate-200 rounded-lg p-2.5 bg-slate-50 text-xs text-slate-700 max-h-32 overflow-y-auto">
-                            <div dangerouslySetInnerHTML={{ __html: update.body_html }} />
+                            <div dangerouslySetInnerHTML={{ __html: typeof window !== 'undefined' ? DOMPurify.sanitize(update.body_html ?? '') : '' }} />
                           </div>
                         </div>
                       ))}

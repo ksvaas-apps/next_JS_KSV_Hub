@@ -3,6 +3,8 @@ import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { getS3Client } from '@/app/lib/s3';
 import { auth } from '@/auth';
 
+const ALLOWED_BUCKETS = new Set(['master-docs', 'bank-statements', 'inv-processing', 'gst-reconciliation']);
+
 async function streamToBuffer(stream: any) {
   const chunks: any[] = [];
   for await (const chunk of stream) {
@@ -22,6 +24,7 @@ export async function GET(request: Request) {
     const view = url.searchParams.get('view') === '1';
     if (!key) return NextResponse.json({ error: 'key query param required' }, { status: 400 });
     if (!bucketName) return NextResponse.json({ error: 'bucket query param required' }, { status: 400 });
+    if (!ALLOWED_BUCKETS.has(bucketName)) return NextResponse.json({ error: 'Invalid bucket' }, { status: 400 });
 
     const cmd = new GetObjectCommand({ Bucket: bucketName, Key: key });
     const resp = await getS3Client().send(cmd);
@@ -41,6 +44,6 @@ export async function GET(request: Request) {
   } catch (err) {
     console.error('Download error:', err);
     const errorMessage = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ error: 'Internal server error', details: errorMessage }, { status: 500 });
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

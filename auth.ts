@@ -3,11 +3,14 @@ import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
 import PostgresAdapter from "@auth/pg-adapter";
 import { Pool } from "pg";
 
-// ─── Extend Session type to include our app's user_id ─────────────────────────
+// ─── Extend Session type to include app user_id and RBAC permissions ────────────
 declare module "next-auth" {
   interface Session {
     user: {
       userId: number | null;
+      /** Flat list of form routes this user may access, derived from
+       *  sysadmin.user_permissions_v at session load time. */
+      permissions: { form_route: string; perm_level: string }[];
     } & DefaultSession["user"];
   }
 }
@@ -60,17 +63,30 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       }
     },
 
-    // ── Enrich session with app's user_id from sysadmin.user_t ──────────────
+    // ── Enrich session with user_id + RBAC permissions ────────────────────────
     async session({ session, user }) {
       if (user?.email) {
         try {
+          // Single query: get user_id + all granted form routes in one round-trip
           const result = await pool.query(
-            `SELECT user_id FROM sysadmin.user_t WHERE LOWER(user_name) = LOWER($1)`,
+            `SELECT ut.user_id,
+                    COALESCE(
+                      json_agg(
+                        json_build_object('form_route', upv.form_route, 'perm_level', upv.perm_level)
+                      ) FILTER (WHERE upv.form_route IS NOT NULL),
+                      '[]'::json
+                    ) AS permissions
+             FROM   sysadmin.user_t ut
+             LEFT JOIN sysadmin.user_permissions_v upv ON upv.user_id = ut.user_id
+             WHERE  LOWER(ut.user_name) = LOWER($1)
+             GROUP  BY ut.user_id`,
             [user.email]
           );
-          session.user.userId = result.rows[0]?.user_id ?? null;
+          session.user.userId      = result.rows[0]?.user_id     ?? null;
+          session.user.permissions = result.rows[0]?.permissions ?? [];
         } catch {
-          session.user.userId = null;
+          session.user.userId      = null;
+          session.user.permissions = [];
         }
       }
       return session;

@@ -60,7 +60,6 @@ async function checkDuplicateFileHash(
       attachments?: { attachment_id: number }[];
       sha256_hash?: string;
     };
-    console.log("[checkDuplicateFileHash]", { refTable, httpStatus: res.status, data });
     if (data?.status === false) {
       const ids = Array.isArray(data.attachments)
         ? data.attachments.map(a => a.attachment_id).join(", ")
@@ -135,6 +134,7 @@ type Address = {
   rent_start_date: string | null;
   advance_amount: number | null;
   rent_amount: number | null;
+  address_of_the_property: string | null;
   attachments?: AddrAttachment[];
 };
 
@@ -272,7 +272,7 @@ const BLANK_ADDRESS = {
   address_line_1: "", address_line_2: "", active_flag: true,
   // rental
   is_rental: false,
-  landlord_name: "", landlord_aadhar: "",
+  landlord_name: "", landlord_aadhar: "", landlord_address: "",
   rent_start_date: "", advance_amount: "", rent_amount: "",
 };
 const BLANK_REGISTRATION = {
@@ -365,6 +365,10 @@ export default function ClientManagementPage() {
   const [addrRentalAgreementFile, setAddrRentalAgreementFile] = useState<File | null>(null);
   const [addrLandlordAadharFile, setAddrLandlordAadharFile]   = useState<File | null>(null);
   const [addrWasRental, setAddrWasRental]                     = useState(false);
+  const [addrEbBillCheck,          setAddrEbBillCheck]          = useState<FileCheckState>(null);
+  const [addrPropertyTaxCheck,     setAddrPropertyTaxCheck]     = useState<FileCheckState>(null);
+  const [addrRentalAgreementCheck, setAddrRentalAgreementCheck] = useState<FileCheckState>(null);
+  const [addrLandlordAadharCheck,  setAddrLandlordAadharCheck]  = useState<FileCheckState>(null);
 
   // Notices
   const [notices, setNotices]         = useState<Notice[]>([]);
@@ -473,6 +477,12 @@ export default function ClientManagementPage() {
   const [kpLookupErr, setKpLookupErr]                   = useState<string | null>(null);
   // kpAlreadyLinked: the found master is already a key person for this client — block duplicate
   const [kpAlreadyLinked, setKpAlreadyLinked]           = useState(false);
+  // In-form duplicate check (when PAN/Aadhaar is entered inside the form rather than the search step)
+  const [kpFormDupLoading, setKpFormDupLoading]         = useState(false);
+  const [kpFormDupWarning, setKpFormDupWarning]         = useState<string | null>(null);
+  // Track whether PAN / Aadhaar were supplied via the search step (read-only) vs typed in the form (editable)
+  const [kpPanFromSearch, setKpPanFromSearch]           = useState(false);
+  const [kpAadharFromSearch, setKpAadharFromSearch]     = useState(false);
   // Notice attachment viewer
   const [noticeAttViewer, setNoticeAttViewer] = useState<{ id: number; atts: NoticeAttachment[] } | null>(null);
 
@@ -527,7 +537,6 @@ export default function ClientManagementPage() {
           }
         }
       `, { cid: id });
-      console.log("[loadServices] sample row:", JSON.stringify((data.party_sub_services_t ?? [])[0]));
       setServices(data.party_sub_services_t ?? []);
     } catch (err: any) { console.error("[loadServices]", err?.message ?? err); setServices([]); }
     finally { setServicesLoading(false); }
@@ -545,7 +554,7 @@ export default function ClientManagementPage() {
             address_id ref_table ref_id address_type_id
             door_no street area_locality taluk_city district state pincode
             address_line_1 address_line_2 active_flag
-            name aadhar_no rent_start_date advance_amount rent_amount
+            name aadhar_no rent_start_date advance_amount rent_amount address_of_the_property
           }
         }
       `, { cid: id });
@@ -928,6 +937,45 @@ export default function ClientManagementPage() {
     finally { setKpMasterLookupLoading(false); }
   }, [clientId]);
 
+  // ── In-form duplicate check (called when PAN/Aadhaar is entered in the full form) ──────────
+  const checkKpDupInForm = useCallback(async (pan: string, aadhar: string) => {
+    const cleanPan    = pan.trim().toUpperCase();
+    const cleanAadhar = aadhar.trim();
+    if (!cleanPan && !cleanAadhar) { setKpFormDupWarning(null); return; }
+    if (cleanPan    && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanPan))    { setKpFormDupWarning("Invalid PAN format — expected ABCDE1234F."); return; }
+    if (cleanAadhar && !/^[0-9]{12}$/.test(cleanAadhar))              { setKpFormDupWarning("Invalid Aadhaar — must be exactly 12 digits."); return; }
+    setKpFormDupLoading(true);
+    setKpFormDupWarning(null);
+    try {
+      const orConditions: object[] = [];
+      if (cleanPan)    orConditions.push({ pan:    { _ilike: cleanPan    } });
+      if (cleanAadhar) orConditions.push({ aadhar: { _eq:    cleanAadhar } });
+      const data = await gql(`
+        query($where: party_kp_master_t_bool_exp!) {
+          party_kp_master_t(where: $where, limit: 1) {
+            kp_master_id name pan aadhar
+          }
+        }
+      `, { where: { _or: orConditions } });
+      const found = (data.party_kp_master_t ?? [])[0] ?? null;
+      if (found) {
+        // Check if already linked to this client
+        const linkCheck = await gql(`
+          query($mid: Int!, $cid: Int!) {
+            party_key_person_t(where: { kp_master_id: { _eq: $mid }, client_id: { _eq: $cid } }, limit: 1) { key_per_id }
+          }
+        `, { mid: found.kp_master_id, cid: clientId });
+        const linked = (linkCheck.party_key_person_t ?? []).length > 0;
+        setKpFormDupWarning(
+          linked
+            ? `⚠ This ${cleanPan ? "PAN" : "Aadhaar"} belongs to "${found.name}", who is already a key person for this client.`
+            : `⚠ This ${cleanPan ? "PAN" : "Aadhaar"} is already registered under "${found.name}" in the system.`
+        );
+      }
+    } catch { /* ignore — non-blocking */ }
+    finally { setKpFormDupLoading(false); }
+  }, [clientId]);
+
   // ── Pre-fill form from existing master record ─────────────────────────────────
   const prefillFromMaster = (m: KpMasterLookupResult) => {
     setKpMasterId(m.kp_master_id);
@@ -946,6 +994,8 @@ export default function ClientManagementPage() {
       ct_no:         m.ct_no        ?? f.ct_no,
       ct_email:      m.ct_email     ?? f.ct_email,
     }));
+    if (m.pan)    setKpPanFromSearch(true);
+    if (m.aadhar) setKpAadharFromSearch(true);
     if (m.pan_name) { setKpPanApiName(m.pan_name); setKpPanVerified(true); }
   };
   const openKeyPersonNew = () => {
@@ -966,6 +1016,8 @@ export default function ClientManagementPage() {
     setKpExistingContactId(null);
     setKpSameAdrs(false);
     setKpMasterId(null); setKpMasterLookup(null); setKpLookupDone(false); setKpLookupSearched(false); setKpLookupErr(null); setKpAlreadyLinked(false); setKpDobAgeWarn(null);
+    setKpFormDupWarning(null); setKpFormDupLoading(false);
+    setKpPanFromSearch(false); setKpAadharFromSearch(false);
     setKpForceFullForm(false);
     setKpDialog(true);
   };
@@ -1004,6 +1056,8 @@ export default function ClientManagementPage() {
     setKpPhotoFile(null); setKpPhotoPreview("");
     setKpPanDocFile(null); setKpAadhaarDocFile(null); setKpAddrProofFile(null);
     setKpPhotoCheck(null); setKpPanCheck(null); setKpAadhaarCheck(null); setKpAddrCheck(null);
+    setKpFormDupWarning(null); setKpFormDupLoading(false);
+    setKpPanFromSearch(!!kp.pan); setKpAadharFromSearch(!!kp.aadhar);
     setKpUploadMsg(""); resetKpOtpState();
     setKpForceFullForm(false);
     // If editing and KP already has a name, treat as pre-verified
@@ -1013,7 +1067,7 @@ export default function ClientManagementPage() {
     setKpExistingAttachments(existingAtts);
     const photoAtt = existingAtts.find(a => kpAttType(a) === "Photo");
     if (photoAtt) {
-      setKpPhotoPreview(`/api/files/download?key=${encodeURIComponent(photoAtt.attach_path)}&bucket=${encodeURIComponent(photoAtt.attach_bkt)}`);
+      setKpPhotoPreview(`/api/files/download?view=1&key=${encodeURIComponent(photoAtt.attach_path)}&bucket=${encodeURIComponent(photoAtt.attach_bkt)}`);
     }
     setKpAddAsContact(false); setKpContactTypeId(""); setKpContactIsPrimary(false); setKpContactIsActive(true);
     setKpSameAdrs(false);
@@ -1484,7 +1538,6 @@ export default function ClientManagementPage() {
         })),
       });
       const data = JSON.parse(await decrypt(await res.text()));
-      console.log("[generate-otp response]", JSON.stringify(data));
       if (data.reqId) {
         setKpOtpReqId(data.reqId);
       } else {
@@ -1520,7 +1573,6 @@ export default function ClientManagementPage() {
           })),
         });
         const data = JSON.parse(await decrypt(await res.text()));
-        console.log("[validate-otp response]", JSON.stringify(data));
         // Walk all possible name fields the portal might return (firstNm is the confirmed field)
         const name =
           data.firstNm || data.panName || data.pan_name || data.name || data.fullName ||
@@ -1753,6 +1805,8 @@ export default function ClientManagementPage() {
     setAddrPincodeResults([]); setAddrPincodeLoading(false);
     setAddrEbBillFile(null); setAddrPropertyTaxFile(null);
     setAddrRentalAgreementFile(null); setAddrLandlordAadharFile(null);
+    setAddrEbBillCheck(null); setAddrPropertyTaxCheck(null);
+    setAddrRentalAgreementCheck(null); setAddrLandlordAadharCheck(null);
     setAddrWasRental(false);
     setAddressSaveErr(null); setAddressDialog(true);
   };
@@ -1775,6 +1829,7 @@ export default function ClientManagementPage() {
       is_rental:       wasRental,
       landlord_name:   a.name            ?? "",
       landlord_aadhar: a.aadhar_no       ?? "",
+      landlord_address: a.address_of_the_property ?? "",
       rent_start_date: a.rent_start_date ?? "",
       advance_amount:  a.advance_amount?.toString() ?? "",
       rent_amount:     a.rent_amount?.toString()    ?? "",
@@ -1782,6 +1837,8 @@ export default function ClientManagementPage() {
     setAddrPincodeResults([]); setAddrPincodeLoading(false);
     setAddrEbBillFile(null); setAddrPropertyTaxFile(null);
     setAddrRentalAgreementFile(null); setAddrLandlordAadharFile(null);
+    setAddrEbBillCheck(null); setAddrPropertyTaxCheck(null);
+    setAddrRentalAgreementCheck(null); setAddrLandlordAadharCheck(null);
     setAddressSaveErr(null); setAddressDialog(true);
   };
   const handleAddressSave = async () => {
@@ -1797,11 +1854,15 @@ export default function ClientManagementPage() {
     if (!addressForm.street.trim()) addrErrs.push("Street is required");
     if (!addressForm.door_no.trim()) addrErrs.push("Door Number is required");
     if (addrErrs.length > 0) { setAddressSaveErr(addrErrs.join("; ")); return; }
-    // Rental agreement mandatory: always for new rental addresses, or when first time marking existing as rental
-    if (addressForm.is_rental && !addrRentalAgreementFile && (editingAddressId === null || !addrWasRental)) {
-      setAddressSaveErr("Rental Agreement is required for rental addresses.");
-      return;
+    // Block if any file duplicate detected
+    const hasDupFile = [addrEbBillCheck, addrPropertyTaxCheck, addrRentalAgreementCheck, addrLandlordAadharCheck]
+      .some(c => typeof c === 'object' && c !== null && !c.ok);
+    if (hasDupFile) { setAddressSaveErr("One or more uploaded files are duplicates. Please remove them before saving."); return; }
+    // Landlord Aadhaar number format validation
+    if (addressForm.is_rental && addressForm.landlord_aadhar.trim() && !/^[0-9]{12}$/.test(addressForm.landlord_aadhar.trim())) {
+      setAddressSaveErr("Landlord Aadhaar must be exactly 12 digits."); return;
     }
+    // Rental agreement is optional — no mandatory check
     setAddressSaving(true); setAddressSaveErr(null);
     try {
       const userId = session?.user?.userId ?? null;
@@ -1825,6 +1886,7 @@ export default function ClientManagementPage() {
         // rental – nulled when not rental
         name:            addressForm.is_rental ? (addressForm.landlord_name.trim() || null) : null,
         aadhar_no:       addressForm.is_rental ? (addressForm.landlord_aadhar.trim() || null) : null,
+        address_of_the_property: addressForm.is_rental ? (addressForm.landlord_address.trim() || null) : null,
         rent_start_date: addressForm.is_rental ? (addressForm.rent_start_date || null) : null,
         advance_amount:  addressForm.is_rental ? (addressForm.advance_amount ? parseFloat(addressForm.advance_amount) : null) : null,
         rent_amount:     addressForm.is_rental ? (addressForm.rent_amount ? parseFloat(addressForm.rent_amount) : null) : null,
@@ -1925,8 +1987,10 @@ export default function ClientManagementPage() {
         notice_from_id:    noticeForm.notice_from_id ? parseInt(noticeForm.notice_from_id) : null,
         status_id:         noticeForm.status_id ? parseInt(noticeForm.status_id) : null,
         description:       noticeForm.description.trim() || null,
-        last_updated_by:   userId,
-        last_updated_date: now,
+      };
+      const updateOnlyFields = {
+        last_updated_by:  userId,
+        last_updated_at:  now,
       };
       let savedNoticeId: number | null = editingNoticeId;
       if (editingNoticeId === null) {
@@ -1934,14 +1998,14 @@ export default function ClientManagementPage() {
           mutation($objects: [common_notice_t_insert_input!]!) {
             insert_common_notice_t(objects: $objects) { returning { notice_id } }
           }
-        `, { objects: [{ ...obj, created_by: userId, creation_date: now }] });
+        `, { objects: [{ ...obj, created_by: userId, creation_at: now }] });
         savedNoticeId = result.insert_common_notice_t.returning[0]?.notice_id ?? null;
       } else {
         await gql(`
           mutation($nid: bigint!, $set: common_notice_t_set_input!) {
             update_common_notice_t(where: { notice_id: { _eq: $nid } }, _set: $set) { affected_rows }
           }
-        `, { nid: editingNoticeId, set: obj });
+        `, { nid: editingNoticeId, set: { ...obj, ...updateOnlyFields } });
       }
 
       // Upload notice document
@@ -1993,13 +2057,33 @@ export default function ClientManagementPage() {
       if (_regNoRule && !_regNoRule.pattern.test(regForm.reg_no.trim().toUpperCase())) {
         throw new Error(`Invalid ${_regTypeLabel} number format. Expected: ${_regNoRule.hint}`);
       }
-      // Duplicate reg_no check: same reg type + same reg number for this client
-      const _dupReg = registrations.find(r =>
-        r.reg_typ_id !== editingRegId &&
-        r.reg_type_lov_id === parseInt(regForm.reg_type_lov_id) &&
-        r.reg_no.toUpperCase() === regForm.reg_no.trim().toUpperCase()
-      );
-      if (_dupReg) throw new Error(`A ${_regTypeLabel} registration with this number already exists for this client.`);
+      // Duplicate reg_no check: same reg type + same reg number across ALL clients (table-level)
+      const _regNoCleaned = regForm.reg_no.trim().toUpperCase();
+      const _dupCheckData = await gql(`
+        query($regTypeId: Int!, $regNo: String!, $excludeId: Int) {
+          party_reg_typ_t(
+            where: {
+              reg_type_lov_id: { _eq: $regTypeId },
+              reg_no: { _ilike: $regNo },
+              reg_typ_id: { _neq: $excludeId }
+            },
+            limit: 1
+          ) { reg_typ_id client_id }
+        }
+      `, {
+        regTypeId: parseInt(regForm.reg_type_lov_id),
+        regNo:     _regNoCleaned,
+        excludeId: editingRegId ?? 0,
+      });
+      const _dupReg = (_dupCheckData.party_reg_typ_t ?? [])[0] ?? null;
+      if (_dupReg) {
+        const isSameClient = _dupReg.client_id === clientId;
+        throw new Error(
+          isSameClient
+            ? `This ${_regTypeLabel} number is already registered for this client.`
+            : `This ${_regTypeLabel} number is already assigned to another client (ID: ${_dupReg.client_id}). Each registration number must be unique across all clients.`
+        );
+      }
       if (editingRegId === null && !regProofFile) throw new Error("Proof document is required for new registrations");
 
       // Use pre-computed hash from file-select check
@@ -2533,7 +2617,7 @@ export default function ClientManagementPage() {
                                   const photoAtt = kp.attachments?.find(a => kpAttType(a) === "Photo");
                                   return photoAtt ? (
                                     <img
-                                      src={`/api/files/download?key=${encodeURIComponent(photoAtt.attach_path)}&bucket=${encodeURIComponent(photoAtt.attach_bkt)}`}
+                                      src={`/api/files/download?view=1&key=${encodeURIComponent(photoAtt.attach_path)}&bucket=${encodeURIComponent(photoAtt.attach_bkt)}`}
                                       alt={kp.name}
                                       className="w-10 h-10 rounded-full object-cover bg-slate-100 ring-2 ring-indigo-100 shrink-0"
                                     />
@@ -2635,7 +2719,7 @@ export default function ClientManagementPage() {
                               <div className="mt-3 pt-3 border-t border-gray-100 flex flex-wrap gap-2">
                                 {kp.attachments.filter(a => kpAttType(a) !== "Photo").map(att => {
                                   const type = kpAttType(att);
-                                  const dlUrl = `/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`;
+                                  const dlUrl = `/api/files/download?view=1&key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`;
                                   const docLabel = type === "PAN" ? "PAN Copy" : type === "Aadhar" ? "Aadhaar Copy" : type === "AddressProof" ? "Address Proof" : "Document";
                                   return (
                                     <a key={att.attachment_id}
@@ -2839,7 +2923,7 @@ export default function ClientManagementPage() {
                                   const docLabel = fileName.replace(/\.[^/.]+$/, '');
                                   return (
                                     <a key={att.attachment_id}
-                                      href={`/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`}
+                                      href={`/api/files/download?view=1&key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`}
                                       target="_blank" rel="noopener noreferrer"
                                       className="flex items-center gap-1 text-[10px] text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-full px-2 py-0.5 hover:bg-indigo-100 transition">
                                       <svg className="w-2.5 h-2.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -2923,7 +3007,7 @@ export default function ClientManagementPage() {
                                     <div className="flex flex-wrap gap-1">
                                       {r.attachments!.map(att => (
                                         <a key={att.attachment_id}
-                                          href={`/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`}
+                                          href={`/api/files/download?view=1&key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`}
                                           target="_blank" rel="noopener noreferrer"
                                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-semibold hover:bg-blue-100 transition">
                                           <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -3212,22 +3296,30 @@ export default function ClientManagementPage() {
               </FField>
               <FField label="Active">
                 <FToggle value={addressForm.active_flag}
-                  onChange={v => setAddressForm(f => ({ ...f, active_flag: v }))} />
+                  onChange={v => { if (!addressForm.is_rental) setAddressForm(f => ({ ...f, active_flag: v })); }} />
               </FField>
+              {addressForm.is_rental && !addressForm.active_flag && (
+                <div className="col-span-2">
+                  <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
+                    Inactive — upload a Rental Agreement below to activate this address.
+                  </p>
+                </div>
+              )}
             </div>
-
             {/* â”€â”€ Address Proof documents â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
             <div className="mt-4 grid grid-cols-2 gap-3">
               <KpFileInput
                 label="EB Bill"
                 hint="Latest electricity bill"
                 file={addrEbBillFile}
-                onChange={setAddrEbBillFile} />
+                checkState={addrEbBillCheck}
+                onChange={f => { setAddrEbBillFile(f); runFileCheck(f, "location_t", setAddrEbBillCheck); }} />
               <KpFileInput
                 label="Property Tax"
                 hint="Property tax receipt"
                 file={addrPropertyTaxFile}
-                onChange={setAddrPropertyTaxFile} />
+                checkState={addrPropertyTaxCheck}
+                onChange={f => { setAddrPropertyTaxFile(f); runFileCheck(f, "location_t", setAddrPropertyTaxCheck); }} />
             </div>
 
             {/* â”€â”€ Rental Property â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
@@ -3236,7 +3328,7 @@ export default function ClientManagementPage() {
                 <span className="text-xs font-bold text-slate-700 uppercase tracking-wide">Rental Property</span>
                 <div className="flex items-center gap-2">
                   <FToggle value={addressForm.is_rental}
-                    onChange={v => setAddressForm(f => ({ ...f, is_rental: v }))} />
+                    onChange={v => setAddressForm(f => ({ ...f, is_rental: v, active_flag: v ? false : f.active_flag }))} />
                   <span className="text-xs text-slate-500">{addressForm.is_rental ? "Yes" : "No"}</span>
                 </div>
               </div>
@@ -3253,6 +3345,14 @@ export default function ClientManagementPage() {
                       <FInput value={addressForm.landlord_aadhar}
                         onChange={v => setAddressForm(f => ({ ...f, landlord_aadhar: v.replace(/\D/g, "").slice(0, 12) }))}
                         placeholder="12-digit Aadhaar number" />
+                      {addressForm.landlord_aadhar.trim().length > 0 && addressForm.landlord_aadhar.trim().length < 12 && (
+                        <p className="text-[10px] text-amber-600 mt-0.5">⚠ Aadhaar must be 12 digits ({12 - addressForm.landlord_aadhar.trim().length} more needed)</p>
+                      )}
+                    </FField>
+                    <FField label="Landlord Address" span={2}>
+                      <FInput value={addressForm.landlord_address}
+                        onChange={v => setAddressForm(f => ({ ...f, landlord_address: v }))}
+                        placeholder="Landlord's full address" />
                     </FField>
                     <FField label="Rent Start Date">
                       <FInput value={addressForm.rent_start_date} type="date"
@@ -3275,19 +3375,28 @@ export default function ClientManagementPage() {
                     label="Landlord Aadhaar Document"
                     hint="Scanned copy of landlord's Aadhaar"
                     file={addrLandlordAadharFile}
-                    onChange={setAddrLandlordAadharFile} />
+                    checkState={addrLandlordAadharCheck}
+                    onChange={f => { setAddrLandlordAadharFile(f); runFileCheck(f, "location_t", setAddrLandlordAadharCheck); }} />
 
-                  {/* Rental Agreement */}
+                  {/* Rental Agreement (optional) */}
                   <div>
                     <KpFileInput
-                      label={`Rental Agreement${(editingAddressId === null || !addrWasRental) ? " *" : ""}`}
-                      hint={(editingAddressId === null || !addrWasRental)
-                        ? "Required – attach signed rental agreement"
-                        : "Rental agreement / lease deed"}
+                      label="Rental Agreement"
+                      hint="Signed rental agreement / lease deed (optional)"
                       file={addrRentalAgreementFile}
-                      onChange={setAddrRentalAgreementFile} />
-                    {(editingAddressId === null || !addrWasRental) && !addrRentalAgreementFile && (
-                      <p className="text-[10px] text-amber-600 mt-1">Rental agreement is required for rental addresses.</p>
+                      checkState={addrRentalAgreementCheck}
+                      onChange={f => {
+                        setAddrRentalAgreementFile(f);
+                        runFileCheck(f, "location_t", setAddrRentalAgreementCheck);
+                        if (f) setAddressForm(prev => ({ ...prev, active_flag: true }));
+                      }} />
+                    {addrRentalAgreementFile && (
+                      <p className="text-[10px] text-emerald-600 mt-1 flex items-center gap-1">
+                        <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                        </svg>
+                        Address activated — rental agreement uploaded.
+                      </p>
                     )}
                   </div>
                 </div>
@@ -3380,7 +3489,7 @@ export default function ClientManagementPage() {
                   <div className="flex flex-wrap gap-1.5">
                     {atts.map(att => (
                       <a key={att.attachment_id}
-                        href={`/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`}
+                        href={`/api/files/download?view=1&key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`}
                         target="_blank" rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 text-xs font-semibold hover:bg-blue-100 transition">
                         <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -3453,7 +3562,7 @@ export default function ClientManagementPage() {
                   <div className="flex flex-wrap gap-1.5">
                     {atts.map(att => (
                       <a key={att.attachment_id}
-                        href={`/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`}
+                        href={`/api/files/download?view=1&key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`}
                         target="_blank" rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 text-xs font-semibold hover:bg-blue-100 transition">
                         <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -3490,7 +3599,7 @@ export default function ClientManagementPage() {
               noticeAttViewer.atts.map(att => (
                 <a
                   key={att.attachment_id}
-                  href={`/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`}
+                  href={`/api/files/download?view=1&key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`}
                   target="_blank" rel="noopener noreferrer"
                   className="flex items-center gap-2 px-3 py-2 rounded-lg bg-blue-50 text-blue-700 text-xs font-medium hover:bg-blue-100 transition">
                   <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -3687,7 +3796,11 @@ export default function ClientManagementPage() {
                       <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between gap-3">
                         <p className="text-xs text-slate-500">No existing record found — proceed to fill in details.</p>
                         <button
-                          onClick={() => setKpLookupDone(true)}
+                          onClick={() => {
+                            if (kpForm.pan.trim())    setKpPanFromSearch(true);
+                            if (kpForm.aadhar.trim()) setKpAadharFromSearch(true);
+                            setKpLookupDone(true);
+                          }}
                           className="shrink-0 px-4 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 transition">
                           Fill Details →
                         </button>
@@ -3889,11 +4002,39 @@ export default function ClientManagementPage() {
 
                           {/* Aadhaar row */}
                           <div className="col-span-2">
-                            <FField label="Aadhaar No" required>
-                              <FInput value={kpForm.aadhar}
-                                onChange={v => setKpForm(f => ({ ...f, aadhar: v }))}
-                                placeholder="12-digit Aadhaar" />
-                            </FField>
+                            <div className="mb-2">
+                              <p className="text-xs font-medium text-slate-500 mb-1">Aadhaar No{!kpAadharFromSearch && <span className="text-red-500 ml-0.5">*</span>}</p>
+                              {kpAadharFromSearch ? (
+                                <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-100 border border-slate-200">
+                                  <svg className="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 9h3.75M15 12h3.75M15 15h3.75M4.5 19.5h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z" />
+                                  </svg>
+                                  <span className="text-sm font-mono font-semibold text-slate-700 tracking-wider">{kpForm.aadhar}</span>
+                                  <span className="ml-auto text-[10px] text-slate-400">entered in search</span>
+                                </div>
+                              ) : (
+                                <div className="space-y-1">
+                                  <div className="relative">
+                                    <FInput
+                                      value={kpForm.aadhar}
+                                      onChange={v => { setKpForm(f => ({ ...f, aadhar: v.replace(/\D/g, "").slice(0, 12) })); setKpFormDupWarning(null); }}
+                                      onBlur={() => { if (kpForm.aadhar.trim()) checkKpDupInForm("", kpForm.aadhar); }}
+                                      placeholder="12-digit Aadhaar" />
+                                    {kpFormDupLoading && (
+                                      <span className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin" />
+                                    )}
+                                  </div>
+                                  {kpFormDupWarning && (
+                                    <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
+                                      <svg className="w-3 h-3 shrink-0 mt-0.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                                      </svg>
+                                      {kpFormDupWarning}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
                             <div className="mt-2">
                               <KpFileInput label="Upload Aadhaar" hint="Scanned copy of Aadhaar"
                                 file={kpAadhaarDocFile} checkState={kpAadhaarCheck}
@@ -3902,7 +4043,7 @@ export default function ClientManagementPage() {
                             {(() => {
                               const att = kpExistingAttachments.find(a => kpAttType(a) === "Aadhar");
                               if (!att) return null;
-                              const dlUrl = `/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`;
+                              const dlUrl = `/api/files/download?view=1&key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`;
                               return (
                                 <div className="mt-1 flex items-center gap-1.5 text-xs text-emerald-700">
                                   <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
@@ -3955,11 +4096,39 @@ export default function ClientManagementPage() {
                       <div className="space-y-4">
                         {/* PAN number + upload */}
                         <div className="grid grid-cols-2 gap-3">
-                          <FField label="PAN Number" required>
-                            <FInput value={kpForm.pan}
-                              onChange={v => { setKpForm(f => ({ ...f, pan: v.toUpperCase() })); setKpPanVerified(false); setKpPanApiName(""); }}
-                              placeholder="ABCDE1234F" />
-                          </FField>
+                          <div>
+                            <p className="text-xs font-medium text-slate-500 mb-1">PAN Number</p>
+                            {kpPanFromSearch ? (
+                              <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-100 border border-slate-200">
+                                <svg className="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M15 9h3.75M15 12h3.75M15 15h3.75M4.5 19.5h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z" />
+                                </svg>
+                                <span className="text-sm font-mono font-semibold text-slate-700 tracking-wider">{kpForm.pan}</span>
+                                <span className="ml-auto text-[10px] text-slate-400">entered in search</span>
+                              </div>
+                            ) : (
+                              <div className="space-y-1">
+                                <div className="relative">
+                                  <FInput
+                                    value={kpForm.pan}
+                                    onChange={v => { setKpForm(f => ({ ...f, pan: v.toUpperCase() })); setKpPanVerified(false); setKpPanApiName(""); setKpFormDupWarning(null); }}
+                                    onBlur={() => { if (kpForm.pan.trim()) checkKpDupInForm(kpForm.pan, ""); }}
+                                    placeholder="ABCDE1234F" />
+                                  {kpFormDupLoading && (
+                                    <span className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin" />
+                                  )}
+                                </div>
+                                {kpFormDupWarning && (
+                                  <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
+                                    <svg className="w-3 h-3 shrink-0 mt-0.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                                    </svg>
+                                    {kpFormDupWarning}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </div>
                           <div className="flex flex-col justify-end gap-1">
                             <KpFileInput label="Upload PAN copy" hint="Scanned PAN card"
                               file={kpPanDocFile} checkState={kpPanCheck}
@@ -3967,7 +4136,7 @@ export default function ClientManagementPage() {
                             {(() => {
                               const att = kpExistingAttachments.find(a => kpAttType(a) === "PAN");
                               if (!att) return null;
-                              const dlUrl = `/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`;
+                              const dlUrl = `/api/files/download?view=1&key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`;
                               return (
                                 <div className="flex items-center gap-1.5 text-xs text-emerald-700">
                                   <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
@@ -4172,7 +4341,7 @@ export default function ClientManagementPage() {
                           {(() => {
                             const att = kpExistingAttachments.find(a => kpAttType(a) === "AddressProof");
                             if (!att) return null;
-                            const dlUrl = `/api/files/download?key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`;
+                            const dlUrl = `/api/files/download?view=1&key=${encodeURIComponent(att.attach_path)}&bucket=${encodeURIComponent(att.attach_bkt)}`;
                             return (
                               <div className="mt-1 flex items-center gap-1.5 text-xs text-emerald-700">
                                 <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">

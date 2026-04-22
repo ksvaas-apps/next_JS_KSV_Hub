@@ -6,9 +6,10 @@
  * Server-side route handlers that need direct Hasura access should use GQL_URL directly.
  */
 
-const _KEY_SRC =
-  (typeof process !== "undefined" && (process.env as any).NEXT_PUBLIC_GQL_PROXY_KEY) ||
-  "ksv-gql-px-aes-gcm-default-key!!";
+const _KEY_SRC = (typeof process !== "undefined" && (process.env as any).NEXT_PUBLIC_GQL_PROXY_KEY) || "";
+if (!_KEY_SRC) {
+  console.error("[gql] NEXT_PUBLIC_GQL_PROXY_KEY is not set — GraphQL requests will fail.");
+}
 
 async function _importKey(usage: KeyUsage[]): Promise<CryptoKey> {
   const raw = new TextEncoder().encode(_KEY_SRC.padEnd(32, "!").slice(0, 32));
@@ -43,13 +44,26 @@ export async function gql(
   variables?: Record<string, unknown>
 ): Promise<any> {
   const body = await _encrypt({ query, variables });
+  // Attach the current page route so the proxy can enforce per-form permissions
+  const formRoute = typeof window !== "undefined" ? window.location.pathname : undefined;
   const res = await fetch("/api/graphql", {
     method: "POST",
-    headers: { "Content-Type": "text/plain" },
+    headers: {
+      "Content-Type": "text/plain",
+      ...(formRoute ? { "X-Form-Route": formRoute } : {}),
+    },
     body,
   });
   const text = await res.text();
-  const json = await _decrypt(text) as any;
-  if (json.errors) throw new Error(json.errors[0]?.message || "GraphQL error");
+
+  // The proxy (proxy.ts) may return a plain JSON 401/403 before the route
+  // handler runs — only decrypt when the response is also encrypted (text/plain).
+  const isEncryptedResponse = res.headers.get("content-type")?.includes("text/plain") ?? false;
+  const json: any = isEncryptedResponse ? await _decrypt(text) : JSON.parse(text);
+
+  if (!res.ok || json.errors || json.error) {
+    const msg = json.errors?.[0]?.message ?? json.error ?? `HTTP ${res.status}`;
+    throw new Error(msg);
+  }
   return json.data;
 }

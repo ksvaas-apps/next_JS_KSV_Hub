@@ -3,7 +3,8 @@ import { S3Client } from '@aws-sdk/client-s3';
 // Parse S3_URL (e.g. "https://dev-s3.ksvca.com") to extract the host and
 // build the full endpoint URL. Falls back to "http://localhost:9000" for local dev.
 export function getS3Endpoint(): string {
-  const rawUrl = process.env.S3_URL || 'http://localhost:9000';
+  const rawUrl = process.env.S3_URL;
+  if (!rawUrl) throw new Error("S3_URL environment variable is not configured");
   return new URL(rawUrl).origin;
 }
 

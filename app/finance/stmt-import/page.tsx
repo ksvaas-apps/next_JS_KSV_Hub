@@ -1121,20 +1121,20 @@ export default function StmtImportPage() {
     const currentUserId = (session?.user as any)?.userId ?? null;
     setRowXlUploading(true);
     try {
-      console.log("[handleRowXlUpload] START — doc_id:", row.doc_id, "file:", file.name, "size:", file.size);
+      // console.log("[handleRowXlUpload] START — doc_id:", row.doc_id, "file:", file.name, "size:", file.size);
 
       // 1. Compute xl_hash via the same check endpoint used on initial upload
       let xlHash: string | null = null;
       try {
-        console.log("[handleRowXlUpload] Step 1: hash check");
+        // console.log("[handleRowXlUpload] Step 1: hash check");
         const xlFd = new FormData();
         xlFd.append("file", file);
         const xlCheckRes = await fetch("/api/finance/check-excel-upload-statement", { method: "POST", body: xlFd });
-        console.log("[handleRowXlUpload] hash check HTTP status:", xlCheckRes.status);
+        // console.log("[handleRowXlUpload] hash check HTTP status:", xlCheckRes.status);
         const xlCheckResult: any = xlCheckRes.ok
           ? await xlCheckRes.text().then(async (t) => JSON.parse(await decrypt(t))).catch(() => null)
           : null;
-        console.log("[handleRowXlUpload] hash check result:", xlCheckResult);
+        // console.log("[handleRowXlUpload] hash check result:", xlCheckResult);
 
         if (xlCheckResult?.status === false) {
           const dupDocId = xlCheckResult?.statements?.[0]?.doc_id;
@@ -1159,7 +1159,6 @@ export default function StmtImportPage() {
         }
 
         xlHash = xlCheckResult?.sha256_hash ?? null;
-        console.log("[handleRowXlUpload] xl_hash:", xlHash);
       } catch (err) {
         if ((err as Error).message?.includes("already uploaded") || (err as Error).message?.includes("duplicate")) {
           throw err;
@@ -1168,7 +1167,6 @@ export default function StmtImportPage() {
       }
 
       // 2. Upload file to storage
-      console.log("[handleRowXlUpload] Step 2: S3 upload");
       const fd = new FormData();
       fd.append("file", file);
       fd.append("bucket", "bank-statements");
@@ -1182,19 +1180,14 @@ export default function StmtImportPage() {
       const reuploadFolder = (row.input_pdf_path || row.input_xl_path)
         ? (row.input_pdf_path || row.input_xl_path).split("/").slice(0, 3).join("/")
         : `${row.group_id}/${row.client_id}/${row.document_typ_id}`;
-      console.log("[handleRowXlUpload] folder:", reuploadFolder, "fileName:", reuploadFileName);
       fd.append("filePath", reuploadFolder);
       fd.append("fileName", reuploadFileName);
       const r = await fetch("/api/files/upload", { method: "POST", body: fd });
-      console.log("[handleRowXlUpload] S3 upload HTTP status:", r.status);
       const d = JSON.parse(await decrypt(await r.text()));
-      console.log("[handleRowXlUpload] S3 upload result:", d);
       if (!d.success) throw new Error("Excel upload failed: " + (d.error ?? ""));
       const xlPath = d.filePath ? `${d.filePath}/${d.fileName}` : d.fileName;
-      console.log("[handleRowXlUpload] xlPath:", xlPath);
 
       // 3. Call backend function fins.fin_xl_mgt (mirrors Appsmith call_fn pattern)
-      console.log("[handleRowXlUpload] Step 3: fins.fin_xl_mgt — payload:", { user_id: currentUserId, doc_id: row.doc_id, xlPath, xlHash });
       const result = await gql(MUTATION_CALL_FN, {
         object: {
           user_id: currentUserId,
@@ -1211,7 +1204,6 @@ export default function StmtImportPage() {
         },
       });
 
-      console.log("[handleRowXlUpload] fins.fin_xl_mgt result:", JSON.stringify(result));
       const res = result?.action?.returning?.[0]?.response;
       if (!res || res.status !== "success") {
         throw new Error(res?.message || "Upload Excel Failed");

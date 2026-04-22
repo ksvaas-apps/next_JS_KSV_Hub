@@ -38,7 +38,7 @@ export default function ClientPage() {
     setLoading(true);
     setTimeout(() => {
       setLoading(false);
-      console.log(form);
+      // console.log(form);
       alert("Submitted Successfully");
     }, 1200);
   };

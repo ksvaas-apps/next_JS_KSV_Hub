@@ -102,13 +102,13 @@ export async function POST(request: NextRequest) {
       return encRes({ error: 'Target URL is not permitted' }, 403);
     }
 
-    console.log('JWT Webhook Request:', {
-      inputUrl,
-      fullUrl,
-      method,
-      hasPayload: !!payload && Object.keys(payload).length > 0,
-      flowsUrlConfigured: !!process.env.FLOWS_URL,
-    });
+    // console.log('JWT Webhook Request:', {
+    //   inputUrl,
+    //   fullUrl,
+    //   method,
+    //   hasPayload: !!payload && Object.keys(payload).length > 0,
+    //   flowsUrlConfigured: !!process.env.FLOWS_URL,
+    // });
 
     // Generate JWT token
     const jwt = await generateJWT(passphrase);

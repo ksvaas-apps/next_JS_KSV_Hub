@@ -4,6 +4,19 @@ import { getS3Client, s3PublicUrl } from '@/app/lib/s3';
 import { encrypt, decrypt } from '@/app/lib/crypto';
 import { auth } from '@/auth';
 
+const ALLOWED_BUCKETS = new Set(['master-docs', 'bank-statements', 'inv-processing', 'gst-reconciliation']);
+const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
+const ALLOWED_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/jpeg', 'image/png', 'image/gif', 'image/webp',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'text/csv',
+  'application/zip',
+  'application/json',
+  'text/plain',
+]);
+
 async function encRes(data: object, status = 200): Promise<Response> {
   const text = await encrypt(JSON.stringify(data));
   return new Response(text, { status, headers: { 'Content-Type': 'text/plain' } });
@@ -28,6 +41,12 @@ export async function POST(request: NextRequest) {
     if (!file || !encMeta) {
       return encRes({ success: false, error: 'Missing required fields: file, meta' }, 400);
     }
+    if (file.size > MAX_FILE_SIZE) {
+      return encRes({ success: false, error: 'File too large (max 50 MB)' }, 400);
+    }
+    if (!ALLOWED_MIME_TYPES.has(file.type)) {
+      return encRes({ success: false, error: 'File type not allowed' }, 400);
+    }
 
     const meta = JSON.parse(await decrypt(encMeta)) as Record<string, string>;
     const ref_id          = meta.ref_id;
@@ -35,6 +54,10 @@ export async function POST(request: NextRequest) {
     const attachment_type = meta.attachment_type;
     const bucket          = meta.bucket || 'master-docs';
     const doc_hash        = meta.doc_hash || null;
+
+    if (!ALLOWED_BUCKETS.has(bucket)) {
+      return encRes({ success: false, error: 'Invalid bucket' }, 400);
+    }
 
     if (!ref_id || !ref_table || !attachment_type) {
       return encRes(
@@ -56,7 +79,7 @@ export async function POST(request: NextRequest) {
     // ── Step 2: Upload directly to Minio ────────────────────────────────────
     const body = Buffer.from(await file.arrayBuffer());
 
-    console.log(`[Attach] Uploading to S3: ${attach_bkt}/${attach_path}`);
+    // console.log(`[Attach] Uploading to S3: ${attach_bkt}/${attach_path}`);
     await getS3Client().send(new PutObjectCommand({
       Bucket:      attach_bkt,
       Key:         attach_path,
@@ -125,7 +148,7 @@ export async function POST(request: NextRequest) {
       const updData = await updRes.json();
       if (updData.errors) throw new Error(`GraphQL Error: ${JSON.stringify(updData.errors)}`);
       attachmentId = existingId;
-      console.log(`[Attach] Record updated: attachment_id=${attachmentId}`);
+      // console.log(`[Attach] Record updated: attachment_id=${attachmentId}`);
     } else {
       // ── Step 5b: INSERT new record ───────────────────────────────────────
       const insRes = await fetch(gqlUrl, {
@@ -150,7 +173,7 @@ export async function POST(request: NextRequest) {
       if (insData.errors) throw new Error(`GraphQL Error: ${JSON.stringify(insData.errors)}`);
       if (!insData.data?.action?.returning?.length) throw new Error('Failed to insert attachment record');
       attachmentId = insData.data.action.returning[0].attachment_id;
-      console.log(`[Attach] Record created: attachment_id=${attachmentId}`);
+      // console.log(`[Attach] Record created: attachment_id=${attachmentId}`);
     }
 
     return encRes({

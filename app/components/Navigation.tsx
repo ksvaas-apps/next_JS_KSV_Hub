@@ -79,6 +79,7 @@ const navigationItems: NavItem[] = [
     icon: '👥',
     children: [
       { label: 'Client Management', href: '/client/client-management' },
+      { label: 'Client Assignment', href: '/client/client-assignment' },
       { label: 'Requirements', href: '/client/requirements' },
     ],
   },
@@ -98,6 +99,7 @@ const navigationItems: NavItem[] = [
     icon: '💬',
     children: [
       { label: 'Mail Dashboard', href: '/communication/mails' },
+      { label: 'Unassigned Mails', href: '/communication/unassigned-mails' },
       { label: 'Call Dashboard', href: '/communication/calls' },
     ],
   },
@@ -105,6 +107,10 @@ const navigationItems: NavItem[] = [
     label: 'Utilities',
     href: '/utilities',
     icon: '🔧',
+    children: [
+      { label: 'XML Converter', href: '/utilities/xml-converter' },
+      { label: 'Trade Name Extractor', href: '/utilities/trade-name-extractor' },
+    ],
   },
 ];
 

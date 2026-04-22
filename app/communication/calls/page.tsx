@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import { useState, useEffect, useRef, useMemo } from "react";
+import DOMPurify from "dompurify";
 import { useSecureSession as useSession, refreshSession } from "@/app/hooks/useSecureSession";
 import { useLOV } from "@/app/hooks/useLOV";
 import { gql } from "@/app/lib/gql";
@@ -1213,7 +1214,7 @@ export default function CallsDashboardPage() {
                             {upt.creation_date ? formatCallDate(upt.creation_date) : "â€”"}
                           </div>
                           {upt.body_html ? (
-                            <div className="text-xs text-slate-700 prose prose-xs max-w-none" dangerouslySetInnerHTML={{ __html: upt.body_html }} />
+                            <div className="text-xs text-slate-700 prose prose-xs max-w-none" dangerouslySetInnerHTML={{ __html: typeof window !== 'undefined' ? DOMPurify.sanitize(upt.body_html ?? '') : '' }} />
                           ) : (
                             <p className="text-xs text-slate-700">{upt.body_preview || "â€”"}</p>
                           )}

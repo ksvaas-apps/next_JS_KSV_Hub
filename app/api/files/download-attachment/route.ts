@@ -53,7 +53,7 @@ export async function GET(request: NextRequest) {
     const baseUrl = process.env.FLOWS_URL || 'https://flows.ksvca.com/webhook/';
     const fullUrl = `${baseUrl}attachment_download?messageId=${messageId}&attachId=${attachId}`;
 
-    console.log('Downloading attachment:', { messageId, attachId, fullUrl });
+    // console.log('Downloading attachment:', { messageId, attachId, fullUrl });
 
     // Generate JWT token
     const jwt = await generateJWT(passphrase);
@@ -76,11 +76,11 @@ export async function GET(request: NextRequest) {
 
     // Get the content type
     const contentType = response.headers.get('content-type');
-    console.log('Response content-type:', contentType);
+    // console.log('Response content-type:', contentType);
 
     // Get the binary data
     const buffer = await response.arrayBuffer();
-    console.log('Buffer size:', buffer.byteLength);
+    // console.log('Buffer size:', buffer.byteLength);
 
     // Check if response is empty
     if (buffer.byteLength === 0) {
@@ -103,7 +103,7 @@ export async function GET(request: NextRequest) {
     console.error('Download attachment error:', error);
     const errorMessage = error instanceof Error ? error.message : JSON.stringify(error);
     return NextResponse.json(
-      { error: 'Internal server error', details: errorMessage },
+      { error: 'Internal server error' },
       { status: 500 }
     );
   }
