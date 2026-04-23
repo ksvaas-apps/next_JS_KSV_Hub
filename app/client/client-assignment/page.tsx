@@ -7,7 +7,7 @@ import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import SmallSpinner from "@/app/components/SmallSpinner";
 import SearchSelect from "@/app/components/SearchSelect";
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+// ─── Types ────────────────────────────────────────────────────────────────────//
 
 interface LovItem {
   lov_id: number;
