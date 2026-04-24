@@ -495,7 +495,6 @@ export default function ClientAssignmentPage() {
                 type="button"
                 disabled={submitting}
                 onClick={() => {
-                  setGroup(""); setClientSearch(""); setSelectedClients([]);
                   setGroup(""); setSelectedClient(""); setService(""); setAssignGst(""); setAssignIt(""); setComplexVal(""); setFormError(null); setEditingId(null);
                 }}
                 className="px-4 py-2 text-sm rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 disabled:opacity-40 transition-colors"
