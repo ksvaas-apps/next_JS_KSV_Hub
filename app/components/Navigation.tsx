@@ -66,6 +66,7 @@ const navigationItems: NavItem[] = [
       { label: 'Invoice Verification', href: '/gst/verification' },
       { label: 'Reconciliation', href: '/gst/reconciliation' },
       { label: 'Credit Ledger', href: '/gst/credit-ledger' },
+      { label: 'Pending Documents', href: '/gst/pending-documents' },
     ],
   },
   {

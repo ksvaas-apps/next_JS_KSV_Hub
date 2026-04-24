@@ -70,6 +70,7 @@ VALUES
   ('GST Verification',           '/gst/verification',                 'Verify GST filings',                    'GST',           2,  false, NOW()),
   ('GST Reconciliation',         '/gst/reconciliation',               'GST reconciliation',                    'GST',           3,  false, NOW()),
   ('Credit Ledger',              '/gst/credit-ledger',                'GST credit ledger',                     'GST',           4,  false, NOW()),
+  ('Pending Documents',          '/gst/pending-documents',            'GST pending document follow-up tracker', 'GST',          5,  false, NOW()),
 
   -- Task
   ('Task',                       '/task',                             'Task management',                       'Task',          1,  false, NOW()),
@@ -199,6 +200,7 @@ DO $$ BEGIN
     PERFORM sysadmin._insert_grant('Admin', '/gst/verification',                 'admin');
     PERFORM sysadmin._insert_grant('Admin', '/gst/reconciliation',               'admin');
     PERFORM sysadmin._insert_grant('Admin', '/gst/credit-ledger',                'admin');
+    PERFORM sysadmin._insert_grant('Admin', '/gst/pending-documents',           'admin');
     PERFORM sysadmin._insert_grant('Admin', '/task',                             'admin');
     PERFORM sysadmin._insert_grant('Admin', '/client/client-management',         'admin');
     PERFORM sysadmin._insert_grant('Admin', '/client/client-assignment',         'admin');
@@ -228,6 +230,7 @@ DO $$ BEGIN
     PERFORM sysadmin._insert_grant('CA', '/gst/verification',                    'admin');
     PERFORM sysadmin._insert_grant('CA', '/gst/reconciliation',                  'admin');
     PERFORM sysadmin._insert_grant('CA', '/gst/credit-ledger',                   'admin');
+    PERFORM sysadmin._insert_grant('CA', '/gst/pending-documents',              'admin');
     PERFORM sysadmin._insert_grant('CA', '/task',                                'admin');
     PERFORM sysadmin._insert_grant('CA', '/client/client-management',            'admin');
     PERFORM sysadmin._insert_grant('CA', '/client/client-assignment',            'admin');
@@ -257,6 +260,7 @@ DO $$ BEGIN
     PERFORM sysadmin._insert_grant('Audit Manager', '/gst/verification',                 'admin');
     PERFORM sysadmin._insert_grant('Audit Manager', '/gst/reconciliation',               'admin');
     PERFORM sysadmin._insert_grant('Audit Manager', '/gst/credit-ledger',                'admin');
+    PERFORM sysadmin._insert_grant('Audit Manager', '/gst/pending-documents',           'admin');
     PERFORM sysadmin._insert_grant('Audit Manager', '/task',                             'admin');
     PERFORM sysadmin._insert_grant('Audit Manager', '/client/client-management',         'admin');
     PERFORM sysadmin._insert_grant('Audit Manager', '/client/client-assignment',         'admin');
@@ -285,6 +289,7 @@ DO $$ BEGIN
     PERFORM sysadmin._insert_grant('Team Lead', '/gst/verification',                 'admin');
     PERFORM sysadmin._insert_grant('Team Lead', '/gst/reconciliation',               'admin');
     PERFORM sysadmin._insert_grant('Team Lead', '/gst/credit-ledger',                'admin');
+    PERFORM sysadmin._insert_grant('Team Lead', '/gst/pending-documents',           'admin');
     PERFORM sysadmin._insert_grant('Team Lead', '/task',                             'admin');
     PERFORM sysadmin._insert_grant('Team Lead', '/client/client-management',         'admin');
     PERFORM sysadmin._insert_grant('Team Lead', '/client/client-assignment',         'admin');
@@ -326,6 +331,7 @@ DO $$ BEGIN
     PERFORM sysadmin._insert_grant('Relationship Manager', '/task',                             'edit');
     PERFORM sysadmin._insert_grant('Relationship Manager', '/gst/invoices',                     'edit');  -- Invoice Management
     PERFORM sysadmin._insert_grant('Relationship Manager', '/gst/verification',                 'edit');  -- Invoice Validation
+    PERFORM sysadmin._insert_grant('Relationship Manager', '/gst/pending-documents',            'edit');
     PERFORM sysadmin._insert_grant('Relationship Manager', '/finance/stmt-import',              'edit');
     PERFORM sysadmin._insert_grant('Relationship Manager', '/finance/stmt-errors',              'edit');  -- Stmt Error Mgt
     PERFORM sysadmin._insert_grant('Relationship Manager', '/finance/stmt-validation',          'edit');  -- Stmt Verification

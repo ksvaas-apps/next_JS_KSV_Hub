@@ -3,7 +3,7 @@ import { getS3Client, s3PublicUrl } from '@/app/lib/s3';
 import { encrypt } from '@/app/lib/crypto';
 import { auth } from '@/auth';
 
-const ALLOWED_BUCKETS = new Set(['master-docs', 'bank-statements', 'inv-processing', 'gst-reconciliation']);
+const ALLOWED_BUCKETS = new Set(['master-docs', 'bank-statements', 'inv-processing', 'gst-reconciliation', 'task-docs']);
 const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
 const ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
