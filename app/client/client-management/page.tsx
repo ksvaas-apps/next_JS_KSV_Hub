@@ -30,7 +30,7 @@ async function attachPost(fd: FormData, hash?: string | null): Promise<void> {
 const REG_NO_RULES: { keywords: string[]; placeholder: string; hint: string; pattern: RegExp }[] = [
   { keywords: ['pan'],                  placeholder: 'ABCDE1234F',            hint: '5 letters + 4 digits + 1 letter (e.g. ABCDE1234F)',              pattern: /^[A-Z]{5}[0-9]{4}[A-Z]$/ },
   { keywords: ['tan'],                  placeholder: 'ABCD12345E',            hint: '4 letters + 5 digits + 1 letter (e.g. ABCD12345E)',              pattern: /^[A-Z]{4}[0-9]{5}[A-Z]$/ },
-  { keywords: ['gst', 'gstin'],         placeholder: '33AAAAA0000A1Z5',       hint: '15 chars, 15th digit is alphanumeric (e.g. 33AAAAA0000A1Z5)',   pattern: /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/ },
+  { keywords: ['gst', 'gstin'],         placeholder: '33AAAAA0000A1Z5',       hint: '15 chars, 15th digit is alphanumeric (e.g. 33AAAAA0000A1Z5)',   pattern: /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z][A-Z][0-9A-Z]$/ },
   { keywords: ['cin'],                  placeholder: 'U12345AB2000PLC123456', hint: '21 chars CIN format (e.g. U12345AB2000PLC123456)',               pattern: /^[UL][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/ },
   { keywords: ['llpin'],                placeholder: 'AAA-0000',              hint: '2-3 letters, dash, 4-6 digits (e.g. AAA-0000)',                  pattern: /^[A-Z]{2,3}-[0-9]{4,6}$/ },
   { keywords: ['aadhaar', 'aadhar'],    placeholder: '123456789012',          hint: '12 digits (e.g. 123456789012)',                                  pattern: /^[0-9]{12}$/ },
@@ -2582,15 +2582,19 @@ export default function ClientManagementPage() {
                         <h3 className="text-sm font-bold text-slate-800">Key Persons</h3>
                         <p className="text-xs text-slate-400 mt-0.5">Directors, partners, proprietors, authorised signatories</p>
                       </div>
-                      {!viewMode && (
-                        <button onClick={openKeyPersonNew}
-                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 transition">
-                          <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-                          </svg>
-                          Add Key Person
-                        </button>
-                      )}
+                      {!viewMode && (() => {
+                        const atLimit = isIndividual && keyPersons.length >= 1;
+                        return (
+                          <button onClick={atLimit ? undefined : openKeyPersonNew} disabled={atLimit}
+                            title={atLimit ? "Individual clients can only have one key person" : undefined}
+                            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${atLimit ? "bg-indigo-200 text-indigo-400 cursor-not-allowed" : "bg-indigo-700 text-white hover:bg-indigo-800"}`}>
+                            <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                            </svg>
+                            Add Key Person
+                          </button>
+                        );
+                      })()}
                     </div>
 
                     {kpSaved && (
