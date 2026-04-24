@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 
 const PY_API_URL = process.env.PY_API_URL;
-if (!PY_API_URL) throw new Error("PY_API_URL environment variable is not configured");
 
 function buildAuthHeader() {
   const username = process.env.API_USERNAME ?? "";

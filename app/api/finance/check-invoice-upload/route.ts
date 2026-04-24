@@ -3,7 +3,6 @@ import { encrypt } from "@/app/lib/crypto";
 import { auth } from "@/auth";
 
 const PY_API_URL = process.env.PY_API_URL;
-if (!PY_API_URL) throw new Error("PY_API_URL environment variable is not configured");
 
 function buildAuthHeader() {
   const u = process.env.API_USERNAME ?? "";
