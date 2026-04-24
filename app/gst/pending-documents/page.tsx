@@ -592,63 +592,70 @@ export default function PendingDocumentsPage() {
 
   return (
     <div className="flex flex-col min-h-0 h-full">
-      <PageHeader category="GST" title="Pending Documents" sticky>
-        <span className="text-xs text-slate-500 font-medium">
-          {period} · FY {finYear}
-        </span>
-      </PageHeader>
+      <PageHeader category="GST" title="Pending Documents" sticky />
+
+      {/* ── Filter Bar ───────────────────────────────────────────────────── */}
+      <div className="shrink-0 bg-white border-b border-slate-100 px-4 py-3 shadow-sm">
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="w-40">
+            <SearchSelect
+              label="Client Group"
+              value={groupFilter}
+              options={[{ label: "All Groups", value: "" }, ...groupOptions]}
+              onChange={(v) => { setGroupFilter(v); setClientFilter(""); }}
+              placeholder="All Groups"
+              loading={loading}
+            />
+          </div>
+          <div className="flex-1 min-w-[160px]">
+            <SearchSelect
+              label="Client Name"
+              value={clientFilter}
+              options={[{ label: "All Clients", value: "" }, ...clientOptions]}
+              onChange={setClientFilter}
+              placeholder="All Clients"
+              loading={loading}
+            />
+          </div>
+          <div className="w-36">
+            <SearchSelect
+              label="Bill Type"
+              value={billTypeFilter}
+              options={[{ label: "All", value: "" }, ...BILL_TYPE_OPTIONS]}
+              onChange={setBillTypeFilter}
+              placeholder="All"
+            />
+          </div>
+          <div className="w-40">
+            <SearchSelect
+              label="Task Filter"
+              value={taskFilter}
+              options={TASK_FILTER_OPTIONS}
+              onChange={setTaskFilter}
+            />
+          </div>
+          <button
+            onClick={fetchTasks}
+            disabled={loading || !isReady}
+            className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-bold text-white
+              bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800
+              disabled:opacity-50 disabled:cursor-not-allowed shadow-sm shadow-indigo-200 transition"
+          >
+            {loading ? (
+              <span className="animate-spin h-3.5 w-3.5 border-2 border-white border-t-transparent rounded-full" />
+            ) : (
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                <path strokeLinecap="round" strokeLinejoin="round"
+                  d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+              </svg>
+            )}
+            Refresh
+          </button>
+          <span className="ml-auto text-xs text-slate-400 font-medium self-center">{period} · FY {finYear}</span>
+        </div>
+      </div>
 
       <div className="flex-1 overflow-auto px-6 py-5 space-y-5">
-        {/* ── Filter Bar ─────────────────────────────────────────────────── */}
-        <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4">
-          <div className="flex flex-wrap gap-4 items-end">
-            <div className="w-44">
-              <SearchSelect
-                label="Client Group"
-                value={groupFilter}
-                options={[{ label: "All Groups", value: "" }, ...groupOptions]}
-                onChange={(v) => { setGroupFilter(v); setClientFilter(""); }}
-                placeholder="All Groups"
-                loading={loading}
-              />
-            </div>
-            <div className="flex-1 min-w-[180px]">
-              <SearchSelect
-                label="Client Name"
-                value={clientFilter}
-                options={[{ label: "All Clients", value: "" }, ...clientOptions]}
-                onChange={setClientFilter}
-                placeholder="All Clients"
-                loading={loading}
-              />
-            </div>
-            <div className="w-44">
-              <SearchSelect
-                label="Bill Type"
-                value={billTypeFilter}
-                options={[{ label: "All", value: "" }, ...BILL_TYPE_OPTIONS]}
-                onChange={setBillTypeFilter}
-                placeholder="All"
-              />
-            </div>
-            <div className="w-48">
-              <SearchSelect
-                label="Task Filter"
-                value={taskFilter}
-                options={TASK_FILTER_OPTIONS}
-                onChange={setTaskFilter}
-              />
-            </div>
-            <button
-              onClick={fetchTasks}
-              disabled={loading || !isReady}
-              className="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold transition-colors flex items-center gap-2"
-            >
-              {loading ? <SmallSpinner /> : null}
-              Refresh
-            </button>
-          </div>
-        </div>
 
         {/* ── Stat Cards ──────────────────────────────────────────────────── */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
