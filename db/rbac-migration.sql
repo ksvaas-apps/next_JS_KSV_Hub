@@ -84,6 +84,7 @@ VALUES
   ('Signup Approvals',           '/admin/signup-approvals',           'Approve new user signups',              'Admin',         1,  false, NOW()),
   ('LOV Management',             '/admin/lov-management',             'Manage list-of-values',                 'Admin',         2,  false, NOW()),
   ('View Report',                '/admin/view-report',                'System activity report',                'Admin',         3,  false, NOW()),
+  ('Employee Deactivation',      '/admin/employee-deactivation',      'End-date and deactivate employee accounts', 'Admin',     4,  false, NOW()),
 
   -- Communication
   ('Mail Dashboard',             '/communication/mails',              'View and manage all emails',            'Communication', 1,  false, NOW()),
@@ -208,6 +209,7 @@ DO $$ BEGIN
     PERFORM sysadmin._insert_grant('Admin', '/admin/signup-approvals',           'admin');
     PERFORM sysadmin._insert_grant('Admin', '/admin/lov-management',             'admin');
     PERFORM sysadmin._insert_grant('Admin', '/admin/view-report',                'admin');
+    PERFORM sysadmin._insert_grant('Admin', '/admin/employee-deactivation',      'admin');
     PERFORM sysadmin._insert_grant('Admin', '/communication/mails',              'admin');
     PERFORM sysadmin._insert_grant('Admin', '/communication/unassigned-mails',   'admin');
     PERFORM sysadmin._insert_grant('Admin', '/communication/calls',              'admin');
@@ -238,6 +240,7 @@ DO $$ BEGIN
     PERFORM sysadmin._insert_grant('CA', '/admin/signup-approvals',              'admin');
     PERFORM sysadmin._insert_grant('CA', '/admin/lov-management',                'admin');
     PERFORM sysadmin._insert_grant('CA', '/admin/view-report',                   'admin');
+    PERFORM sysadmin._insert_grant('CA', '/admin/employee-deactivation',         'admin');
     PERFORM sysadmin._insert_grant('CA', '/communication/mails',                 'admin');
     PERFORM sysadmin._insert_grant('CA', '/communication/unassigned-mails',      'admin');
     PERFORM sysadmin._insert_grant('CA', '/communication/calls',                 'admin');

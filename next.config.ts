@@ -5,9 +5,8 @@ const nextConfig: NextConfig = {
   output: "standalone",
   // Disable source maps so the browser Initiator tab cannot reveal source code
   productionBrowserSourceMaps: false,
-  experimental: {
-    serverSourceMaps: false,
-  },
+  // Turbopack is the default dev bundler in Next.js 16
+  turbopack: {},
   logging: {
     fetches: {
       // Suppress noisy internal auth callback logs in development

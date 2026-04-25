@@ -90,6 +90,7 @@ const navigationItems: NavItem[] = [
     icon: '⚙️',
     children: [
       { label: 'Signup Approvals', href: '/admin/signup-approvals' },
+      { label: 'Employee Deactivation', href: '/admin/employee-deactivation' },
       { label: 'LOV Management', href: '/admin/lov-management' },
       { label: 'View Report', href: '/admin/view-report' },
     ],

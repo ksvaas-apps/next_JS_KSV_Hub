@@ -54,14 +54,14 @@ const BILL_TYPE_OPTIONS = [
 // ─── GraphQL ──────────────────────────────────────────────────────────────────
 
 const QUERY_TASKS = `
-  query PendingGSTDocs($period: String!, $finYear: String!) {
+  query PendingGSTDocs($period: String!, $finYear: String!, $statusId: Int!, $serviceId: Int!, $roleId: Int!) {
     task_task_t(
       where: {
-        status_id: { _eq: 86 }
-        service_id: { _eq: 56 }
+        status_id: { _eq: $statusId }
+        service_id: { _eq: $serviceId }
         fin_year: { _eq: $finYear }
         period: { _eq: $period }
-        employee_t: { emp_role_map_ts: { role_id: { _eq: 315 } } }
+        employee_t: { emp_role_map_ts: { role_id: { _eq: $roleId } } }
       }
     ) {
       task_id
@@ -82,7 +82,7 @@ const QUERY_TASKS = `
         lov_t { value }
         client_contact { ct_person ct_number }
       }
-      task_update_ts(order_by: { creation_date: desc }, limit: 2) {
+      task_update_ts(order_by: { creation_date: desc }, limit: 10) {
         sub_status_id
       }
     }
@@ -109,6 +109,22 @@ const MUTATION_INSERT_ATTACHMENT = `
   mutation InsertAttachment($objects: [common_attachment_t_insert_input!]!) {
     insert_common_attachment_t(objects: $objects) {
       returning { attachment_id }
+    }
+  }
+`;
+
+const QUERY_TASK_UPDATES = `
+  query TaskUpdates($taskId: Int!) {
+    task_task_update_t(
+      where: { task_id: { _eq: $taskId } }
+      order_by: { creation_date: desc }
+    ) {
+      task_update_id
+      u_sub
+      u_desc
+      sub_status_id
+      time_spent
+      creation_date
     }
   }
 `;
@@ -142,6 +158,15 @@ interface FlatTask extends Omit<RawTask, "client_t"> {
   client_group: string | null;
   contact_person: string | null;
   contact_number: string | null;
+}
+
+interface TaskUpdateRecord {
+  task_update_id: number;
+  u_sub: string | null;
+  u_desc: string | null;
+  sub_status_id: number | null;
+  time_spent: number | null;
+  creation_date: string;
 }
 
 // ─── Filter & Sort helpers (port of Appsmith filter_mgnt) ─────────────────────
@@ -231,18 +256,43 @@ function suggestNextFollowUp(
 ): Date | null {
   if (notPickId === null) return null;
   const now = new Date();
-  const addMinutes = (m: number) => new Date(now.getTime() + m * 60_000);
-  const addDays = (d: number) => new Date(now.getTime() + d * 86_400_000);
 
-  const first = recentUpdates[0]?.sub_status_id ?? null;
-  const second = recentUpdates[1]?.sub_status_id ?? null;
+  // Count consecutive "Not Pick a Call" from the most recent update downwards
+  let consecutive = 0;
+  for (const u of recentUpdates) {
+    if (u.sub_status_id === notPickId) consecutive++;
+    else break;
+  }
 
-  if (recentUpdates.length === 0) return addMinutes(30);
-  if (recentUpdates.length === 1) return first === notPickId ? addMinutes(120) : addMinutes(30);
+  const todayEOD = new Date(now);
+  todayEOD.setHours(16, 30, 0, 0);
 
-  if (first === notPickId && second === notPickId) return addDays(1);
-  if (first === notPickId) return addMinutes(120);
-  return addMinutes(30);
+  const tomorrowMorning = new Date(now);
+  tomorrowMorning.setDate(tomorrowMorning.getDate() + 1);
+  tomorrowMorning.setHours(10, 0, 0, 0);
+
+  const tomorrowEOD = new Date(now);
+  tomorrowEOD.setDate(tomorrowEOD.getDate() + 1);
+  tomorrowEOD.setHours(16, 30, 0, 0);
+
+  const nextDayMorning = new Date(now);
+  nextDayMorning.setDate(nextDayMorning.getDate() + 1);
+  nextDayMorning.setHours(10, 0, 0, 0);
+
+  switch (consecutive) {
+    case 0: // 1st not-pick → +30 mins
+      return new Date(now.getTime() + 30 * 60_000);
+    case 1: // 2nd not-pick → +2 hours
+      return new Date(now.getTime() + 120 * 60_000);
+    case 2: // 3rd not-pick → today EOD (4:30 PM); if already past, tomorrow EOD
+      return now < todayEOD ? todayEOD : tomorrowEOD;
+    case 3: // 4th not-pick → tomorrow morning (10 AM)
+      return tomorrowMorning;
+    case 4: // 5th not-pick → tomorrow EOD (4:30 PM)
+      return tomorrowEOD;
+    default: // 6th+ not-pick → once a day, next day 10 AM
+      return nextDayMorning;
+  }
 }
 
 // ─── Main Component ───────────────────────────────────────────────────────────
@@ -257,6 +307,7 @@ export default function PendingDocumentsPage() {
     "Services",
     "Sub Status",
     "Attachment Type",
+    "Role",
   ]);
 
   const subStatusOptions = useMemo(
@@ -277,6 +328,19 @@ export default function PendingDocumentsPage() {
     [lovData]
   );
 
+  // ─── Resolved LOV IDs (no hardcoding — survives migration) ───────────────
+  const pendingStatusId      = useMemo(() => getLovId("Task Status", "Document Pending"),   [getLovId]);
+  const docReceivedStatusId  = useMemo(() => getLovId("Task Status", "Document Received"),  [getLovId]);
+  const taskCompletedStatusId= useMemo(() => getLovId("Task Status", "Task Completed"),     [getLovId]);
+  const noPurchaseBillStatusId=useMemo(() => getLovId("Task Status", "No Purchase Bill"),   [getLovId]);
+  const nilReturnStatusId    = useMemo(() => getLovId("Task Status", "Nil Return"),         [getLovId]);
+  const attachTypeNoBillId   = useMemo(() => getLovId("Attachment Type", "No Bill Proof"),  [getLovId]);
+  const gstServiceId         = useMemo(() => getLovId("Services",    "GST Filing"),         [getLovId]);
+  const rmRoleId             = useMemo(() => getLovId("Role",        "Relationship Manager"),[getLovId]);
+  // Sub Status LOV IDs — compare by ID in handleSubmit, not by label string
+  const docReceiveSubStatusId= useMemo(() => getLovId("Sub Status",  "Document Received"),  [getLovId]);
+  const noBillSubStatusId    = useMemo(() => getLovId("Sub Status",  "No Bill"),            [getLovId]);
+
   // ─── Task data ────────────────────────────────────────────────────────────
 
   const [rawTasks, setRawTasks] = useState<RawTask[]>([]);
@@ -287,17 +351,24 @@ export default function PendingDocumentsPage() {
   const finYear = useMemo(() => getFinYear(), []);
 
   const fetchTasks = useCallback(async () => {
+    if (pendingStatusId === null || gstServiceId === null || rmRoleId === null) return;
     setLoading(true);
     setError(null);
     try {
-      const data = await gql(QUERY_TASKS, { period, finYear });
+      const data = await gql(QUERY_TASKS, {
+        period,
+        finYear,
+        statusId:  pendingStatusId,
+        serviceId: gstServiceId,
+        roleId:    rmRoleId,
+      });
       setRawTasks(data?.task_task_t ?? []);
     } catch (e) {
       setError("Failed to load tasks");
     } finally {
       setLoading(false);
     }
-  }, [period, finYear]);
+  }, [period, finYear, pendingStatusId, gstServiceId, rmRoleId]);
 
   useEffect(() => {
     if (sessionStatus === "authenticated") fetchTasks();
@@ -361,13 +432,15 @@ export default function PendingDocumentsPage() {
 
   const [submitting, setSubmitting] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
+  const [taskUpdates, setTaskUpdates] = useState<TaskUpdateRecord[]>([]);
+  const [updatesLoading, setUpdatesLoading] = useState(false);
 
   const statusLabel = useMemo(
     () => subStatusOptions.find((o) => o.value === statusValue)?.label ?? "",
     [subStatusOptions, statusValue]
   );
 
-  const showFileUpload = statusLabel === "No Bill";
+  const showFileUpload = noBillSubStatusId !== null && Number(statusValue) === noBillSubStatusId;
 
   function openModal(task: FlatTask) {
     setSelectedTask(task);
@@ -377,13 +450,31 @@ export default function PendingDocumentsPage() {
     setDescription("");
     setAttachFile(null);
     setModalError(null);
+    setTaskUpdates([]);
     if (fileInputRef.current) fileInputRef.current.value = "";
     setModalOpen(true);
+    // Fetch update history in background
+    setUpdatesLoading(true);
+    gql(QUERY_TASK_UPDATES, { taskId: task.task_id })
+      .then((data) => setTaskUpdates(data?.task_task_update_t ?? []))
+      .catch(() => setTaskUpdates([]))
+      .finally(() => setUpdatesLoading(false));
   }
 
   function closeModal() {
     setModalOpen(false);
     setSelectedTask(null);
+    setTaskUpdates([]);
+  }
+
+  function handleCallAndOpen(e: React.MouseEvent, task: FlatTask) {
+    e.stopPropagation();
+    if (task.contact_number) {
+      const link = document.createElement("a");
+      link.href = `tel:${task.contact_number}`;
+      link.click();
+    }
+    openModal(task);
   }
 
   // Auto-suggest follow-up when "Not Pick a Call" is selected
@@ -447,10 +538,14 @@ export default function PendingDocumentsPage() {
       }
 
       // ── Build task updates ──
-      const completedStatusId = getLovId("Task Status", "Task Completed");
-      const isDocReceive = statusLabel === "Document Receive";
-      const isNoBill = statusLabel === "No Bill";
+      // Compare by resolved LOV ID — avoids silent failures if DB label text ever differs
+      const isDocReceive = docReceiveSubStatusId !== null && Number(statusValue) === docReceiveSubStatusId;
+      const isNoBill     = noBillSubStatusId     !== null && Number(statusValue) === noBillSubStatusId;
       const isChild = !!selectedTask.parent_task_id;
+
+      if ((isDocReceive || isNoBill) && taskCompletedStatusId === null) {
+        setModalError("LOV 'Task Completed' not found"); setSubmitting(false); return;
+      }
 
       const updates: any[] = [
         {
@@ -459,27 +554,29 @@ export default function PendingDocumentsPage() {
             last_updated_by: userId,
             last_updated_date: nowISO,
             ...(followUpDate ? { nxt_flw_up: new Date(followUpDate).toISOString() } : {}),
-            ...((isDocReceive || isNoBill) && completedStatusId
-              ? { status_id: completedStatusId }
+            // If this task IS the parent (no parent_task_id): mark as Document Received (87)
+            // If this task is a child (has parent_task_id): mark as Task Completed (90)
+            ...(isDocReceive
+              ? { status_id: isChild ? taskCompletedStatusId : docReceivedStatusId }
+              : isNoBill && taskCompletedStatusId
+              ? { status_id: taskCompletedStatusId }
               : {}),
           },
         },
       ];
 
       if (isDocReceive && isChild) {
-        const docReceivedId = getLovId("Task Status", "Document Received");
-        if (!docReceivedId) { setModalError("LOV 'Document Received' not found"); setSubmitting(false); return; }
+        if (!docReceivedStatusId) { setModalError("LOV 'Document Received' not found"); setSubmitting(false); return; }
         updates.push({
           where: { task_id: { _eq: selectedTask.parent_task_id } },
-          _set: { status_id: docReceivedId, last_updated_by: userId, last_updated_date: nowISO },
+          _set: { status_id: docReceivedStatusId, last_updated_by: userId, last_updated_date: nowISO },
         });
       }
 
       if (isNoBill && isChild) {
-        const statusValue2 =
-          selectedTask.bill_type === "Purchase" ? "No Purchase Bill" : "Nil Return";
-        const noBillStatusId = getLovId("Task Status", statusValue2);
-        if (!noBillStatusId) { setModalError(`LOV '${statusValue2}' not found`); setSubmitting(false); return; }
+        const noBillStatusId = selectedTask.bill_type === "Purchase" ? noPurchaseBillStatusId : nilReturnStatusId;
+        const noBillLabel    = selectedTask.bill_type === "Purchase" ? "No Purchase Bill" : "Nil Return";
+        if (!noBillStatusId) { setModalError(`LOV '${noBillLabel}' not found`); setSubmitting(false); return; }
         updates.push({
           where: { task_id: { _eq: selectedTask.parent_task_id } },
           _set: { status_id: noBillStatusId, last_updated_by: userId, last_updated_date: nowISO },
@@ -559,8 +656,7 @@ export default function PendingDocumentsPage() {
         const url: string = uploadData.url ?? "";
         const bucket: string = uploadData.bucket ?? "task-docs";
         const path: string = uploadData.key ?? "";
-        const typId = getLovId("Attachment Type", "No Bill Proof");
-        if (!typId) { setModalError("Attachment type 'No Bill Proof' not found"); setSubmitting(false); return; }
+        if (!attachTypeNoBillId) { setModalError("Attachment type 'No Bill Proof' not found"); setSubmitting(false); return; }
 
         await gql(MUTATION_INSERT_ATTACHMENT, {
           objects: insertedIds.map((row) => ({
@@ -570,14 +666,26 @@ export default function PendingDocumentsPage() {
             attach_path: path,
             attach_url: url,
             doc_hash: fileHash,
-            attachment_type_id: typId,
+            attachment_type_id: attachTypeNoBillId,
             added_by: userId ?? null,
           })),
         });
       }
 
-      await fetchTasks();
+      // ── Remove completed tasks immediately; refetch silently in background ──
+      if (isDocReceive || isNoBill) {
+        // Build set of all task IDs to remove:
+        // - always remove the child task itself
+        // - if it has a parent, the parent's status also changed (Document Received /
+        //   No Purchase Bill / Nil Return) so remove it too
+        const idsToRemove = new Set<number>([selectedTask.task_id]);
+        if (isChild && selectedTask.parent_task_id) {
+          idsToRemove.add(selectedTask.parent_task_id);
+        }
+        setRawTasks((prev) => prev.filter((t) => !idsToRemove.has(t.task_id)));
+      }
       closeModal();
+      fetchTasks(); // background sync
     } catch (e) {
       console.error(e);
       setModalError("An unexpected error occurred");
@@ -714,8 +822,6 @@ export default function PendingDocumentsPage() {
                       "Client Name",
                       "Bill Type",
                       "Period",
-                      "Contact Person",
-                      "Contact Number",
                       "Subject",
                       "Next Follow Up",
                       "Action",
@@ -751,12 +857,6 @@ export default function PendingDocumentsPage() {
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap text-slate-600">
                           {t.period}
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-slate-600">
-                          {t.contact_person ?? "—"}
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-slate-600">
-                          {t.contact_number ?? "—"}
                         </td>
                         <td className="px-4 py-3 text-slate-600 max-w-xs truncate">
                           {t.subject}
@@ -794,23 +894,27 @@ export default function PendingDocumentsPage() {
 
       {/* ── Update Modal ──────────────────────────────────────────────────── */}
       {modalOpen && selectedTask && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           {/* Backdrop */}
-          <div
-            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
-            onClick={closeModal}
-          />
+          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" />
 
-          <div className="relative z-10 w-full max-w-xl mx-4 bg-white rounded-2xl shadow-2xl overflow-hidden">
+          <div className="relative z-10 w-full max-w-2xl bg-white rounded-2xl shadow-2xl flex flex-col max-h-[90vh]">
             {/* Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50 shrink-0">
               <div>
                 <p className="text-xs text-slate-500 font-semibold uppercase tracking-widest">
                   Update Task
                 </p>
-                <p className="text-base font-bold text-slate-800 leading-tight">
-                  {selectedTask.client_name}
-                </p>
+                <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                  {selectedTask.client_group && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-700">
+                      {selectedTask.client_group}
+                    </span>
+                  )}
+                  <p className="text-base font-bold text-slate-800 leading-tight">
+                    {selectedTask.client_name}
+                  </p>
+                </div>
               </div>
               <button
                 onClick={closeModal}
@@ -823,42 +927,163 @@ export default function PendingDocumentsPage() {
             </div>
 
             {/* Task info strip */}
-            <div className="flex gap-3 px-6 py-3 bg-indigo-50/60 border-b border-indigo-100 text-xs text-indigo-700 font-medium flex-wrap">
-              <span>Period: {selectedTask.period}</span>
-              <span className="text-indigo-300">|</span>
-              <span>Bill: {selectedTask.bill_type ?? "—"}</span>
-              <span className="text-indigo-300">|</span>
-              <span>Task ID: {selectedTask.task_id}</span>
-              {selectedTask.parent_task_id && (
-                <>
-                  <span className="text-indigo-300">|</span>
-                  <span>Parent: {selectedTask.parent_task_id}</span>
-                </>
-              )}
+            <div className="px-6 py-3 bg-indigo-50/60 border-b border-indigo-100 shrink-0 space-y-1">
+              <p className="text-sm font-semibold text-slate-700">{selectedTask.subject}</p>
+              <div className="flex gap-3 text-xs text-indigo-700 font-medium flex-wrap">
+                <span>Period: {selectedTask.period}</span>
+                <span className="text-indigo-300">|</span>
+                <span>Bill: {selectedTask.bill_type ?? "—"}</span>
+                <span className="text-indigo-300">|</span>
+                <span>Task ID: {selectedTask.task_id}</span>
+                {selectedTask.parent_task_id && (
+                  <>
+                    <span className="text-indigo-300">|</span>
+                    <span>Parent: {selectedTask.parent_task_id}</span>
+                  </>
+                )}
+                {selectedTask.contact_person && (
+                  <>
+                    <span className="text-indigo-300">|</span>
+                    <span className="inline-flex items-center gap-1.5">
+                      {selectedTask.contact_person}
+                      {selectedTask.contact_number && (
+                        <>
+                          <span>·</span>
+                          <a
+                            href={`tel:${selectedTask.contact_number}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 text-emerald-300 hover:text-emerald-100 font-medium"
+                            title={`Call ${selectedTask.contact_person}`}
+                          >
+                            <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                              <path strokeLinecap="round" strokeLinejoin="round"
+                                d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" />
+                            </svg>
+                            {selectedTask.contact_number}
+                          </a>
+                        </>
+                      )}
+                    </span>
+                  </>
+                )}
+              </div>
             </div>
 
-            {/* Form */}
-            <div className="px-6 py-5 space-y-4">
-              <div className="grid grid-cols-2 gap-4">
+            {/* Scrollable body */}
+            <div className="overflow-y-auto flex-1">
+
+              {/* Updates History */}
+              <div className="px-6 pt-4 pb-3 border-b border-slate-200">
+                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
+                  Update History
+                </p>
+                {updatesLoading ? (
+                  <div className="flex items-center gap-2 text-sm text-slate-400 py-2">
+                    <SmallSpinner />
+                    <span>Loading…</span>
+                  </div>
+                ) : taskUpdates.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic py-1">No updates yet</p>
+                ) : (
+                  <div className="space-y-2">
+                    {taskUpdates.map((u) => {
+                      const sLabel = subStatusOptions.find(
+                        (o) => Number(o.value) === u.sub_status_id
+                      )?.label;
+                      return (
+                        <div
+                          key={u.task_update_id}
+                          className="bg-slate-50 rounded-lg px-3 py-2 text-xs border border-slate-100"
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {sLabel && (
+                                <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 font-semibold">
+                                  {sLabel}
+                                </span>
+                              )}
+                              {u.u_sub && (
+                                <span className="text-slate-500">{u.u_sub}</span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2 text-slate-400 shrink-0">
+                              {u.time_spent != null && <span>{u.time_spent} min</span>}
+                              <span>{formatDateTime(u.creation_date)}</span>
+                            </div>
+                          </div>
+                          {u.u_desc && (
+                            <p className="text-slate-600 whitespace-pre-wrap">{u.u_desc}</p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Add Update Form */}
+              <div className="px-6 py-5 space-y-4">
+                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                  Add Update
+                </p>
                 {/* Status */}
                 <div>
                   <label className="block text-xs font-semibold text-indigo-700 mb-1.5 uppercase tracking-wide">
                     Status *
                   </label>
-                  <SearchSelect
-                    value={statusValue}
-                    options={subStatusOptions}
-                    onChange={handleStatusChange}
-                    placeholder="Select status"
-                    loading={lovLoading}
-                  />
+                  {lovLoading ? (
+                    <div className="flex items-center gap-2 text-xs text-slate-400"><SmallSpinner /> Loading…</div>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {subStatusOptions.map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => handleStatusChange(opt.value)}
+                          className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                            statusValue === opt.value
+                              ? "bg-indigo-600 border-indigo-600 text-white shadow-sm"
+                              : "bg-white border-slate-300 text-slate-700 hover:border-indigo-400 hover:text-indigo-700 hover:bg-indigo-50"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
+
 
                 {/* Follow Up Date */}
                 <div>
-                  <label className="block text-xs font-semibold text-indigo-700 mb-1.5 uppercase tracking-wide">
-                    Follow Up Date{(statusLabel === "Follow Up" || statusLabel === "Partial Document") ? " *" : ""}
-                  </label>
+                  <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+                    <label className="text-xs font-semibold text-indigo-700 uppercase tracking-wide shrink-0">
+                      Follow Up Date{(statusLabel === "Follow Up" || statusLabel === "Partial Document") ? " *" : ""}
+                    </label>
+                  {/* Quick-select presets */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { label: "½ hr", fn: () => { const d = new Date(); d.setMinutes(d.getMinutes() + 30); return d; } },
+                      { label: "Today EOD", fn: () => { const d = new Date(); d.setHours(16, 30, 0, 0); return d; } },
+                      { label: "Tomorrow", fn: () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(10, 0, 0, 0); return d; } },
+                      { label: "+2 Days", fn: () => { const d = new Date(); d.setDate(d.getDate() + 2); d.setHours(10, 0, 0, 0); return d; } },
+                    ].map((preset) => {
+                      const pad = (n: number) => String(n).padStart(2, "0");
+                      const toInputVal = (d: Date) =>
+                        `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => setFollowUpDate(toInputVal(preset.fn()))}
+                          className="px-2.5 py-1 text-xs font-medium rounded-md border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 hover:border-indigo-400 transition-colors"
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  </div>
                   <input
                     type="datetime-local"
                     value={followUpDate}
@@ -866,80 +1091,80 @@ export default function PendingDocumentsPage() {
                     className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-700"
                   />
                 </div>
-              </div>
 
-              {/* Spend Time */}
-              <div>
-                <label className="block text-xs font-semibold text-indigo-700 mb-1.5 uppercase tracking-wide">
-                  Time Spent (minutes)
-                </label>
-                <input
-                  type="number"
-                  value={spendTime}
-                  onChange={(e) => setSpendTime(e.target.value)}
-                  placeholder="e.g. 30"
-                  min={0}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-700"
-                />
-              </div>
-
-              {/* Description */}
-              <div>
-                <label className="block text-xs font-semibold text-indigo-700 mb-1.5 uppercase tracking-wide">
-                  Description *
-                </label>
-                <textarea
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  rows={3}
-                  placeholder="Enter update description…"
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-700 resize-none"
-                />
-              </div>
-
-              {/* File Upload — visible only when status is "No Bill" */}
-              {showFileUpload && (
+                {/* Spend Time */}
                 <div>
                   <label className="block text-xs font-semibold text-indigo-700 mb-1.5 uppercase tracking-wide">
-                    No Bill Proof *
+                    Time Spent (minutes)
                   </label>
-                  <div className="flex items-center gap-3">
-                    <label className="flex items-center gap-2 px-4 py-2 border-2 border-dashed border-indigo-300 rounded-lg cursor-pointer hover:border-indigo-500 transition-colors text-sm text-indigo-600 font-medium">
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                        <polyline points="17 8 12 3 7 8" />
-                        <line x1="12" y1="3" x2="12" y2="15" />
-                      </svg>
-                      {attachFile ? attachFile.name : "Choose file"}
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        className="sr-only"
-                        onChange={(e) => setAttachFile(e.target.files?.[0] ?? null)}
-                      />
-                    </label>
-                    {attachFile && (
-                      <button
-                        onClick={() => { setAttachFile(null); if (fileInputRef.current) fileInputRef.current.value = ""; }}
-                        className="text-xs text-rose-500 hover:text-rose-700"
-                      >
-                        Remove
-                      </button>
-                    )}
-                  </div>
+                  <input
+                    type="number"
+                    value={spendTime}
+                    onChange={(e) => setSpendTime(e.target.value)}
+                    placeholder="e.g. 30"
+                    min={0}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-700"
+                  />
                 </div>
-              )}
 
-              {/* Error */}
-              {modalError && (
-                <div className="bg-rose-50 border border-rose-200 text-rose-700 rounded-lg px-4 py-3 text-sm">
-                  {modalError}
+                {/* Description */}
+                <div>
+                  <label className="block text-xs font-semibold text-indigo-700 mb-1.5 uppercase tracking-wide">
+                    Description *
+                  </label>
+                  <textarea
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    rows={3}
+                    placeholder="Enter update description…"
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-700 resize-none"
+                  />
                 </div>
-              )}
+
+                {/* File Upload — visible only when status is "No Bill" */}
+                {showFileUpload && (
+                  <div>
+                    <label className="block text-xs font-semibold text-indigo-700 mb-1.5 uppercase tracking-wide">
+                      No Bill Proof *
+                    </label>
+                    <div className="flex items-center gap-3">
+                      <label className="flex items-center gap-2 px-4 py-2 border-2 border-dashed border-indigo-300 rounded-lg cursor-pointer hover:border-indigo-500 transition-colors text-sm text-indigo-600 font-medium">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                          <polyline points="17 8 12 3 7 8" />
+                          <line x1="12" y1="3" x2="12" y2="15" />
+                        </svg>
+                        {attachFile ? attachFile.name : "Choose file"}
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          className="sr-only"
+                          onChange={(e) => setAttachFile(e.target.files?.[0] ?? null)}
+                        />
+                      </label>
+                      {attachFile && (
+                        <button
+                          onClick={() => { setAttachFile(null); if (fileInputRef.current) fileInputRef.current.value = ""; }}
+                          className="text-xs text-rose-500 hover:text-rose-700"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Error */}
+                {modalError && (
+                  <div className="bg-rose-50 border border-rose-200 text-rose-700 rounded-lg px-4 py-3 text-sm">
+                    {modalError}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Footer */}
-            <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-200 bg-slate-50">
+            <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-200 bg-slate-50 shrink-0">
               <button
                 onClick={closeModal}
                 disabled={submitting}
@@ -953,7 +1178,7 @@ export default function PendingDocumentsPage() {
                 className="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition-colors flex items-center gap-2 disabled:opacity-50"
               >
                 {submitting ? <SmallSpinner /> : null}
-                Confirm
+                Save Update
               </button>
             </div>
           </div>

@@ -113,11 +113,11 @@ const QUERY_FETCH_FILES = `
 `;
 
 const QUERY_FETCH_TASK = `
-  query fetch_task($client_id: Int!, $period: String!) {
+  query fetch_task($client_id: Int!, $period: String!, $serviceId: Int!, $statusId: Int!) {
     task_task_t(where: {
       _and: {
-        service_id: { _eq: 56 }
-        status_id: { _eq: 86 }
+        service_id: { _eq: $serviceId }
+        status_id: { _eq: $statusId }
         client_id: { _eq: $client_id }
         period: { _eq: $period }
       }
@@ -239,7 +239,21 @@ function StatusBadge({ processed }: { processed: boolean }) {
 
 function GstInvoicePage() {
   const { data: session, status } = useSession();
-  const { data: lovData, loading: lovLoading } = useLOV(["Group"]);
+  const { data: lovData, loading: lovLoading } = useLOV(["Group", "Task Status", "Services"]);
+
+  const getLovId = useCallback(
+    (field: string, value: string): number | null => {
+      const all = lovData[field] ?? [];
+      const found = all.find((l: any) => l.label === value);
+      return found ? Number(found.value) : null;
+    },
+    [lovData]
+  );
+
+  // Resolved LOV IDs — no hardcoding, survives migration
+  const gstServiceId       = useMemo(() => getLovId("Services",    "GST Filing"),        [getLovId]);
+  const docPendingStatusId = useMemo(() => getLovId("Task Status", "Document Pending"),  [getLovId]);
+  const docReceivedStatusId= useMemo(() => getLovId("Task Status", "Document Received"), [getLovId]);
 
   // Client master list
   const [clients, setClients] = useState<GstClient[]>([]);
@@ -689,12 +703,17 @@ function GstInvoicePage() {
       // Update task if full doc
       if (upFullDoc) {
         try {
-          const taskData = await gql(QUERY_FETCH_TASK, { client_id: Number(upClient), period: upPeriod });
+          const taskData = await gql(QUERY_FETCH_TASK, {
+            client_id: Number(upClient),
+            period: upPeriod,
+            serviceId: gstServiceId,
+            statusId:  docPendingStatusId,
+          });
           const tasks = taskData?.task_task_t ?? [];
-          if (tasks.length > 0) {
+          if (tasks.length > 0 && docReceivedStatusId !== null) {
             await gql(MUTATION_UPDATE_TASK, {
               task_id: tasks[0].task_id,
-              _set: { status_id: 87, last_updated_by: userId, last_updated_date: nowTimestamp() },
+              _set: { status_id: docReceivedStatusId, last_updated_by: userId, last_updated_date: nowTimestamp() },
             });
           }
         } catch { /* task update failure is non-critical */ }

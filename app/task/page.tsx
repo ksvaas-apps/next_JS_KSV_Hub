@@ -84,6 +84,48 @@ const SERVICES_REQUIRING_PERIOD = ["GST Filing"];
 // ─── Attachment row type ──────────────────────────────────────────────────────
 interface AttachRow { id: string; file: File; type: string; desc: string; }
 
+// ─── Drag-and-drop file zone ──────────────────────────────────────────────────
+function FileDropZone({ onFiles }: { onFiles: (files: File[]) => void }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length) onFiles(files);
+  };
+
+  return (
+    <div
+      onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+      onDragLeave={() => setIsDragging(false)}
+      onDrop={handleDrop}
+      onClick={() => inputRef.current?.click()}
+      className={`flex flex-col items-center justify-center gap-1 px-4 py-3 rounded-xl border-2 border-dashed cursor-pointer transition-colors text-xs ${
+        isDragging
+          ? "border-indigo-400 bg-indigo-50 text-indigo-600"
+          : "border-slate-200 bg-slate-50 text-slate-500 hover:border-indigo-300 hover:bg-indigo-50/50"
+      }`}
+    >
+      <span className="text-base leading-none">{isDragging ? "📂" : "📎"}</span>
+      <span className="font-semibold">{isDragging ? "Drop files here" : "Drop files or click to browse"}</span>
+      <input
+        ref={inputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onClick={(e) => e.stopPropagation()}
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          if (files.length) onFiles(files);
+          e.target.value = "";
+        }}
+      />
+    </div>
+  );
+}
+
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function TaskPage() {
   const { data: session } = useSession();
@@ -1217,18 +1259,8 @@ export default function TaskPage() {
               </div>
               {/* Attachments */}
               <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Attachments</label>
-                  <label className="px-3 py-1 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer flex items-center gap-1">
-                    + Add File
-                    <input type="file" className="hidden" onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      setNewAttachments(prev => [...prev, { id: `${Date.now()}-${Math.random()}`, file, type: "", desc: "" }]);
-                      e.target.value = "";
-                    }} />
-                  </label>
-                </div>
+                <label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Attachments</label>
+                <FileDropZone onFiles={(files) => setNewAttachments(prev => [...prev, ...files.map(f => ({ id: `${Date.now()}-${Math.random()}`, file: f, type: "", desc: "" }))])} />
                 {newAttachments.length > 0 && (
                   <div className="border border-slate-200 rounded-xl overflow-hidden">
                     <table className="w-full text-xs">
@@ -1310,18 +1342,8 @@ export default function TaskPage() {
               <FloatingInput label="Time Spent (mins)" value={updateTimeSpent} onChange={setUpdateTimeSpent} placeholder="0" type="number" />
               {/* Attachments */}
               <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Attachments</label>
-                  <label className="px-3 py-1 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer flex items-center gap-1">
-                    + Add File
-                    <input type="file" className="hidden" onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      setUpdateAttachments(prev => [...prev, { id: `${Date.now()}-${Math.random()}`, file, type: "", desc: "" }]);
-                      e.target.value = "";
-                    }} />
-                  </label>
-                </div>
+                <label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Attachments</label>
+                <FileDropZone onFiles={(files) => setUpdateAttachments(prev => [...prev, ...files.map(f => ({ id: `${Date.now()}-${Math.random()}`, file: f, type: "", desc: "" }))])} />
                 {updateAttachments.length > 0 && (
                   <div className="border border-slate-200 rounded-xl overflow-hidden">
                     <table className="w-full text-xs">

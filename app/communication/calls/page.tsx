@@ -1231,7 +1231,7 @@ export default function CallsDashboardPage() {
 
       {/* ===== INTERNAL UPDATE MODAL ===== */}
       {showUpdateModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={() => setShowUpdateModal(false)}>
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
           <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-slate-200" onClick={(e) => e.stopPropagation()}>
             <div className="bg-emerald-50 px-6 py-4 flex items-center justify-between border-b border-slate-200 rounded-t-2xl">
               <h2 className="text-sm font-bold text-indigo-900">
@@ -1260,7 +1260,7 @@ export default function CallsDashboardPage() {
 
       {/* ===== CREATE TASK MODAL ===== */}
       {showCreateTaskModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={() => setShowCreateTaskModal(false)}>
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
           <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full border border-slate-200 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             <div className="bg-emerald-50 px-6 py-4 flex items-center justify-between border-b border-slate-200 rounded-t-2xl sticky top-0 z-10">
               <h2 className="text-sm font-bold text-indigo-900">
@@ -1323,7 +1323,7 @@ export default function CallsDashboardPage() {
 
       {/* ===== UPDATE TASK MODAL ===== */}
       {showTaskUpdateModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={() => setShowTaskUpdateModal(false)}>
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
           <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full border border-slate-200 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             <div className="bg-indigo-50 px-6 py-4 flex items-center justify-between border-b border-slate-200 rounded-t-2xl sticky top-0 z-10">
               <h2 className="text-sm font-bold text-indigo-900">
