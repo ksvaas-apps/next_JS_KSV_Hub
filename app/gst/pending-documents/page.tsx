@@ -508,7 +508,7 @@ export default function PendingDocumentsPage() {
       setModalError("Follow-up date/time is required for this status");
       return;
     }
-    if (!description.trim()) { setModalError("Description is required"); return; }
+    if (!description.trim() && statusLabel !== "Not Pick a Call") { setModalError("Description is required"); return; }
     if (showFileUpload && !attachFile) { setModalError("No Bill Proof file is required"); return; }
 
     setSubmitting(true);
@@ -591,11 +591,17 @@ export default function PendingDocumentsPage() {
       }
 
       // ── Build task update logs ──
+      const isNotPick = statusLabel === "Not Pick a Call";
+      const baseDesc = isNotPick && !description.trim() ? "Not Pick a Call" : description.trim();
+      const descWithFollowUp = followUpDate
+        ? `${baseDesc}\nFollow Up: ${new Date(followUpDate).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true })}`
+        : baseDesc;
+
       const logs: any[] = [
         {
           task_id: selectedTask.task_id,
           u_sub: "Update",
-          u_desc: description.trim(),
+          u_desc: descWithFollowUp,
           sub_status_id: Number(statusValue),
           time_spent: spendTime ? Number(spendTime) : null,
           created_by: userId,
@@ -772,18 +778,24 @@ export default function PendingDocumentsPage() {
             value={totalCount}
             color="indigo"
             loading={loading}
+            active={taskFilter === "A" && !groupFilter && !clientFilter && !billTypeFilter}
+            onClick={() => { setTaskFilter("A"); setGroupFilter(""); setClientFilter(""); setBillTypeFilter(""); }}
           />
           <StatCard
             label="Action Required"
             value={actionCount}
             color="rose"
             loading={loading}
+            active={taskFilter === "R" && !groupFilter && !clientFilter && !billTypeFilter}
+            onClick={() => { setTaskFilter("R"); setGroupFilter(""); setClientFilter(""); setBillTypeFilter(""); }}
           />
           <StatCard
             label="Follow Tasks"
             value={totalCount - actionCount}
             color="amber"
             loading={loading}
+            active={taskFilter === "F" && !groupFilter && !clientFilter && !billTypeFilter}
+            onClick={() => { setTaskFilter("F"); setGroupFilter(""); setClientFilter(""); setBillTypeFilter(""); }}
           />
           <StatCard
             label="Showing"
@@ -892,294 +904,277 @@ export default function PendingDocumentsPage() {
         </div>
       </div>
 
-      {/* ── Update Modal ──────────────────────────────────────────────────── */}
+      {/* ── Update Modal (split screen) ───────────────────────────────────── */}
       {modalOpen && selectedTask && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           {/* Backdrop */}
           <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" />
 
-          <div className="relative z-10 w-full max-w-2xl bg-white rounded-2xl shadow-2xl flex flex-col max-h-[90vh]">
-            {/* Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50 shrink-0">
-              <div>
-                <p className="text-xs text-slate-500 font-semibold uppercase tracking-widest">
-                  Update Task
-                </p>
-                <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                  {selectedTask.client_group && (
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-700">
-                      {selectedTask.client_group}
-                    </span>
-                  )}
-                  <p className="text-base font-bold text-slate-800 leading-tight">
-                    {selectedTask.client_name}
-                  </p>
-                </div>
+          <div className="relative z-10 w-full max-w-5xl bg-white rounded-2xl shadow-2xl flex flex-col max-h-[92vh]">
+
+            {/* ── Header ── */}
+            <div className="flex items-center justify-between px-6 py-3 bg-indigo-700 rounded-t-2xl shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                {selectedTask.client_group && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-white/20 text-white shrink-0">
+                    {selectedTask.client_group}
+                  </span>
+                )}
+                <p className="text-base font-bold text-white truncate">{selectedTask.client_name}</p>
+                <span className="text-indigo-300 hidden sm:inline">·</span>
+                <p className="text-sm text-indigo-200 truncate hidden sm:block">{selectedTask.subject}</p>
               </div>
               <button
                 onClick={closeModal}
-                className="p-2 rounded-lg hover:bg-slate-200 transition-colors text-slate-500"
+                className="p-1.5 rounded-lg hover:bg-white/20 transition-colors text-white shrink-0 ml-3"
               >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                   <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
                 </svg>
               </button>
             </div>
 
-            {/* Task info strip */}
-            <div className="px-6 py-3 bg-indigo-50/60 border-b border-indigo-100 shrink-0 space-y-1">
-              <p className="text-sm font-semibold text-slate-700">{selectedTask.subject}</p>
-              <div className="flex gap-3 text-xs text-indigo-700 font-medium flex-wrap">
-                <span>Period: {selectedTask.period}</span>
-                <span className="text-indigo-300">|</span>
-                <span>Bill: {selectedTask.bill_type ?? "—"}</span>
-                <span className="text-indigo-300">|</span>
-                <span>Task ID: {selectedTask.task_id}</span>
-                {selectedTask.parent_task_id && (
-                  <>
-                    <span className="text-indigo-300">|</span>
-                    <span>Parent: {selectedTask.parent_task_id}</span>
-                  </>
-                )}
-                {selectedTask.contact_person && (
-                  <>
-                    <span className="text-indigo-300">|</span>
-                    <span className="inline-flex items-center gap-1.5">
-                      {selectedTask.contact_person}
+            {/* ── Split body ── */}
+            <div className="flex flex-1 min-h-0 divide-x divide-slate-200">
+
+              {/* ── LEFT: Info + History ── */}
+              <div className="flex flex-col w-1/2 min-w-0 overflow-y-auto">
+                {/* Task meta */}
+                <div className="px-5 py-3 bg-indigo-50/60 border-b border-indigo-100 shrink-0 space-y-1">
+                  <p className="text-xs font-bold text-slate-700 sm:hidden">{selectedTask.subject}</p>
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-indigo-700 font-medium">
+                    <span>Period: <span className="text-slate-700">{selectedTask.period}</span></span>
+                    <span>Bill: <span className="text-slate-700">{selectedTask.bill_type ?? "—"}</span></span>
+                    <span>Task: <span className="text-slate-700">#{selectedTask.task_id}</span></span>
+                    {selectedTask.parent_task_id && (
+                      <span>Parent: <span className="text-slate-700">#{selectedTask.parent_task_id}</span></span>
+                    )}
+                  </div>
+                  {selectedTask.contact_person && (
+                    <div className="flex items-center gap-1.5 text-xs text-indigo-700 font-medium">
+                      <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
+                      </svg>
+                      <span className="text-slate-700">{selectedTask.contact_person}</span>
                       {selectedTask.contact_number && (
-                        <>
-                          <span>·</span>
-                          <a
-                            href={`tel:${selectedTask.contact_number}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center gap-1 text-emerald-300 hover:text-emerald-100 font-medium"
-                            title={`Call ${selectedTask.contact_person}`}
-                          >
-                            <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
-                              <path strokeLinecap="round" strokeLinejoin="round"
-                                d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" />
-                            </svg>
-                            {selectedTask.contact_number}
-                          </a>
-                        </>
+                        <a
+                          href={`tel:${selectedTask.contact_number}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 text-emerald-600 hover:text-emerald-800 font-semibold"
+                          title={`Call ${selectedTask.contact_person}`}
+                        >
+                          <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" />
+                          </svg>
+                          {selectedTask.contact_number}
+                        </a>
                       )}
-                    </span>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* Scrollable body */}
-            <div className="overflow-y-auto flex-1">
-
-              {/* Updates History */}
-              <div className="px-6 pt-4 pb-3 border-b border-slate-200">
-                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
-                  Update History
-                </p>
-                {updatesLoading ? (
-                  <div className="flex items-center gap-2 text-sm text-slate-400 py-2">
-                    <SmallSpinner />
-                    <span>Loading…</span>
-                  </div>
-                ) : taskUpdates.length === 0 ? (
-                  <p className="text-xs text-slate-400 italic py-1">No updates yet</p>
-                ) : (
-                  <div className="space-y-2">
-                    {taskUpdates.map((u) => {
-                      const sLabel = subStatusOptions.find(
-                        (o) => Number(o.value) === u.sub_status_id
-                      )?.label;
-                      return (
-                        <div
-                          key={u.task_update_id}
-                          className="bg-slate-50 rounded-lg px-3 py-2 text-xs border border-slate-100"
-                        >
-                          <div className="flex items-center justify-between gap-2 mb-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              {sLabel && (
-                                <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 font-semibold">
-                                  {sLabel}
-                                </span>
-                              )}
-                              {u.u_sub && (
-                                <span className="text-slate-500">{u.u_sub}</span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2 text-slate-400 shrink-0">
-                              {u.time_spent != null && <span>{u.time_spent} min</span>}
-                              <span>{formatDateTime(u.creation_date)}</span>
-                            </div>
-                          </div>
-                          {u.u_desc && (
-                            <p className="text-slate-600 whitespace-pre-wrap">{u.u_desc}</p>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* Add Update Form */}
-              <div className="px-6 py-5 space-y-4">
-                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                  Add Update
-                </p>
-                {/* Status */}
-                <div>
-                  <label className="block text-xs font-semibold text-indigo-700 mb-1.5 uppercase tracking-wide">
-                    Status *
-                  </label>
-                  {lovLoading ? (
-                    <div className="flex items-center gap-2 text-xs text-slate-400"><SmallSpinner /> Loading…</div>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {subStatusOptions.map((opt) => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => handleStatusChange(opt.value)}
-                          className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
-                            statusValue === opt.value
-                              ? "bg-indigo-600 border-indigo-600 text-white shadow-sm"
-                              : "bg-white border-slate-300 text-slate-700 hover:border-indigo-400 hover:text-indigo-700 hover:bg-indigo-50"
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
                     </div>
                   )}
                 </div>
 
-
-                {/* Follow Up Date */}
-                <div>
-                  <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-                    <label className="text-xs font-semibold text-indigo-700 uppercase tracking-wide shrink-0">
-                      Follow Up Date{(statusLabel === "Follow Up" || statusLabel === "Partial Document") ? " *" : ""}
-                    </label>
-                  {/* Quick-select presets */}
-                  <div className="flex flex-wrap gap-1.5">
-                    {[
-                      { label: "½ hr", fn: () => { const d = new Date(); d.setMinutes(d.getMinutes() + 30); return d; } },
-                      { label: "Today EOD", fn: () => { const d = new Date(); d.setHours(16, 30, 0, 0); return d; } },
-                      { label: "Tomorrow", fn: () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(10, 0, 0, 0); return d; } },
-                      { label: "+2 Days", fn: () => { const d = new Date(); d.setDate(d.getDate() + 2); d.setHours(10, 0, 0, 0); return d; } },
-                    ].map((preset) => {
-                      const pad = (n: number) => String(n).padStart(2, "0");
-                      const toInputVal = (d: Date) =>
-                        `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-                      return (
-                        <button
-                          key={preset.label}
-                          type="button"
-                          onClick={() => setFollowUpDate(toInputVal(preset.fn()))}
-                          className="px-2.5 py-1 text-xs font-medium rounded-md border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 hover:border-indigo-400 transition-colors"
-                        >
-                          {preset.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  </div>
-                  <input
-                    type="datetime-local"
-                    value={followUpDate}
-                    onChange={(e) => setFollowUpDate(e.target.value)}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-700"
-                  />
+                {/* Update history */}
+                <div className="px-5 py-4 flex-1">
+                  <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">Update History</p>
+                  {updatesLoading ? (
+                    <div className="flex items-center gap-2 text-sm text-slate-400 py-2">
+                      <SmallSpinner /><span>Loading…</span>
+                    </div>
+                  ) : taskUpdates.length === 0 ? (
+                    <p className="text-xs text-slate-400 italic py-1">No updates yet</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {taskUpdates.map((u) => {
+                        const sLabel = subStatusOptions.find(
+                          (o) => Number(o.value) === u.sub_status_id
+                        )?.label;
+                        return (
+                          <div
+                            key={u.task_update_id}
+                            className="bg-slate-50 rounded-lg px-3 py-2 text-xs border border-slate-100"
+                          >
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {sLabel && (
+                                  <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 font-semibold">{sLabel}</span>
+                                )}
+                                {u.u_sub && <span className="text-slate-500">{u.u_sub}</span>}
+                              </div>
+                              <div className="flex items-center gap-2 text-slate-400 shrink-0">
+                                {u.time_spent != null && <span>{u.time_spent} min</span>}
+                                <span>{formatDateTime(u.creation_date)}</span>
+                              </div>
+                            </div>
+                            {u.u_desc && (
+                              <p className="text-slate-600 whitespace-pre-wrap">{u.u_desc}</p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
+              </div>
 
-                {/* Spend Time */}
-                <div>
-                  <label className="block text-xs font-semibold text-indigo-700 mb-1.5 uppercase tracking-wide">
-                    Time Spent (minutes)
-                  </label>
-                  <input
-                    type="number"
-                    value={spendTime}
-                    onChange={(e) => setSpendTime(e.target.value)}
-                    placeholder="e.g. 30"
-                    min={0}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-700"
-                  />
-                </div>
+              {/* ── RIGHT: Add Update ── */}
+              <div className="flex flex-col w-1/2 min-w-0">
+                <div className="px-5 py-4 flex-1 overflow-y-auto space-y-4">
+                  <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Add Update</p>
 
-                {/* Description */}
-                <div>
-                  <label className="block text-xs font-semibold text-indigo-700 mb-1.5 uppercase tracking-wide">
-                    Description *
-                  </label>
-                  <textarea
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    rows={3}
-                    placeholder="Enter update description…"
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-700 resize-none"
-                  />
-                </div>
-
-                {/* File Upload — visible only when status is "No Bill" */}
-                {showFileUpload && (
+                  {/* Status */}
                   <div>
                     <label className="block text-xs font-semibold text-indigo-700 mb-1.5 uppercase tracking-wide">
-                      No Bill Proof *
+                      Status *
                     </label>
-                    <div className="flex items-center gap-3">
-                      <label className="flex items-center gap-2 px-4 py-2 border-2 border-dashed border-indigo-300 rounded-lg cursor-pointer hover:border-indigo-500 transition-colors text-sm text-indigo-600 font-medium">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                          <polyline points="17 8 12 3 7 8" />
-                          <line x1="12" y1="3" x2="12" y2="15" />
-                        </svg>
-                        {attachFile ? attachFile.name : "Choose file"}
-                        <input
-                          ref={fileInputRef}
-                          type="file"
-                          className="sr-only"
-                          onChange={(e) => setAttachFile(e.target.files?.[0] ?? null)}
-                        />
+                    {lovLoading ? (
+                      <div className="flex items-center gap-2 text-xs text-slate-400"><SmallSpinner /> Loading…</div>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {subStatusOptions.map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => handleStatusChange(opt.value)}
+                            className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                              statusValue === opt.value
+                                ? "bg-indigo-600 border-indigo-600 text-white shadow-sm"
+                                : "bg-white border-slate-300 text-slate-700 hover:border-indigo-400 hover:text-indigo-700 hover:bg-indigo-50"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Follow Up Date */}
+                  <div>
+                    <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+                      <label className="text-xs font-semibold text-indigo-700 uppercase tracking-wide shrink-0">
+                        Follow Up{(statusLabel === "Follow Up" || statusLabel === "Partial Document") ? " *" : ""}
                       </label>
-                      {attachFile && (
-                        <button
-                          onClick={() => { setAttachFile(null); if (fileInputRef.current) fileInputRef.current.value = ""; }}
-                          className="text-xs text-rose-500 hover:text-rose-700"
-                        >
-                          Remove
-                        </button>
-                      )}
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          { label: "½ hr", fn: () => { const d = new Date(); d.setMinutes(d.getMinutes() + 30); return d; } },
+                          { label: "Today EOD", fn: () => { const d = new Date(); d.setHours(16, 30, 0, 0); return d; } },
+                          { label: "Tomorrow", fn: () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(10, 0, 0, 0); return d; } },
+                          { label: "+2 Days", fn: () => { const d = new Date(); d.setDate(d.getDate() + 2); d.setHours(10, 0, 0, 0); return d; } },
+                        ].map((preset) => {
+                          const pad = (n: number) => String(n).padStart(2, "0");
+                          const toInputVal = (d: Date) =>
+                            `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+                          return (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() => setFollowUpDate(toInputVal(preset.fn()))}
+                              className="px-2.5 py-1 text-xs font-medium rounded-md border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 hover:border-indigo-400 transition-colors"
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
+                    <input
+                      type="datetime-local"
+                      value={followUpDate}
+                      onChange={(e) => setFollowUpDate(e.target.value)}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-700"
+                    />
                   </div>
-                )}
 
-                {/* Error */}
-                {modalError && (
-                  <div className="bg-rose-50 border border-rose-200 text-rose-700 rounded-lg px-4 py-3 text-sm">
-                    {modalError}
+                  {/* Spend Time */}
+                  <div>
+                    <label className="block text-xs font-semibold text-indigo-700 mb-1.5 uppercase tracking-wide">
+                      Time Spent (minutes)
+                    </label>
+                    <input
+                      type="number"
+                      value={spendTime}
+                      onChange={(e) => setSpendTime(e.target.value)}
+                      placeholder="e.g. 30"
+                      min={0}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-700"
+                    />
                   </div>
-                )}
+
+                  {/* Description */}
+                  <div>
+                    <label className="block text-xs font-semibold text-indigo-700 mb-1.5 uppercase tracking-wide">
+                      Description{statusLabel !== "Not Pick a Call" ? " *" : ""}
+                    </label>
+                    <textarea
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      rows={4}
+                      placeholder={statusLabel === "Not Pick a Call" ? "Optional…" : "Enter update description…"}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-700 resize-none"
+                    />
+                  </div>
+
+                  {/* File Upload */}
+                  {showFileUpload && (
+                    <div>
+                      <label className="block text-xs font-semibold text-indigo-700 mb-1.5 uppercase tracking-wide">
+                        No Bill Proof *
+                      </label>
+                      <div className="flex items-center gap-3">
+                        <label className="flex items-center gap-2 px-4 py-2 border-2 border-dashed border-indigo-300 rounded-lg cursor-pointer hover:border-indigo-500 transition-colors text-sm text-indigo-600 font-medium">
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                            <polyline points="17 8 12 3 7 8" />
+                            <line x1="12" y1="3" x2="12" y2="15" />
+                          </svg>
+                          {attachFile ? attachFile.name : "Choose file"}
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            className="sr-only"
+                            onChange={(e) => setAttachFile(e.target.files?.[0] ?? null)}
+                          />
+                        </label>
+                        {attachFile && (
+                          <button
+                            onClick={() => { setAttachFile(null); if (fileInputRef.current) fileInputRef.current.value = ""; }}
+                            className="text-xs text-rose-500 hover:text-rose-700"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Error */}
+                  {modalError && (
+                    <div className="bg-rose-50 border border-rose-200 text-rose-700 rounded-lg px-4 py-3 text-sm">
+                      {modalError}
+                    </div>
+                  )}
+                </div>
+
+                {/* Footer inside right panel */}
+                <div className="flex justify-end gap-3 px-5 py-4 border-t border-slate-200 bg-slate-50 shrink-0 rounded-br-2xl">
+                  <button
+                    onClick={closeModal}
+                    disabled={submitting}
+                    className="px-5 py-2 rounded-lg border border-slate-300 text-slate-700 text-sm font-medium hover:bg-slate-100 transition-colors disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={handleSubmit}
+                    disabled={submitting}
+                    className="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition-colors flex items-center gap-2 disabled:opacity-50"
+                  >
+                    {submitting ? <SmallSpinner /> : null}
+                    Save Update
+                  </button>
+                </div>
               </div>
-            </div>
 
-            {/* Footer */}
-            <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-200 bg-slate-50 shrink-0">
-              <button
-                onClick={closeModal}
-                disabled={submitting}
-                className="px-5 py-2 rounded-lg border border-slate-300 text-slate-700 text-sm font-medium hover:bg-slate-100 transition-colors disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleSubmit}
-                disabled={submitting}
-                className="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition-colors flex items-center gap-2 disabled:opacity-50"
-              >
-                {submitting ? <SmallSpinner /> : null}
-                Save Update
-              </button>
             </div>
           </div>
         </div>
@@ -1195,11 +1190,15 @@ function StatCard({
   value,
   color,
   loading,
+  active,
+  onClick,
 }: {
   label: string;
   value: number;
   color: "indigo" | "rose" | "amber" | "emerald";
   loading: boolean;
+  active?: boolean;
+  onClick?: () => void;
 }) {
   const colors = {
     indigo: "from-indigo-500 to-indigo-600",
@@ -1208,7 +1207,12 @@ function StatCard({
     emerald: "from-emerald-500 to-emerald-600",
   };
   return (
-    <div className={`bg-gradient-to-br ${colors[color]} rounded-xl p-4 text-white shadow-sm`}>
+    <div
+      onClick={onClick}
+      className={`bg-gradient-to-br ${colors[color]} rounded-xl p-4 text-white shadow-sm transition-all
+        ${onClick ? "cursor-pointer hover:scale-[1.02] hover:shadow-md" : ""}
+        ${active ? "ring-2 ring-white/80 ring-offset-2 ring-offset-transparent scale-[1.02] shadow-md" : ""}`}
+    >
       <p className="text-xs font-semibold uppercase tracking-wider opacity-80">{label}</p>
       {loading ? (
         <div className="mt-2 h-7 w-12 rounded bg-white/30 animate-pulse" />
