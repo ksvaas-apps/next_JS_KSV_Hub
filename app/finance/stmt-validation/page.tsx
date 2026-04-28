@@ -10,7 +10,6 @@ import SearchSelect from "@/app/components/SearchSelect";
 import SmallSpinner from "@/app/components/SmallSpinner";
 import { encrypt, decrypt } from "@/app/lib/crypto";
 
-
 // ─── Queries & Mutations ──────────────────────────────────────────────────────
 
 const QUERY_STMT_LOV = `
@@ -258,10 +257,6 @@ export default function StmtValidationPage() {
     setToast({ type, message });
     setTimeout(() => setToast(null), 4000);
   }, []);
-
-  // PDF viewer
-  const blobUrlRef = useRef<string | null>(null);
-  const [pdfLoading, setPdfLoading] = useState(false);
 
   // Context expansion for error-only mode
   const [expandedCtx, setExpandedCtx] = useState<Set<string>>(new Set());
@@ -655,12 +650,14 @@ export default function StmtValidationPage() {
   }
 
   // ── PDF viewer ────────────────────────────────────────────────────
+  const blobUrlRef = useRef<string | null>(null);
+
   async function openPdfPage(row: IntRow) {
     if (!row.input_pdf_path || row.page_no === null || row.page_no === undefined) {
-      showToast("No PDF path or page number available for this record.", "error");
+      showToast("error", "No PDF path or page number available for this record.");
       return;
     }
-    setPdfLoading(true);
+    if (blobUrlRef.current) { URL.revokeObjectURL(blobUrlRef.current); blobUrlRef.current = null; }
     try {
       const res = await fetch("/api/finance/extract-pdf-page-aspdf", {
         method: "POST",
@@ -676,7 +673,7 @@ export default function StmtValidationPage() {
         const errText = ct.includes("text/plain")
           ? await res.text().then(async (t) => { try { return JSON.stringify(JSON.parse(await decrypt(t))); } catch { return t; } })
           : await res.text();
-        throw new Error(`API error ${res.status}${errText ? ` — ${errText.slice(0, 200)}` : ""}`);
+        throw new Error(`API error ${res.status}${errText ? ` \u2014 ${errText.slice(0, 200)}` : ""}`);
       }
       let url: string;
       if (ct.includes("application/pdf") || ct.includes("octet-stream")) {
@@ -690,9 +687,7 @@ export default function StmtValidationPage() {
       }
       window.open(url, "_blank", "noopener,noreferrer");
     } catch (e: any) {
-      showToast(e.message || "Failed to load PDF page", "error");
-    } finally {
-      setPdfLoading(false);
+      showToast("error", e.message || "Failed to load PDF page");
     }
   }
 
