@@ -261,10 +261,7 @@ export default function StmtValidationPage() {
 
   // PDF viewer
   const blobUrlRef = useRef<string | null>(null);
-  const [pdfModal, setPdfModal] = useState<IntRow | null>(null);
-  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [pdfLoading, setPdfLoading] = useState(false);
-  const [pdfError, setPdfError] = useState<string | null>(null);
 
   // Context expansion for error-only mode
   const [expandedCtx, setExpandedCtx] = useState<Set<string>>(new Set());
@@ -659,12 +656,8 @@ export default function StmtValidationPage() {
 
   // ── PDF viewer ────────────────────────────────────────────────────
   async function openPdfPage(row: IntRow) {
-    if (blobUrlRef.current) { URL.revokeObjectURL(blobUrlRef.current); blobUrlRef.current = null; }
-    setPdfModal(row);
-    setPdfUrl(null);
-    setPdfError(null);
     if (!row.input_pdf_path || row.page_no === null || row.page_no === undefined) {
-      setPdfError("No PDF path or page number available for this record.");
+      showToast("No PDF path or page number available for this record.", "error");
       return;
     }
     setPdfLoading(true);
@@ -685,29 +678,22 @@ export default function StmtValidationPage() {
           : await res.text();
         throw new Error(`API error ${res.status}${errText ? ` — ${errText.slice(0, 200)}` : ""}`);
       }
+      let url: string;
       if (ct.includes("application/pdf") || ct.includes("octet-stream")) {
         const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
+        url = URL.createObjectURL(blob);
         blobUrlRef.current = url;
-        setPdfUrl(url);
       } else {
         const data = JSON.parse(await decrypt(await res.text()));
-        const url = data?.url || data?.signedUrl || (Array.isArray(data) && data[0]?.signedUrl);
-        if (url) setPdfUrl(url);
-        else throw new Error("No URL in PDF response");
+        url = data?.url || data?.signedUrl || (Array.isArray(data) && data[0]?.signedUrl);
+        if (!url) throw new Error("No URL in PDF response");
       }
+      window.open(url, "_blank", "noopener,noreferrer");
     } catch (e: any) {
-      setPdfError(e.message || "Failed to load PDF page");
+      showToast(e.message || "Failed to load PDF page", "error");
     } finally {
       setPdfLoading(false);
     }
-  }
-
-  function closePdfModal() {
-    if (blobUrlRef.current) { URL.revokeObjectURL(blobUrlRef.current); blobUrlRef.current = null; }
-    setPdfModal(null);
-    setPdfUrl(null);
-    setPdfError(null);
   }
 
   // ─── Render ───────────────────────────────────────────────────────
@@ -823,39 +809,6 @@ export default function StmtValidationPage() {
                 className="flex-1 px-4 py-2 text-xs font-semibold text-white bg-indigo-500 hover:bg-indigo-600 disabled:opacity-50 rounded-xl transition">
                 {addRowSaving ? "Adding..." : "Add Row"}
               </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── PDF Page Modal ── */}
-      {pdfModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl flex flex-col" style={{ width: "90vw", height: "90vh" }}>
-            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 shrink-0">
-              <div>
-                <h3 className="text-sm font-bold text-slate-800">
-                  PDF Page {pdfModal.page_no} &mdash; Line {pdfModal.stmt_line_no}
-                </h3>
-                <p className="text-xs text-slate-400 mt-0.5 max-w-lg truncate">{pdfModal.description}</p>
-              </div>
-              <button onClick={closePdfModal}
-                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition">
-                <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                </svg>
-              </button>
-            </div>
-            <div className="flex-1 overflow-hidden p-3">
-              {pdfLoading ? (
-                <Spinner text="Loading PDF page…" />
-              ) : pdfError ? (
-                <div className="flex items-center justify-center h-full">
-                  <p className="text-sm text-red-500">{pdfError}</p>
-                </div>
-              ) : pdfUrl ? (
-                <iframe src={pdfUrl} className="w-full h-full rounded-xl border border-slate-100" />
-              ) : null}
             </div>
           </div>
         </div>
