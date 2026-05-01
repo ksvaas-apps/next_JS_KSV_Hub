@@ -15,14 +15,6 @@ declare module "next-auth" {
   }
 }
 
-// ─── Extend JWT type to carry app-specific claims ─────────────────────────────
-declare module "@auth/core/jwt" {
-  interface JWT {
-    userId?: number | null;
-    permissions?: { form_route: string; perm_level: string }[];
-  }
-}
-
 // ─── Direct PostgreSQL pool for session storage ────────────────────────────────
 // NOTE: This must be a direct PostgreSQL URL, NOT the Hasura/GraphQL endpoint.
 //       NextAuth tables live in the next_auth schema (see db/nextauth-schema.sql).
@@ -41,33 +33,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   adapter: PostgresAdapter(pool),
   trustHost: true,
 
-  // When running behind a reverse proxy (Nginx → HTTP container), NextAuth's
-  // default __Host- prefixed cookies fail because __Host- requires the cookie
-  // to be set over a validated HTTPS connection end-to-end.
-  // Explicitly naming cookies without __Host- fixes CSRF and PKCE failures.
-  cookies: {
-    pkceCodeVerifier: {
-      name: "authjs.pkce.code_verifier",
-      options: { httpOnly: true, sameSite: "lax", path: "/", secure: true, maxAge: 900 },
-    },
-    state: {
-      name: "authjs.state",
-      options: { httpOnly: true, sameSite: "lax", path: "/", secure: true, maxAge: 900 },
-    },
-    csrfToken: {
-      name: "authjs.csrf-token",
-      options: { httpOnly: true, sameSite: "lax", path: "/", secure: false },
-    },
-    sessionToken: {
-      name: "authjs.session-token",
-      options: { httpOnly: true, sameSite: "lax", path: "/", secure: true },
-    },
-    callbackUrl: {
-      name: "authjs.callback-url",
-      options: { httpOnly: true, sameSite: "lax", path: "/", secure: true },
-    },
-  },
-
   providers: [
     MicrosoftEntraID({
       clientId: process.env.AUTH_MICROSOFT_ENTRA_ID_ID!,
@@ -76,11 +41,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       issuer: `https://login.microsoftonline.com/${process.env.AUTH_MICROSOFT_ENTRA_ID_TENANT_ID}/v2.0`,
     }),
   ],
-
-  // Use JWT sessions so middleware can verify the session in the Edge runtime
-  // without a database round-trip. The PostgresAdapter above is still used for
-  // OAuth account/user management (user, account, verification_token tables).
-  session: { strategy: "jwt" },
 
   callbacks: {
     // ── Validate user exists in sysadmin.user_t before allowing sign-in ─────
@@ -92,7 +52,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           [user.email]
         );
         if (result.rows.length === 0) {
-          // User authenticated with Microsoft but is not registered in the app
           return false; // Auth.js will redirect to pages.error with ?error=AccessDenied
         }
         return true;
@@ -101,12 +60,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       }
     },
 
-    // ── Load user_id + RBAC permissions into the JWT on sign-in ──────────────
-    // `user` is only populated on the initial sign-in; subsequent calls reuse
-    // the existing token so we skip the DB query.
-    async jwt({ token, user }) {
+    // ── Enrich session with user_id + RBAC permissions ────────────────────────
+    async session({ session, user }) {
       if (user?.email) {
         try {
+          // Single query: get user_id + all granted form routes in one round-trip
           const result = await pool.query(
             `SELECT ut.user_id,
                     COALESCE(
@@ -121,20 +79,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
              GROUP  BY ut.user_id`,
             [user.email]
           );
-          token.userId      = result.rows[0]?.user_id     ?? null;
-          token.permissions = result.rows[0]?.permissions ?? [];
+          session.user.userId      = result.rows[0]?.user_id     ?? null;
+          session.user.permissions = result.rows[0]?.permissions ?? [];
         } catch {
-          token.userId      = null;
-          token.permissions = [];
+          session.user.userId      = null;
+          session.user.permissions = [];
         }
       }
-      return token;
-    },
-
-    // ── Forward JWT claims into the session object used by the app ────────────
-    async session({ session, token }) {
-      session.user.userId      = (token.userId as number | null) ?? null;
-      session.user.permissions = (token.permissions as { form_route: string; perm_level: string }[]) ?? [];
       return session;
     },
   },
@@ -156,7 +107,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         }
       } catch { /* non-blocking — never fail a sign-in due to logging */ }
     },
-
   },
 
   pages: {
