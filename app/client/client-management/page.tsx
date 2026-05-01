@@ -9,6 +9,14 @@ import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
 import { nowTimestamp } from "@/app/lib/utils";
 
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const fmtDate = (d: string | null | undefined): string => {
+  if (!d) return "–";
+  const [y, m, day] = d.split("-");
+  if (!y || !m || !day) return d;
+  return `${day}-${MONTHS[parseInt(m, 10) - 1] ?? m}-${y}`;
+};
+
 async function attachPost(fd: FormData, hash?: string | null): Promise<void> {
   const metaKeys = ['ref_id', 'ref_table', 'attachment_type', 'bucket'];
   const meta: Record<string, string> = {};
@@ -150,6 +158,9 @@ type Notice = {
   notice_from_id: number | null;
   status_id: number | null;
   description: string;
+  notice_ref_no: string | null;
+  notice_date: string | null;
+  next_hearing_date: string | null;
   notice_attacment_t: NoticeAttachment[];
 };
 
@@ -375,7 +386,7 @@ export default function ClientManagementPage() {
   const [noticesLoading, setNoticesLoading] = useState(false);
   const [noticeDialog, setNoticeDialog] = useState(false);
   const [editingNoticeId, setEditingNoticeId] = useState<number | null>(null);
-  const [noticeForm, setNoticeForm]   = useState({ notice_from_id: "", status_id: "", description: "" });
+  const [noticeForm, setNoticeForm]   = useState({ notice_from_id: "", status_id: "", description: "", notice_ref_no: "", notice_date: "", next_hearing_date: "" });
   const [noticeSaving, setNoticeSaving] = useState(false);
   const [noticeSaveErr, setNoticeSaveErr] = useState<string | null>(null);
   const [noticeFile, setNoticeFile]       = useState<File | null>(null);
@@ -589,7 +600,7 @@ export default function ClientManagementPage() {
         const data = await gql(`
           query($cid: bigint!) {
             common_notice_t(where: { client_id: { _eq: $cid }, active_flag: { _eq: true } }, order_by: { notice_id: desc }) {
-              notice_id client_id notice_from_id status_id description
+              notice_id client_id notice_from_id status_id description notice_ref_no notice_date next_hearing_date
               notice_attacment_t { attachment_id attach_bkt attach_path }
             }
           }
@@ -603,7 +614,7 @@ export default function ClientManagementPage() {
         const data = await gql(`
           query($cid: bigint!) {
             common_notice_t(where: { client_id: { _eq: $cid }, active_flag: { _eq: true } }, order_by: { notice_id: desc }) {
-              notice_id client_id notice_from_id status_id description
+              notice_id client_id notice_from_id status_id description notice_ref_no notice_date next_hearing_date
             }
           }
         `, { cid: id });
@@ -1858,7 +1869,28 @@ export default function ClientManagementPage() {
     const hasDupFile = [addrEbBillCheck, addrPropertyTaxCheck, addrRentalAgreementCheck, addrLandlordAadharCheck]
       .some(c => typeof c === 'object' && c !== null && !c.ok);
     if (hasDupFile) { setAddressSaveErr("One or more uploaded files are duplicates. Please remove them before saving."); return; }
-    // Landlord Aadhaar number format validation
+    // Rental section mandatory fields
+    if (addressForm.is_rental) {
+      if (!addressForm.landlord_name.trim())    addrErrs.push("Landlord Name is required");
+      if (!addressForm.landlord_aadhar.trim())  addrErrs.push("Landlord Aadhaar No is required");
+      if (!addressForm.landlord_address.trim()) addrErrs.push("Landlord Address is required");
+      if (!addressForm.rent_start_date)         addrErrs.push("Rent Start Date is required");
+      if (!addressForm.rent_amount.trim())      addrErrs.push("Rent Amount is required");
+      if (addrErrs.length > 0) { setAddressSaveErr(addrErrs.join("; ")); return; }
+    }
+    // If rental agreement is being uploaded, landlord aadhaar number and document are mandatory
+    if (addrRentalAgreementFile) {
+      if (!addressForm.landlord_aadhar.trim()) {
+        setAddressSaveErr("Landlord Aadhaar No is required when uploading a rental agreement."); return;
+      }
+      if (!/^[0-9]{12}$/.test(addressForm.landlord_aadhar.trim())) {
+        setAddressSaveErr("Landlord Aadhaar must be exactly 12 digits."); return;
+      }
+      if (!addrLandlordAadharFile) {
+        setAddressSaveErr("Landlord Aadhaar Document is required when uploading a rental agreement."); return;
+      }
+    }
+    // Landlord Aadhaar number format validation (general)
     if (addressForm.is_rental && addressForm.landlord_aadhar.trim() && !/^[0-9]{12}$/.test(addressForm.landlord_aadhar.trim())) {
       setAddressSaveErr("Landlord Aadhaar must be exactly 12 digits."); return;
     }
@@ -1912,19 +1944,32 @@ export default function ClientManagementPage() {
 
       // File uploads
       if (savedAddressId) {
-        const uploadAddrFile = async (file: File, attachType: string) => {
+        // Block save if any pre-check detected a duplicate
+        const _getHash = (s: FileCheckState) => (typeof s === 'object' && s !== null) ? s.hash : null;
+        const _addrChecks: [File | null, FileCheckState, string][] = [
+          [addrEbBillFile,          addrEbBillCheck,          "EB Bill"],
+          [addrPropertyTaxFile,     addrPropertyTaxCheck,     "Property Tax"],
+          [addrLandlordAadharFile,  addrLandlordAadharCheck,  "Landlord Aadhar"],
+          [addrRentalAgreementFile, addrRentalAgreementCheck, "Rental Agreement"],
+        ];
+        for (const [f, chk, label] of _addrChecks) {
+          if (f && typeof chk === 'object' && chk !== null && !chk.ok) {
+            throw new Error(`${label}: ${chk.err ?? "Duplicate file detected"}`);
+          }
+        }
+        const uploadAddrFile = async (file: File, attachType: string, hash: string | null) => {
           const fd = new FormData();
           fd.append("file", file);
           fd.append("ref_id", savedAddressId!.toString());
           fd.append("ref_table", "location_t");
           fd.append("attachment_type", attachType);
           fd.append("bucket", "master-docs");
-          await attachPost(fd);
+          await attachPost(fd, hash);
         };
-        if (addrEbBillFile)          await uploadAddrFile(addrEbBillFile,          "EB Bill");
-        if (addrPropertyTaxFile)     await uploadAddrFile(addrPropertyTaxFile,     "Property Tax");
-        if (addrLandlordAadharFile)  await uploadAddrFile(addrLandlordAadharFile,  "Landlord Aadhar");
-        if (addrRentalAgreementFile) await uploadAddrFile(addrRentalAgreementFile, "Rental Agreement");
+        if (addrEbBillFile)          await uploadAddrFile(addrEbBillFile,          "EB Bill",          _getHash(addrEbBillCheck));
+        if (addrPropertyTaxFile)     await uploadAddrFile(addrPropertyTaxFile,     "Property Tax",     _getHash(addrPropertyTaxCheck));
+        if (addrLandlordAadharFile)  await uploadAddrFile(addrLandlordAadharFile,  "Landlord Aadhar",  _getHash(addrLandlordAadharCheck));
+        if (addrRentalAgreementFile) await uploadAddrFile(addrRentalAgreementFile, "Rental Agreement", _getHash(addrRentalAgreementCheck));
       }
 
       await loadAddresses(clientId);
@@ -1937,15 +1982,18 @@ export default function ClientManagementPage() {
 
   // â”€â”€ Notice save â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const openNoticeNew = () => {
-    setEditingNoticeId(null); setNoticeForm({ notice_from_id: "", status_id: "", description: "" });
+    setEditingNoticeId(null); setNoticeForm({ notice_from_id: "", status_id: "", description: "", notice_ref_no: "", notice_date: "", next_hearing_date: "" });
     setNoticeFile(null); setNoticeFileCheck(null); setNoticeSaveErr(null); setNoticeDialog(true);
   };
   const openNoticeEdit = (n: Notice) => {
     setEditingNoticeId(n.notice_id);
     setNoticeForm({
-      notice_from_id: n.notice_from_id?.toString() ?? "",
-      status_id:      n.status_id?.toString() ?? "",
-      description:    n.description ?? "",
+      notice_from_id:    n.notice_from_id?.toString() ?? "",
+      status_id:         n.status_id?.toString() ?? "",
+      description:       n.description ?? "",
+      notice_ref_no:     n.notice_ref_no ?? "",
+      notice_date:       n.notice_date ?? "",
+      next_hearing_date: n.next_hearing_date ?? "",
     });
     setNoticeFile(null); setNoticeFileCheck(null); setNoticeSaveErr(null); setNoticeDialog(true);
   };
@@ -1966,6 +2014,7 @@ export default function ClientManagementPage() {
     // Required field validation
     if (!noticeForm.notice_from_id) { setNoticeSaveErr("Please select Notice From."); return; }
     if (!noticeForm.status_id) { setNoticeSaveErr("Please select Status."); return; }
+    if (!noticeForm.description.trim()) { setNoticeSaveErr("Description is required."); return; }
     // Document mandatory when status is "Close"
     const isCloseStatus = lovStatus.find(x => x.value === noticeForm.status_id)?.label?.toLowerCase() === "close";
     const existingNoticeAtts = editingNoticeId
@@ -1977,6 +2026,13 @@ export default function ClientManagementPage() {
     }
     // Use pre-computed hash from file-select check
     const _noticeCheck = noticeFileCheck;
+    if (noticeFile) {
+      if (_noticeCheck === 'checking') { setNoticeSaveErr("Duplicate check still in progress — please wait."); return; }
+      if (typeof _noticeCheck === 'object' && _noticeCheck !== null && !_noticeCheck.ok) {
+        setNoticeSaveErr(_noticeCheck.err ?? "Duplicate file detected. Please select a different file.");
+        return;
+      }
+    }
     const noticeFileHash: string | null = (typeof _noticeCheck === 'object' && _noticeCheck !== null) ? _noticeCheck.hash : null;
         setNoticeSaving(true); setNoticeSaveErr(null);
     try {
@@ -1987,6 +2043,9 @@ export default function ClientManagementPage() {
         notice_from_id:    noticeForm.notice_from_id ? parseInt(noticeForm.notice_from_id) : null,
         status_id:         noticeForm.status_id ? parseInt(noticeForm.status_id) : null,
         description:       noticeForm.description.trim() || null,
+        notice_ref_no:     noticeForm.notice_ref_no.trim() || null,
+        notice_date:       noticeForm.notice_date || null,
+        next_hearing_date: noticeForm.next_hearing_date || null,
       };
       const updateOnlyFields = {
         last_updated_by:  userId,
@@ -2088,6 +2147,12 @@ export default function ClientManagementPage() {
 
       // Use pre-computed hash from file-select check
       const _regCheck = regFileCheck;
+      if (regProofFile) {
+        if (_regCheck === 'checking') throw new Error("Duplicate check still in progress — please wait.");
+        if (typeof _regCheck === 'object' && _regCheck !== null && !_regCheck.ok) {
+          throw new Error(_regCheck.err ?? "Duplicate file detected. Please select a different file.");
+        }
+      }
       const regProofHash: string | null = (typeof _regCheck === 'object' && _regCheck !== null) ? _regCheck.hash : null;
       const userId = session?.user?.userId ?? null;
       const now = nowTimestamp();
@@ -3074,7 +3139,7 @@ export default function ClientManagementPage() {
                         {notices.map(n => (
                           <div key={n.notice_id}
                             className="rounded-xl border border-slate-200 bg-white p-4 text-xs flex items-start justify-between gap-3">
-                            <div className="space-y-1 min-w-0">
+                            <div className="space-y-1.5 min-w-0 flex-1">
                               <div className="flex items-center gap-2 flex-wrap">
                                 {n.notice_from_id && (
                                   <span className="bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full font-semibold text-[10px]">
@@ -3086,8 +3151,31 @@ export default function ClientManagementPage() {
                                     {label(lovStatus, n.status_id)}
                                   </span>
                                 )}
+                                {n.notice_ref_no && (
+                                  <span className="bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full font-semibold text-[10px]">
+                                    Ref: {n.notice_ref_no}
+                                  </span>
+                                )}
                               </div>
-                            <p className="text-slate-700 leading-relaxed">{n.description || "–"}</p>
+                              <div className="flex flex-wrap gap-4 text-[10px] text-slate-500">
+                                {n.notice_date && (
+                                  <span className="flex items-center gap-1">
+                                    <svg className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                                    </svg>
+                                    Notice Date: <span className="font-semibold text-slate-700">{fmtDate(n.notice_date)}</span>
+                                  </span>
+                                )}
+                                {n.next_hearing_date && (
+                                  <span className="flex items-center gap-1">
+                                    <svg className="w-3 h-3 shrink-0 text-orange-400" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                    </svg>
+                                    Next Hearing: <span className="font-semibold text-orange-600">{fmtDate(n.next_hearing_date)}</span>
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-slate-700 leading-relaxed">{n.description || "–"}</p>
                               {(n.notice_attacment_t ?? []).length > 0 && (
                                 <button
                                   type="button"
@@ -3332,7 +3420,7 @@ export default function ClientManagementPage() {
                 <span className="text-xs font-bold text-slate-700 uppercase tracking-wide">Rental Property</span>
                 <div className="flex items-center gap-2">
                   <FToggle value={addressForm.is_rental}
-                    onChange={v => setAddressForm(f => ({ ...f, is_rental: v, active_flag: v ? false : f.active_flag }))} />
+                    onChange={v => setAddressForm(f => ({ ...f, is_rental: v, active_flag: v ? false : true }))} />
                   <span className="text-xs text-slate-500">{addressForm.is_rental ? "Yes" : "No"}</span>
                 </div>
               </div>
@@ -3393,6 +3481,7 @@ export default function ClientManagementPage() {
                         setAddrRentalAgreementFile(f);
                         runFileCheck(f, "location_t", setAddrRentalAgreementCheck);
                         if (f) setAddressForm(prev => ({ ...prev, active_flag: true }));
+                        else   setAddressForm(prev => ({ ...prev, active_flag: false }));
                       }} />
                     {addrRentalAgreementFile && (
                       <p className="text-[10px] text-emerald-600 mt-1 flex items-center gap-1">
@@ -3520,17 +3609,30 @@ export default function ClientManagementPage() {
       {noticeDialog && (        <Dialog onClose={() => setNoticeDialog(false)}>
           <DialogHeader title={editingNoticeId ? "Edit Notice" : "Add Notice"} />
           <div className="grid grid-cols-2 gap-3 mt-1">
-            <FField label="Notice From">
+            <FField label="Notice From" required>
               <SearchSelect value={noticeForm.notice_from_id} options={lovNoticeFrom}
                 onChange={v => setNoticeForm(f => ({ ...f, notice_from_id: v }))}
                 placeholder="Select notice from" />
             </FField>
-            <FField label="Status">
+            <FField label="Status" required>
               <SearchSelect value={noticeForm.status_id} options={lovStatus}
                 onChange={v => setNoticeForm(f => ({ ...f, status_id: v }))}
                 placeholder="Select status" />
             </FField>
-            <FField label="Description" span={2}>
+            <FField label="Notice ID / Ref No" span={2}>
+              <FInput value={noticeForm.notice_ref_no}
+                onChange={v => setNoticeForm(f => ({ ...f, notice_ref_no: v }))}
+                placeholder="Reference number or notice ID" />
+            </FField>
+            <FField label="Notice Date">
+              <FInput type="date" value={noticeForm.notice_date}
+                onChange={v => setNoticeForm(f => ({ ...f, notice_date: v }))} />
+            </FField>
+            <FField label="Next Hearing Date">
+              <FInput type="date" value={noticeForm.next_hearing_date}
+                onChange={v => setNoticeForm(f => ({ ...f, next_hearing_date: v }))} />
+            </FField>
+            <FField label="Description" required span={2}>
               <textarea
                 value={noticeForm.description}
                 onChange={e => setNoticeForm(f => ({ ...f, description: e.target.value }))}

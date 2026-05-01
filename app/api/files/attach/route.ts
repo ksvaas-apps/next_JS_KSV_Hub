@@ -4,6 +4,14 @@ import { getS3Client, s3PublicUrl } from '@/app/lib/s3';
 import { encrypt, decrypt } from '@/app/lib/crypto';
 import { auth } from '@/auth';
 
+const PY_API_URL = process.env.PY_API_URL;
+
+function buildAuthHeader() {
+  const u = process.env.API_USERNAME ?? '';
+  const p = process.env.API_PASSWORD ?? '';
+  return 'Basic ' + Buffer.from(`${u}:${p}`).toString('base64');
+}
+
 const ALLOWED_BUCKETS = new Set(['master-docs', 'bank-statements', 'inv-processing', 'gst-reconciliation']);
 const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
 const ALLOWED_MIME_TYPES = new Set([
@@ -76,20 +84,33 @@ export async function POST(request: NextRequest) {
     const attach_path = `${ref_table}/${ref_id}/${fileName}`;   // e.g. "client_asset_t/35/RCProof_20240101_120000.pdf"
     const attach_bkt  = bucket;
 
-    // ── Step 2: Upload directly to Minio ────────────────────────────────────
+    // ── Step 2: Read file bytes ─────────────────────────────────────────────
     const body = Buffer.from(await file.arrayBuffer());
 
-    // console.log(`[Attach] Uploading to S3: ${attach_bkt}/${attach_path}`);
-    await getS3Client().send(new PutObjectCommand({
-      Bucket:      attach_bkt,
-      Key:         attach_path,
-      Body:        body,
-      ContentType: file.type,
-    }));
+    // ── Step 3: Hash + duplicate check via Python API ───────────────────────
+    const pyFd = new FormData();
+    pyFd.append('file', new Blob([body], { type: file.type }), file.name);
+    pyFd.append('ref_table', ref_table);
+    const pyRes = await fetch(`${PY_API_URL}/api/check_attachment_upload_with_ref_table`, {
+      method: 'POST',
+      headers: { Authorization: buildAuthHeader() },
+      body: pyFd,
+    });
+    if (!pyRes.ok) throw new Error('Hash check service unavailable');
+    const pyData = await pyRes.json() as {
+      status: boolean;
+      message?: string;
+      sha256_hash?: string;
+      attachments?: { attachment_id: number; ref_table?: string; ref_id?: number }[];
+    };
+    if (pyData.status === false) {
+      const first = pyData.attachments?.[0];
+      const detail = first ? ` (Attachment #${first.attachment_id}, record: ${first.ref_table} #${first.ref_id})` : '';
+      return encRes({ success: false, error: `${pyData.message ?? 'Duplicate file'}${detail}` }, 409);
+    }
+    const effectiveHash = pyData.sha256_hash ?? null;
 
-    const attach_url = s3PublicUrl(attach_bkt, attach_path);
-
-    // ── Step 3: Resolve attachment_type_id from LOV (direct Hasura GQL) ────
+    // ── Step 4: Resolve attachment_type_id from LOV (direct Hasura GQL) ────
     const gqlUrl     = process.env.GQL_URL!;
     const gqlHeaders = {
       'Content-Type':            'application/json',
@@ -110,7 +131,18 @@ export async function POST(request: NextRequest) {
     if (!lovData.data?.common_lov_t?.length) throw new Error(`Invalid attachment type: ${attachment_type}`);
     const attachment_type_id = lovData.data.common_lov_t[0].lov_id;
 
-    // ── Step 4: Check if record already exists for this ref+type ────────────
+    // ── Step 5: Upload directly to Minio ─────────────────────────────────────
+    // console.log(`[Attach] Uploading to S3: ${attach_bkt}/${attach_path}`);
+    await getS3Client().send(new PutObjectCommand({
+      Bucket:      attach_bkt,
+      Key:         attach_path,
+      Body:        body,
+      ContentType: file.type,
+    }));
+
+    const attach_url = s3PublicUrl(attach_bkt, attach_path);
+
+    // ── Step 5b: Check if record already exists for this ref+type ───────────
     const existRes = await fetch(gqlUrl, {
       method: 'POST', headers: gqlHeaders,
       body: JSON.stringify({
@@ -133,7 +165,7 @@ export async function POST(request: NextRequest) {
       const userId = (session.user as any)?.userId ?? null;
       const now    = new Date().toISOString();
       const updateSet: Record<string, unknown> = { attach_path, attach_bkt, attach_url, added_by: userId, added_at: now };
-      if (doc_hash) updateSet.doc_hash = doc_hash;
+      if (effectiveHash) updateSet.doc_hash = effectiveHash;
       const updRes = await fetch(gqlUrl, {
         method: 'POST', headers: gqlHeaders,
         body: JSON.stringify({
@@ -164,7 +196,7 @@ export async function POST(request: NextRequest) {
               ref_id: parseInt(ref_id), ref_table, attach_bkt, attach_path, attach_url, attachment_type_id,
               added_by: (session.user as any)?.userId ?? null,
               added_at: new Date().toISOString(),
-              ...(doc_hash ? { doc_hash } : {}),
+              ...(effectiveHash ? { doc_hash: effectiveHash } : {}),
             },
           },
         }),

@@ -322,6 +322,11 @@ export default function EmployeeProfilePage() {
   // ─── Profile save / submit ────────────────────────────────────────────────
   async function handleSaveProfile() {
     if (!selectedEmp || !profileDirty) return;
+    const _profileEmail = (profile.ct_email ?? "").trim();
+    if (_profileEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(_profileEmail)) {
+      showBanner("error", "Invalid email format.");
+      return;
+    }
     setSaving(true);
     try {
       if (isPrivileged) {
@@ -354,6 +359,11 @@ export default function EmployeeProfilePage() {
     if (!selectedEmp) return;
     const form = isEdit ? editContact : newContact;
     if (!form.ct_type_id && !form.ct_number && !form.ct_person) { showBanner("error", "Please fill at least contact type, name, or number."); return; }
+    const _ctEmail = (form.ct_email ?? "").trim();
+    if (_ctEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(_ctEmail)) {
+      showBanner("error", "Invalid email format.");
+      return;
+    }
     setSaving(true);
     try {
       const data = {

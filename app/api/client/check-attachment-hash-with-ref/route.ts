@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
     //   file: file ? { name: file.name, size: file.size, type: file.type } : null,
     //   ref_table: formData.get('ref_table'),
     // });
-    const response = await fetch(`${PY_API_URL}/api/check-attachment-upload-hash-with-ref-table`, {
+    const response = await fetch(`${PY_API_URL}/api/check_attachment_upload_with_ref_table`, {
       method: 'POST',
       headers: { Authorization: buildAuthHeader() },
       body: formData,

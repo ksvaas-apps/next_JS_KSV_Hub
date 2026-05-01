@@ -212,6 +212,10 @@ export default function SignupApprovalsPage() {
         alert("Please fill in all employee details before approving!");
         return;
       }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(approvalForm.official_email)) {
+        alert("Please enter a valid email address for Official Email.");
+        return;
+      }
 
       // Step 1: Create employee record in hr_employee_t
       const createEmployeeMutation = `
