@@ -16,7 +16,7 @@ declare module "next-auth" {
 }
 
 // ─── Extend JWT type to carry app-specific claims ─────────────────────────────
-declare module "next-auth/jwt" {
+declare module "@auth/core/jwt" {
   interface JWT {
     userId?: number | null;
     permissions?: { form_route: string; perm_level: string }[];
@@ -105,8 +105,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
     // ── Forward JWT claims into the session object used by the app ────────────
     async session({ session, token }) {
-      session.user.userId      = token.userId      ?? null;
-      session.user.permissions = token.permissions ?? [];
+      session.user.userId      = (token.userId as number | null) ?? null;
+      session.user.permissions = (token.permissions as { form_route: string; perm_level: string }[]) ?? [];
       return session;
     },
   },

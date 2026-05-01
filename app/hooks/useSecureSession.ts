@@ -12,6 +12,7 @@ interface SessionUser {
   email?: string | null;
   image?: string | null;
   userId?: number | null;
+  permissions?: { form_route: string; perm_level: string }[];
 }
 
 interface SessionData {

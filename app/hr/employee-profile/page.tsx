@@ -871,7 +871,7 @@ export default function EmployeeProfilePage() {
   // ─── Layout ───────────────────────────────────────────────────────────────
   return (
     <div className="min-h-screen bg-gray-50">
-      <PageHeader title="Employee Profile" />
+      <PageHeader category="HR" title="Employee Profile" />
 
       {/* Banner */}
       {banner && (
