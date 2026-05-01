@@ -85,12 +85,22 @@ const navigationItems: NavItem[] = [
     ],
   },
   {
+    label: 'HR',
+    href: '/hr',
+    icon: '👤',
+    children: [
+      { label: 'Employee Profile', href: '/hr/employee-profile' },
+    ],
+  },
+  {
     label: 'Admin',
     href: '/admin',
     icon: '⚙️',
     children: [
       { label: 'Signup Approvals', href: '/admin/signup-approvals' },
       { label: 'Employee Deactivation', href: '/admin/employee-deactivation' },
+      { label: 'Role Assignment', href: '/admin/role-assignment' },
+      { label: 'Form Access', href: '/admin/form-access' },
       { label: 'LOV Management', href: '/admin/lov-management' },
       { label: 'View Report', href: '/admin/view-report' },
     ],

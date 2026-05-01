@@ -15,6 +15,14 @@ declare module "next-auth" {
   }
 }
 
+// ─── Extend JWT type to carry app-specific claims ─────────────────────────────
+declare module "next-auth/jwt" {
+  interface JWT {
+    userId?: number | null;
+    permissions?: { form_route: string; perm_level: string }[];
+  }
+}
+
 // ─── Direct PostgreSQL pool for session storage ────────────────────────────────
 // NOTE: This must be a direct PostgreSQL URL, NOT the Hasura/GraphQL endpoint.
 //       NextAuth tables live in the next_auth schema (see db/nextauth-schema.sql).
@@ -41,8 +49,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     }),
   ],
 
-  // Store sessions in the database (not JWT cookies)
-  session: { strategy: "database" },
+  // Use JWT sessions so middleware can verify the session in the Edge runtime
+  // without a database round-trip. The PostgresAdapter above is still used for
+  // OAuth account/user management (user, account, verification_token tables).
+  session: { strategy: "jwt" },
 
   callbacks: {
     // ── Validate user exists in sysadmin.user_t before allowing sign-in ─────
@@ -63,11 +73,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       }
     },
 
-    // ── Enrich session with user_id + RBAC permissions ────────────────────────
-    async session({ session, user }) {
+    // ── Load user_id + RBAC permissions into the JWT on sign-in ──────────────
+    // `user` is only populated on the initial sign-in; subsequent calls reuse
+    // the existing token so we skip the DB query.
+    async jwt({ token, user }) {
       if (user?.email) {
         try {
-          // Single query: get user_id + all granted form routes in one round-trip
           const result = await pool.query(
             `SELECT ut.user_id,
                     COALESCE(
@@ -82,13 +93,20 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
              GROUP  BY ut.user_id`,
             [user.email]
           );
-          session.user.userId      = result.rows[0]?.user_id     ?? null;
-          session.user.permissions = result.rows[0]?.permissions ?? [];
+          token.userId      = result.rows[0]?.user_id     ?? null;
+          token.permissions = result.rows[0]?.permissions ?? [];
         } catch {
-          session.user.userId      = null;
-          session.user.permissions = [];
+          token.userId      = null;
+          token.permissions = [];
         }
       }
+      return token;
+    },
+
+    // ── Forward JWT claims into the session object used by the app ────────────
+    async session({ session, token }) {
+      session.user.userId      = token.userId      ?? null;
+      session.user.permissions = token.permissions ?? [];
       return session;
     },
   },

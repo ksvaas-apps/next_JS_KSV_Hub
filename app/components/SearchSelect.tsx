@@ -66,17 +66,34 @@ export default function SearchSelect({
     return () => window.removeEventListener("scroll", close, true);
   }, [open]);
 
-  // Compute fixed position for portal dropdown when it opens
+  // Compute fixed position for portal dropdown when it opens.
+  // Opens below the trigger by default; flips above if there isn't enough
+  // room below (dropdown height capped at 192px = max-h-48).
   useEffect(() => {
     if (open && ref.current) {
       const rect = ref.current.getBoundingClientRect();
-      setPortalStyle({
-        position: "fixed",
-        top: rect.bottom + 2,
-        left: rect.left,
-        width: rect.width,
-        zIndex: 9999,
-      });
+      const DROPDOWN_MAX_H = 192; // matches max-h-48
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const spaceAbove = rect.top;
+      const openAbove = spaceBelow < DROPDOWN_MAX_H + 8 && spaceAbove > spaceBelow;
+
+      setPortalStyle(
+        openAbove
+          ? {
+              position: "fixed",
+              bottom: window.innerHeight - rect.top + 2,
+              left: rect.left,
+              width: rect.width,
+              zIndex: 9999,
+            }
+          : {
+              position: "fixed",
+              top: rect.bottom + 2,
+              left: rect.left,
+              width: rect.width,
+              zIndex: 9999,
+            }
+      );
     }
   }, [open]);
 
