@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useSession, signOut } from 'next-auth/react';
+import { signOut } from 'next-auth/react';
+import { useSecureSession } from '@/app/hooks/useSecureSession';
 
 interface NavigationSidebarProps {
   isNavExpanded: boolean;
@@ -129,12 +130,13 @@ const navigationItems: NavItem[] = [
 
 export default function NavigationSidebar({ isNavExpanded, setIsNavExpanded }: NavigationSidebarProps) {
   const pathname = usePathname();
-  const { data: session } = useSession();
+  const { data: session } = useSecureSession();
   const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set(['Finance']));
 
   const userName = session?.user?.name ?? 'User';
   const userEmail = session?.user?.email ?? '';
   const userInitial = userName.charAt(0).toUpperCase();
+  const photoUrl = (session?.user as any)?.photoUrl as string | null | undefined;
 
   const toggleNavCollapse = () => {
     setIsNavExpanded(!isNavExpanded);
@@ -317,8 +319,11 @@ export default function NavigationSidebar({ isNavExpanded, setIsNavExpanded }: N
         <div className="pt-4 border-t border-gray-200">
           {isNavExpanded ? (
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-full bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center text-white text-sm font-bold flex-shrink-0">
-                {userInitial}
+              <div className="w-9 h-9 rounded-full overflow-hidden bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center text-white text-sm font-bold flex-shrink-0">
+                {photoUrl
+                  ? <img src={photoUrl} alt={userName} className="w-full h-full object-cover" />
+                  : userInitial
+                }
               </div>
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-medium text-gray-900 truncate">{userName}</div>
@@ -338,8 +343,11 @@ export default function NavigationSidebar({ isNavExpanded, setIsNavExpanded }: N
             </div>
           ) : (
             <div className="flex flex-col items-center gap-2">
-              <div className="w-9 h-9 rounded-full bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center text-white text-sm font-bold">
-                {userInitial}
+              <div className="w-9 h-9 rounded-full overflow-hidden bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center text-white text-sm font-bold">
+                {photoUrl
+                  ? <img src={photoUrl} alt={userName} className="w-full h-full object-cover" />
+                  : userInitial
+                }
               </div>
               <button
                 title="Sign out"

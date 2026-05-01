@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useSecureSession } from "@/app/hooks/useSecureSession";
 import { useLOV } from "@/app/hooks/useLOV";
 import { gql } from "@/app/lib/gql";
+import { decrypt, encrypt } from "@/app/lib/crypto";
 import PageHeader from "@/app/components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
 
@@ -126,6 +127,16 @@ const STATUS_COLOR: Record<string, string> = {
 const fullName = (emp: Pick<Employee, "first_name" | "middle_name" | "last_name">) =>
   [emp.first_name, emp.middle_name, emp.last_name].filter(Boolean).join(" ");
 
+// Normalise sex values that may have been migrated with abbreviations or other formats
+const SEX_NORM: Record<string, string> = {
+  male: "Male", female: "Female", other: "Other",
+  m: "Male", f: "Female", o: "Other",
+};
+const normSex = (v: string | null) => {
+  if (!v) return "";
+  return SEX_NORM[v.toLowerCase()] ?? v;
+};
+
 const fmtDate = (d: string | null) => {
   if (!d) return "—";
   try {
@@ -134,6 +145,139 @@ const fmtDate = (d: string | null) => {
     return `${String(dt.getDate()).padStart(2,"0")}-${m}-${dt.getFullYear()}`;
   } catch { return d; }
 };
+
+// ─── Shared form helpers (module-level to prevent focus-loss on re-render) ───────
+
+const inputCls = "w-full px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent text-slate-800 bg-white text-xs";
+const inputErrCls = "w-full px-2.5 py-1.5 rounded-lg border border-red-400 focus:outline-none focus:ring-2 focus:ring-red-400 focus:border-transparent text-slate-800 bg-white text-xs";
+// Indian mobile: optional +91 / 0, then 10 digits starting 6-9
+const PHONE_RE = /^(?:\+91|0)?[6-9]\d{9}$/;
+const labelCls = "block text-xs font-medium text-gray-600 mb-1";
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return <div><label className={labelCls}>{label}</label>{children}</div>;
+}
+
+function ContactForm({ form, setForm, onSave, onCancel, isEdit, saving, isPrivileged, contactTypes }: any) {
+  return (
+    <div className="mt-3 p-4 bg-white rounded-xl border border-slate-200 space-y-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <Field label="Contact Type *">
+          <SearchSelect options={contactTypes} value={form.ct_type_id ? String(form.ct_type_id) : ""} onChange={(v: string) => setForm((f: any) => ({ ...f, ct_type_id: v }))} placeholder="Select type..." />
+        </Field>
+        <Field label="Contact Person">
+          <input className={inputCls} value={form.ct_person} onChange={(e) => setForm((f: any) => ({ ...f, ct_person: e.target.value }))} placeholder="Name" />
+        </Field>
+        <Field label="Phone Number">
+          <input
+            className={form.ct_number && !PHONE_RE.test(form.ct_number.trim()) ? inputErrCls : inputCls}
+            value={form.ct_number}
+            onChange={(e) => setForm((f: any) => ({ ...f, ct_number: e.target.value }))}
+            placeholder="e.g. 9876543210"
+            maxLength={13}
+          />
+          {form.ct_number && !PHONE_RE.test(form.ct_number.trim()) && (
+            <p className="text-xs text-red-500 mt-1">Enter a valid 10-digit mobile number (6-9 start)</p>
+          )}
+        </Field>
+        <Field label="Email">
+          <input className={inputCls} type="email" value={form.ct_email} onChange={(e) => setForm((f: any) => ({ ...f, ct_email: e.target.value }))} placeholder="Email" />
+        </Field>
+      </div>
+      <label className="flex items-center gap-2 text-xs text-gray-600 cursor-pointer">
+        <input type="checkbox" checked={form.primary_flag} onChange={(e) => setForm((f: any) => ({ ...f, primary_flag: e.target.checked }))} className="rounded" />
+        Primary contact
+      </label>
+      <div className="flex gap-2">
+        <button onClick={() => onSave(isEdit)} disabled={saving} className="px-4 py-1.5 text-xs font-semibold bg-indigo-700 text-white rounded-lg hover:bg-indigo-800 disabled:opacity-50">
+          {saving ? "Saving…" : isPrivileged ? (isEdit ? "Update" : "Add") : "Submit for Approval"}
+        </button>
+        <button onClick={onCancel} className="px-4 py-1.5 text-xs font-semibold border border-slate-200 text-slate-600 rounded-lg hover:bg-slate-50 transition">Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+function AddressForm({ form, setForm, onSave, onCancel, isEdit, saving, isPrivileged, addressTypes }: any) {
+  return (
+    <div className="mt-3 p-4 bg-white rounded-xl border border-slate-200 space-y-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <Field label="Address Type *">
+          <SearchSelect options={addressTypes} value={form.address_type_id ? String(form.address_type_id) : ""} onChange={(v: string) => setForm((f: any) => ({ ...f, address_type_id: v }))} placeholder="Select type..." />
+        </Field>
+        <Field label="Door No.">
+          <input className={inputCls} value={form.door_no} onChange={(e) => setForm((f: any) => ({ ...f, door_no: e.target.value }))} placeholder="Door No." />
+        </Field>
+        <Field label="Street">
+          <input className={inputCls} value={form.street} onChange={(e) => setForm((f: any) => ({ ...f, street: e.target.value }))} placeholder="Street" />
+        </Field>
+        <Field label="Address Line 1">
+          <input className={inputCls} value={form.address_line_1} onChange={(e) => setForm((f: any) => ({ ...f, address_line_1: e.target.value }))} placeholder="Address Line 1" />
+        </Field>
+        <Field label="Address Line 2">
+          <input className={inputCls} value={form.address_line_2} onChange={(e) => setForm((f: any) => ({ ...f, address_line_2: e.target.value }))} placeholder="Address Line 2" />
+        </Field>
+        <Field label="Area / Locality">
+          <input className={inputCls} value={form.area_locality} onChange={(e) => setForm((f: any) => ({ ...f, area_locality: e.target.value }))} placeholder="Area / Locality" />
+        </Field>
+        <Field label="District">
+          <input className={inputCls} value={form.district} onChange={(e) => setForm((f: any) => ({ ...f, district: e.target.value }))} placeholder="District" />
+        </Field>
+        <Field label="Taluk / City">
+          <input className={inputCls} value={form.taluk_city} onChange={(e) => setForm((f: any) => ({ ...f, taluk_city: e.target.value }))} placeholder="Taluk / City" />
+        </Field>
+        <Field label="Post">
+          <input className={inputCls} value={form.post} onChange={(e) => setForm((f: any) => ({ ...f, post: e.target.value }))} placeholder="Post" />
+        </Field>
+        <Field label="State">
+          <input className={inputCls} value={form.state} onChange={(e) => setForm((f: any) => ({ ...f, state: e.target.value }))} placeholder="State" />
+        </Field>
+        <Field label="Pincode">
+          <input className={inputCls} type="number" value={form.pincode} onChange={(e) => setForm((f: any) => ({ ...f, pincode: e.target.value }))} placeholder="Pincode" />
+        </Field>
+      </div>
+      <div className="flex gap-2">
+        <button onClick={() => onSave(isEdit)} disabled={saving} className="px-4 py-1.5 text-xs font-semibold bg-indigo-700 text-white rounded-lg hover:bg-indigo-800 disabled:opacity-50">
+          {saving ? "Saving…" : isPrivileged ? (isEdit ? "Update" : "Add") : "Submit for Approval"}
+        </button>
+        <button onClick={onCancel} className="px-4 py-1.5 text-xs font-semibold border border-slate-200 text-slate-600 rounded-lg hover:bg-slate-50 transition">Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+function QualForm({ form, setForm, onSave, onCancel, isEdit, saving, isPrivileged }: any) {
+  return (
+    <div className="mt-3 p-4 bg-white rounded-xl border border-slate-200 space-y-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <Field label="Qualification *">
+          <input className={inputCls} value={form.qualification} onChange={(e) => setForm((f: any) => ({ ...f, qualification: e.target.value }))} placeholder="e.g. B.Com, CA Final" />
+        </Field>
+        <Field label="University / Board">
+          <input className={inputCls} value={form.university_board} onChange={(e) => setForm((f: any) => ({ ...f, university_board: e.target.value }))} placeholder="University / Board" />
+        </Field>
+        <Field label="Institution">
+          <input className={inputCls} value={form.institution} onChange={(e) => setForm((f: any) => ({ ...f, institution: e.target.value }))} placeholder="Institution / College" />
+        </Field>
+        <Field label="Percentage (%)">
+          <input className={inputCls} value={form.percentage} onChange={(e) => setForm((f: any) => ({ ...f, percentage: e.target.value }))} placeholder="e.g. 75.5" />
+        </Field>
+        <Field label="Grade">
+          <input className={inputCls} value={form.grade} onChange={(e) => setForm((f: any) => ({ ...f, grade: e.target.value }))} placeholder="e.g. First Class" />
+        </Field>
+        <Field label="Month-Year of Passing">
+          <input className={inputCls} value={form.month_year_passing} onChange={(e) => setForm((f: any) => ({ ...f, month_year_passing: e.target.value }))} placeholder="e.g. May-2022" />
+        </Field>
+      </div>
+      <div className="flex gap-2">
+        <button onClick={() => onSave(isEdit)} disabled={saving} className="px-4 py-1.5 text-xs font-semibold bg-indigo-700 text-white rounded-lg hover:bg-indigo-800 disabled:opacity-50">
+          {saving ? "Saving…" : isPrivileged ? (isEdit ? "Update" : "Add") : "Submit for Approval"}
+        </button>
+        <button onClick={onCancel} className="px-4 py-1.5 text-xs font-semibold border border-slate-200 text-slate-600 rounded-lg hover:bg-slate-50 transition">Cancel</button>
+      </div>
+    </div>
+  );
+}
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
@@ -158,8 +302,8 @@ export default function EmployeeProfilePage() {
   const contactTypes   = lovData["Employee Contact Type"]  ?? [];
   const addressTypes   = lovData["Employee Address Type"]  ?? [];
 
-  const lovLabel = (arr: { label: string; value: string }[], id: number | string | null) =>
-    arr.find((x) => x.value === String(id))?.label ?? String(id ?? "—");
+  const lovLabel = (arr: { label: string; value: string | number }[], id: number | string | null) =>
+    arr.find((x) => String(x.value) === String(id))?.label ?? String(id ?? "—");
 
   // ── Employee list (admin/CA) ──
   const [employees, setEmployees]           = useState<Employee[]>([]);
@@ -174,6 +318,7 @@ export default function EmployeeProfilePage() {
 
   // ── Tab ──
   const [activeTab, setActiveTab]           = useState<Tab>("profile");
+  const [viewMode, setViewMode]             = useState(true);
 
   // ── Profile form ──
   const [profile, setProfile]               = useState<Profile>(EMPTY_PROFILE);
@@ -200,6 +345,16 @@ export default function EmployeeProfilePage() {
   const [newQual, setNewQual]               = useState({ ...EMPTY_QUAL });
   const [editQualId, setEditQualId]         = useState<number | null>(null);
   const [editQual, setEditQual]             = useState({ ...EMPTY_QUAL });
+
+  // ── Documents (photo + resume) ──
+  const [photoUrl, setPhotoUrl]             = useState<string | null>(null);
+  const [resumeUrl, setResumeUrl]           = useState<string | null>(null);
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const [resumeUploading, setResumeUploading] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const resumeInputRef = useRef<HTMLInputElement>(null);
+  const [photoDragOver, setPhotoDragOver] = useState(false);
+  const [resumeDragOver, setResumeDragOver] = useState(false);
 
   // ── Change requests ──
   const [requests, setRequests]             = useState<ChangeRequest[]>([]);
@@ -264,19 +419,25 @@ export default function EmployeeProfilePage() {
   const loadEmployeeDetails = useCallback(async (empId: number) => {
     setDetailsLoading(true);
     try {
-      const [pRes, cRes, aRes, qRes, rRes] = await Promise.all([
+      const [pRes, cRes, aRes, qRes, rRes, dRes] = await Promise.all([
         gql(`query EmpProf($id: Int!) { hr_employee_t_by_pk(employee_id: $id) { first_name middle_name last_name date_of_birth sex blood_type marital_status ct_number ct_email pan emp_type_id emp_number } }`, { id: empId }),
         gql(`query EmpContacts($id: Int!) { common_contact_t(where:{ref_table:{_eq:"employee_t"},ref_id:{_eq:$id},active_flag:{_eq:true}},order_by:[{primary_flag:desc},{ct_id:asc}]) { ct_id ct_type_id ct_person ct_number ct_email primary_flag } }`, { id: empId }),
         gql(`query EmpAddrs($id: Int!) { common_location_t(where:{ref_table:{_eq:"employee_t"},ref_id:{_eq:$id},active_flag:{_eq:true}}) { address_id address_type_id door_no street address_line_1 address_line_2 area_locality district taluk_city post state pincode } }`, { id: empId }),
         gql(`query EmpQuals($id: Int!) { hr_emp_qualification_t(where:{emp_id:{_eq:$id}},order_by:[{qualification_id:asc}]) { qualification_id qualification university_board institution percentage grade month_year_passing } }`, { id: empId }),
         gql(`query EmpReqs($id: Int!) { hr_emp_change_request_t(where:{employee_id:{_eq:$id}},order_by:[{requested_at:desc}]) { request_id section action ref_id change_data status requested_at reviewed_at reviewer_remarks } }`, { id: empId }),
+        // Fetch active attachments + LOV IDs for Photo/Resume in one query (no Hasura relationship needed)
+        gql(`query EmpDocs($id: Int!) {
+          photoLov: common_lov_t(where:{field_name:{_eq:"Attachment Type"},value:{_eq:"Photo"}},limit:1) { lov_id }
+          resumeLov: common_lov_t(where:{field_name:{_eq:"Attachment Type"},value:{_eq:"Resume"}},limit:1) { lov_id }
+          common_attachment_t(where:{ref_table:{_eq:"employee_t"},ref_id:{_eq:$id},approved_flag:{_eq:true}},order_by:[{attachment_id:desc}]) { attach_url attachment_type_id }
+        }`, { id: empId }),
       ]);
 
       const p = pRes?.hr_employee_t_by_pk ?? {};
       const prof: Profile = {
         first_name: p.first_name ?? "", middle_name: p.middle_name ?? "",
         last_name: p.last_name ?? "", date_of_birth: p.date_of_birth ? p.date_of_birth.split("T")[0] : "",
-        sex: p.sex ?? "", blood_type: p.blood_type ? String(p.blood_type) : "",
+        sex: normSex(p.sex ?? ""), blood_type: p.blood_type ? String(p.blood_type) : "",
         marital_status: p.marital_status ? String(p.marital_status) : "",
         ct_number: p.ct_number ? String(p.ct_number) : "", ct_email: p.ct_email ?? "",
         pan: p.pan ?? "", emp_type_id: p.emp_type_id ? String(p.emp_type_id) : "",
@@ -285,6 +446,11 @@ export default function EmployeeProfilePage() {
       setProfile(prof);
       setOrigProfile(prof);
       setProfileDirty(false);
+      const photoLovId: number | undefined = dRes?.photoLov?.[0]?.lov_id;
+      const resumeLovId: number | undefined = dRes?.resumeLov?.[0]?.lov_id;
+      const docs: { attach_url: string; attachment_type_id: number }[] = dRes?.common_attachment_t ?? [];
+      setPhotoUrl(docs.find(d => d.attachment_type_id === photoLovId)?.attach_url ?? null);
+      setResumeUrl(docs.find(d => d.attachment_type_id === resumeLovId)?.attach_url ?? null);
       setContacts(cRes?.common_contact_t ?? []);
       setAddresses(aRes?.common_location_t ?? []);
       setQuals(qRes?.hr_emp_qualification_t ?? []);
@@ -296,6 +462,7 @@ export default function EmployeeProfilePage() {
   useEffect(() => {
     if (selectedEmp) {
       setActiveTab("profile");
+      setViewMode(true);
       loadEmployeeDetails(selectedEmp.employee_id);
     }
   }, [selectedEmp, loadEmployeeDetails]);
@@ -322,6 +489,11 @@ export default function EmployeeProfilePage() {
   // ─── Profile save / submit ────────────────────────────────────────────────
   async function handleSaveProfile() {
     if (!selectedEmp || !profileDirty) return;
+    const _profilePhone = (profile.ct_number ?? "").trim();
+    if (_profilePhone && !PHONE_RE.test(_profilePhone)) {
+      showBanner("error", "Invalid phone number. Enter a 10-digit mobile number starting with 6–9.");
+      return;
+    }
     const _profileEmail = (profile.ct_email ?? "").trim();
     if (_profileEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(_profileEmail)) {
       showBanner("error", "Invalid email format.");
@@ -359,6 +531,11 @@ export default function EmployeeProfilePage() {
     if (!selectedEmp) return;
     const form = isEdit ? editContact : newContact;
     if (!form.ct_type_id && !form.ct_number && !form.ct_person) { showBanner("error", "Please fill at least contact type, name, or number."); return; }
+    const _ctPhone = (form.ct_number ?? "").trim();
+    if (_ctPhone && !PHONE_RE.test(_ctPhone)) {
+      showBanner("error", "Invalid phone number. Enter a 10-digit mobile number starting with 6–9.");
+      return;
+    }
     const _ctEmail = (form.ct_email ?? "").trim();
     if (_ctEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(_ctEmail)) {
       showBanner("error", "Invalid email format.");
@@ -504,136 +681,133 @@ export default function EmployeeProfilePage() {
     finally { setSaving(false); }
   }
 
-  // ─── Input field helper ───────────────────────────────────────────────────
-  const inputCls = "w-full px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent text-slate-800 bg-white text-xs";
-  const labelCls = "block text-xs font-medium text-gray-600 mb-1";
+  // ─── Photo / Resume upload ────────────────────────────────────────────────
+  async function handleDocUpload(type: "photo" | "resume", file: File) {
+    if (!selectedEmp) return;
+    const isPhoto = type === "photo";
+    const setUploading = isPhoto ? setPhotoUploading : setResumeUploading;
+    setUploading(true);
+    try {
+      // Privileged: active immediately (active_flag=true, old record deactivated)
+      // Non-privileged: stored as inactive (active_flag=false) until admin approves
+      const meta = {
+        ref_id:          String(selectedEmp.employee_id),
+        ref_table:       "employee_t",
+        attachment_type: isPhoto ? "Photo" : "Resume",
+        bucket:          "master-docs",
+        active_flag:     isPrivileged ? "true" : "false",
+      };
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("meta", await encrypt(JSON.stringify(meta)));
+      const res = await fetch("/api/files/attach", { method: "POST", body: fd });
+      const json = JSON.parse(await decrypt(await res.text())) as {
+        success: boolean; error?: string;
+        change_request_created?: boolean;
+        attachment?: { attachment_id: number; url: string };
+      };
+      if (!res.ok || !json.success) throw new Error(json.error ?? "Upload failed");
 
-  function Field({ label, children }: { label: string; children: React.ReactNode }) {
-    return <div><label className={labelCls}>{label}</label>{children}</div>;
-  }
-
-  // ─── Contact form (shared for add / edit) ─────────────────────────────────
-  function ContactForm({ form, setForm, onSave, onCancel, isEdit }: any) {
-    return (
-      <div className="mt-3 p-4 bg-indigo-50 rounded-xl border border-indigo-100 space-y-3">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <Field label="Contact Type *">
-            <SearchSelect options={contactTypes} value={form.ct_type_id ? String(form.ct_type_id) : ""} onChange={(v) => setForm((f: any) => ({ ...f, ct_type_id: v }))} placeholder="Select type..." />
-          </Field>
-          <Field label="Contact Person">
-            <input className={inputCls} value={form.ct_person} onChange={(e) => setForm((f: any) => ({ ...f, ct_person: e.target.value }))} placeholder="Name" />
-          </Field>
-          <Field label="Phone Number">
-            <input className={inputCls} value={form.ct_number} onChange={(e) => setForm((f: any) => ({ ...f, ct_number: e.target.value }))} placeholder="Phone" />
-          </Field>
-          <Field label="Email">
-            <input className={inputCls} type="email" value={form.ct_email} onChange={(e) => setForm((f: any) => ({ ...f, ct_email: e.target.value }))} placeholder="Email" />
-          </Field>
-        </div>
-        <label className="flex items-center gap-2 text-xs text-gray-600 cursor-pointer">
-          <input type="checkbox" checked={form.primary_flag} onChange={(e) => setForm((f: any) => ({ ...f, primary_flag: e.target.checked }))} className="rounded" />
-          Primary contact
-        </label>
-        <div className="flex gap-2">
-          <button onClick={() => onSave(isEdit)} disabled={saving} className="px-4 py-1.5 text-xs font-semibold bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50">
-            {saving ? "Saving…" : isPrivileged ? (isEdit ? "Update" : "Add") : "Submit for Approval"}
-          </button>
-          <button onClick={onCancel} className="px-4 py-1.5 text-xs font-semibold border border-gray-300 rounded-lg hover:bg-gray-50">Cancel</button>
-        </div>
-      </div>
-    );
-  }
-
-  // ─── Address form ─────────────────────────────────────────────────────────
-  function AddressForm({ form, setForm, onSave, onCancel, isEdit }: any) {
-    return (
-      <div className="mt-3 p-4 bg-indigo-50 rounded-xl border border-indigo-100 space-y-3">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <Field label="Address Type *">
-            <SearchSelect options={addressTypes} value={form.address_type_id ? String(form.address_type_id) : ""} onChange={(v) => setForm((f: any) => ({ ...f, address_type_id: v }))} placeholder="Select type..." />
-          </Field>
-          <Field label="Door No.">
-            <input className={inputCls} value={form.door_no} onChange={(e) => setForm((f: any) => ({ ...f, door_no: e.target.value }))} placeholder="Door No." />
-          </Field>
-          <Field label="Street">
-            <input className={inputCls} value={form.street} onChange={(e) => setForm((f: any) => ({ ...f, street: e.target.value }))} placeholder="Street" />
-          </Field>
-          <Field label="Address Line 1">
-            <input className={inputCls} value={form.address_line_1} onChange={(e) => setForm((f: any) => ({ ...f, address_line_1: e.target.value }))} placeholder="Address Line 1" />
-          </Field>
-          <Field label="Address Line 2">
-            <input className={inputCls} value={form.address_line_2} onChange={(e) => setForm((f: any) => ({ ...f, address_line_2: e.target.value }))} placeholder="Address Line 2" />
-          </Field>
-          <Field label="Area / Locality">
-            <input className={inputCls} value={form.area_locality} onChange={(e) => setForm((f: any) => ({ ...f, area_locality: e.target.value }))} placeholder="Area / Locality" />
-          </Field>
-          <Field label="District">
-            <input className={inputCls} value={form.district} onChange={(e) => setForm((f: any) => ({ ...f, district: e.target.value }))} placeholder="District" />
-          </Field>
-          <Field label="Taluk / City">
-            <input className={inputCls} value={form.taluk_city} onChange={(e) => setForm((f: any) => ({ ...f, taluk_city: e.target.value }))} placeholder="Taluk / City" />
-          </Field>
-          <Field label="Post">
-            <input className={inputCls} value={form.post} onChange={(e) => setForm((f: any) => ({ ...f, post: e.target.value }))} placeholder="Post" />
-          </Field>
-          <Field label="State">
-            <input className={inputCls} value={form.state} onChange={(e) => setForm((f: any) => ({ ...f, state: e.target.value }))} placeholder="State" />
-          </Field>
-          <Field label="Pincode">
-            <input className={inputCls} type="number" value={form.pincode} onChange={(e) => setForm((f: any) => ({ ...f, pincode: e.target.value }))} placeholder="Pincode" />
-          </Field>
-        </div>
-        <div className="flex gap-2">
-          <button onClick={() => onSave(isEdit)} disabled={saving} className="px-4 py-1.5 text-xs font-semibold bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50">
-            {saving ? "Saving…" : isPrivileged ? (isEdit ? "Update" : "Add") : "Submit for Approval"}
-          </button>
-          <button onClick={onCancel} className="px-4 py-1.5 text-xs font-semibold border border-gray-300 rounded-lg hover:bg-gray-50">Cancel</button>
-        </div>
-      </div>
-    );
-  }
-
-  // ─── Qualification form ───────────────────────────────────────────────────
-  function QualForm({ form, setForm, onSave, onCancel, isEdit }: any) {
-    return (
-      <div className="mt-3 p-4 bg-indigo-50 rounded-xl border border-indigo-100 space-y-3">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <Field label="Qualification *">
-            <input className={inputCls} value={form.qualification} onChange={(e) => setForm((f: any) => ({ ...f, qualification: e.target.value }))} placeholder="e.g. B.Com, CA Final" />
-          </Field>
-          <Field label="University / Board">
-            <input className={inputCls} value={form.university_board} onChange={(e) => setForm((f: any) => ({ ...f, university_board: e.target.value }))} placeholder="University / Board" />
-          </Field>
-          <Field label="Institution">
-            <input className={inputCls} value={form.institution} onChange={(e) => setForm((f: any) => ({ ...f, institution: e.target.value }))} placeholder="Institution / College" />
-          </Field>
-          <Field label="Percentage (%)">
-            <input className={inputCls} value={form.percentage} onChange={(e) => setForm((f: any) => ({ ...f, percentage: e.target.value }))} placeholder="e.g. 75.5" />
-          </Field>
-          <Field label="Grade">
-            <input className={inputCls} value={form.grade} onChange={(e) => setForm((f: any) => ({ ...f, grade: e.target.value }))} placeholder="e.g. First Class" />
-          </Field>
-          <Field label="Month-Year of Passing">
-            <input className={inputCls} value={form.month_year_passing} onChange={(e) => setForm((f: any) => ({ ...f, month_year_passing: e.target.value }))} placeholder="e.g. May-2022" />
-          </Field>
-        </div>
-        <div className="flex gap-2">
-          <button onClick={() => onSave(isEdit)} disabled={saving} className="px-4 py-1.5 text-xs font-semibold bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50">
-            {saving ? "Saving…" : isPrivileged ? (isEdit ? "Update" : "Add") : "Submit for Approval"}
-          </button>
-          <button onClick={onCancel} className="px-4 py-1.5 text-xs font-semibold border border-gray-300 rounded-lg hover:bg-gray-50">Cancel</button>
-        </div>
-      </div>
-    );
+      if (isPrivileged) {
+        // Active immediately — update local state
+        if (isPhoto) setPhotoUrl(json.attachment!.url); else setResumeUrl(json.attachment!.url);
+        showBanner("success", `${isPhoto ? "Photo" : "Resume"} updated.`);
+      } else {
+        // Change request created server-side in the attach route
+        showBanner("success", `${isPhoto ? "Photo" : "Resume"} upload submitted for approval.`);
+        await loadEmployeeDetails(selectedEmp.employee_id);
+      }
+    } catch (e: any) {
+      showBanner("error", e.message ?? "Upload failed.");
+    } finally {
+      setUploading(false);
+    }
   }
 
   // ─── Tab content ──────────────────────────────────────────────────────────
 
   function ProfileTab() {
+    if (viewMode) {
+      return (
+        <div className="space-y-4">
+          {/* Photo */}
+          <div className="flex items-center gap-4 bg-gray-50 rounded-xl border border-gray-100 p-4">
+            <div className="w-20 h-20 rounded-full overflow-hidden bg-indigo-100 flex items-center justify-center flex-shrink-0 border-2 border-indigo-200">
+              {photoUrl
+                ? <img src={photoUrl} alt="Profile" className="w-full h-full object-cover" />
+                : <span className="text-2xl font-bold text-indigo-600">{selectedEmp?.first_name?.[0]}{selectedEmp?.last_name?.[0]}</span>
+              }
+            </div>
+            {photoUrl && (
+              <a href={photoUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-indigo-600 underline">
+                View current photo
+              </a>
+            )}
+          </div>
+          {/* Read-only grid */}
+          <div className="bg-gray-50 rounded-xl border border-gray-100 p-5">
+            <div className="grid grid-cols-2 gap-x-8 gap-y-4">
+              <div><p className="text-xs text-gray-500 font-medium">First Name</p><p className="text-sm font-medium text-gray-900 mt-0.5">{profile.first_name || "—"}</p></div>
+              <div><p className="text-xs text-gray-500 font-medium">Middle Name</p><p className="text-sm font-medium text-gray-900 mt-0.5">{profile.middle_name || "—"}</p></div>
+              <div><p className="text-xs text-gray-500 font-medium">Last Name</p><p className="text-sm font-medium text-gray-900 mt-0.5">{profile.last_name || "—"}</p></div>
+              <div><p className="text-xs text-gray-500 font-medium">Date of Birth</p><p className="text-sm font-medium text-gray-900 mt-0.5">{fmtDate(profile.date_of_birth)}</p></div>
+              <div><p className="text-xs text-gray-500 font-medium">Gender</p><p className="text-sm font-medium text-gray-900 mt-0.5">{profile.sex || "—"}</p></div>
+              <div><p className="text-xs text-gray-500 font-medium">Blood Group</p><p className="text-sm font-medium text-gray-900 mt-0.5">{lovLabel(bloodGroups, profile.blood_type) || "—"}</p></div>
+              <div><p className="text-xs text-gray-500 font-medium">Marital Status</p><p className="text-sm font-medium text-gray-900 mt-0.5">{lovLabel(maritalOptions, profile.marital_status) || "—"}</p></div>
+              <div><p className="text-xs text-gray-500 font-medium">PAN</p><p className="text-sm font-medium text-gray-900 mt-0.5 font-mono">{profile.pan || "—"}</p></div>
+              <div><p className="text-xs text-gray-500 font-medium">Phone</p><p className="text-sm font-medium text-gray-900 mt-0.5">{profile.ct_number || "—"}</p></div>
+              <div><p className="text-xs text-gray-500 font-medium">Email</p><p className="text-sm font-medium text-gray-900 mt-0.5">{profile.ct_email || "—"}</p></div>
+              <div><p className="text-xs text-gray-500 font-medium">Employee Type</p><p className="text-sm font-medium text-gray-900 mt-0.5">{lovLabel(empTypes, profile.emp_type_id) || "—"}</p></div>
+              <div><p className="text-xs text-gray-500 font-medium">Employee No.</p><p className="text-sm font-medium text-gray-900 mt-0.5 font-mono">{profile.emp_number || "—"}</p></div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="space-y-4">
+        {/* Photo upload */}
+        <div
+          className={`flex items-center gap-4 rounded-xl border-2 p-4 transition-colors ${
+            photoDragOver ? "border-indigo-400 bg-indigo-50" : "border-dashed border-gray-200 bg-gray-50"
+          }`}
+          onDragOver={(e) => { e.preventDefault(); setPhotoDragOver(true); }}
+          onDragLeave={() => setPhotoDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault(); setPhotoDragOver(false);
+            const f = e.dataTransfer.files?.[0];
+            if (f && f.type.startsWith("image/")) handleDocUpload("photo", f);
+          }}
+        >
+          <div className="w-20 h-20 rounded-full overflow-hidden bg-indigo-100 flex items-center justify-center flex-shrink-0 border-2 border-indigo-200">
+            {photoUrl
+              ? <img src={photoUrl} alt="Profile" className="w-full h-full object-cover" />
+              : <span className="text-2xl font-bold text-indigo-600">{selectedEmp?.first_name?.[0]}{selectedEmp?.last_name?.[0]}</span>
+            }
+          </div>
+          <div className="space-y-2 flex-1">
+            {photoUrl && (
+              <a href={photoUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-indigo-600 underline block truncate">
+                View current photo
+              </a>
+            )}
+            <p className="text-xs text-gray-400">{photoDragOver ? "Drop image here" : "Drag & drop an image, or"}</p>
+            <label className={`inline-flex items-center gap-2 px-4 py-1.5 text-xs font-semibold rounded-lg cursor-pointer transition ${
+              photoUploading ? "bg-gray-200 text-gray-400 cursor-not-allowed" : "bg-indigo-600 text-white hover:bg-indigo-700"
+            }`}>
+              {photoUploading ? "Uploading…" : photoUrl ? "Replace Photo" : "Upload Photo"}
+              <input
+                ref={photoInputRef}
+                type="file" accept="image/*" className="hidden"
+                disabled={photoUploading}
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) handleDocUpload("photo", f); e.target.value = ""; }}
+              />
+            </label>
+            {!isPrivileged && <p className="text-xs text-amber-600">Photo change requires admin approval.</p>}
+          </div>
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Personal */}
           <Field label="First Name"><input className={inputCls} value={profile.first_name} onChange={(e) => setField("first_name")(e.target.value)} /></Field>
           <Field label="Middle Name"><input className={inputCls} value={profile.middle_name} onChange={(e) => setField("middle_name")(e.target.value)} /></Field>
           <Field label="Last Name"><input className={inputCls} value={profile.last_name} onChange={(e) => setField("last_name")(e.target.value)} /></Field>
@@ -653,17 +827,23 @@ export default function EmployeeProfilePage() {
             <SearchSelect options={maritalOptions} value={profile.marital_status} onChange={setField("marital_status")} placeholder="Select status..." />
           </Field>
           <Field label="PAN"><input className={inputCls} value={profile.pan} onChange={(e) => setField("pan")(e.target.value.toUpperCase())} maxLength={10} placeholder="ABCDE1234F" /></Field>
-          <Field label="Phone"><input className={inputCls} type="tel" value={profile.ct_number} onChange={(e) => setField("ct_number")(e.target.value)} placeholder="Phone number" /></Field>
+          <Field label="Phone">
+            <input
+              className={profile.ct_number && !PHONE_RE.test(profile.ct_number.trim()) ? inputErrCls : inputCls}
+              type="tel" value={profile.ct_number}
+              onChange={(e) => setField("ct_number")(e.target.value)}
+              placeholder="e.g. 9876543210"
+              maxLength={13}
+            />
+            {profile.ct_number && !PHONE_RE.test(profile.ct_number.trim()) && (
+              <p className="text-xs text-red-500 mt-1">Enter a valid 10-digit mobile number (6-9 start)</p>
+            )}
+          </Field>
           <Field label="Email"><input className={inputCls} type="email" value={profile.ct_email} onChange={(e) => setField("ct_email")(e.target.value)} placeholder="Email address" /></Field>
-          {/* Admin/CA only fields */}
-          {isPrivileged && (
-            <>
-              <Field label="Employee Type">
-                <SearchSelect options={empTypes} value={profile.emp_type_id} onChange={setField("emp_type_id")} placeholder="Select type..." />
-              </Field>
-              <Field label="Employee No."><input className={inputCls} value={profile.emp_number} onChange={(e) => setField("emp_number")(e.target.value)} placeholder="Employee number" /></Field>
-            </>
-          )}
+          <Field label="Employee Type">
+            <SearchSelect options={empTypes} value={profile.emp_type_id} onChange={setField("emp_type_id")} placeholder="Select type..." />
+          </Field>
+          <Field label="Employee No."><input className={inputCls} value={profile.emp_number} onChange={(e) => setField("emp_number")(e.target.value)} placeholder="Employee number" /></Field>
         </div>
         <div className="pt-2">
           <button
@@ -687,8 +867,8 @@ export default function EmployeeProfilePage() {
         )}
         {contacts.map((ct) => (
           <div key={ct.ct_id}>
-            {editContactId === ct.ct_id ? (
-              <ContactForm form={editContact} setForm={setEditContact} onSave={handleSaveContact} onCancel={() => { setEditContactId(null); setEditContact({ ...EMPTY_CONTACT }); }} isEdit={true} />
+            {!viewMode && editContactId === ct.ct_id ? (
+              <ContactForm form={editContact} setForm={setEditContact} onSave={handleSaveContact} onCancel={() => { setEditContactId(null); setEditContact({ ...EMPTY_CONTACT }); }} isEdit={true} saving={saving} isPrivileged={isPrivileged} contactTypes={contactTypes} />
             ) : (
               <div className="flex items-start justify-between bg-gray-50 rounded-xl p-3 border border-gray-100 hover:border-indigo-200 transition">
                 <div className="space-y-0.5">
@@ -700,18 +880,20 @@ export default function EmployeeProfilePage() {
                   {ct.ct_number && <p className="text-xs text-gray-500">{ct.ct_number}</p>}
                   {ct.ct_email  && <p className="text-xs text-gray-500">{ct.ct_email}</p>}
                 </div>
-                <div className="flex gap-1 shrink-0 ml-2">
-                  <button onClick={() => { setEditContactId(ct.ct_id); setEditContact({ ct_type_id: ct.ct_type_id ? String(ct.ct_type_id) : "", ct_person: ct.ct_person ?? "", ct_number: ct.ct_number ?? "", ct_email: ct.ct_email ?? "", primary_flag: ct.primary_flag }); setShowAddContact(false); }} className="text-xs px-2 py-1 rounded-lg border border-gray-300 hover:border-indigo-400 hover:text-indigo-600 transition">Edit</button>
-                  <button onClick={() => setDeleteTarget({ section: "contact", id: ct.ct_id, label: ct.ct_person ?? ct.ct_number ?? "this contact" })} className="text-xs px-2 py-1 rounded-lg border border-red-200 text-red-400 hover:bg-red-50 transition">Remove</button>
-                </div>
+                {!viewMode && (
+                  <div className="flex gap-1 shrink-0 ml-2">
+                    <button onClick={() => { setEditContactId(ct.ct_id); setEditContact({ ct_type_id: ct.ct_type_id ? String(ct.ct_type_id) : "", ct_person: ct.ct_person ?? "", ct_number: ct.ct_number ?? "", ct_email: ct.ct_email ?? "", primary_flag: ct.primary_flag }); setShowAddContact(false); }} className="text-xs px-2 py-1 rounded-lg border border-gray-300 hover:border-indigo-400 hover:text-indigo-600 transition">Edit</button>
+                    <button onClick={() => setDeleteTarget({ section: "contact", id: ct.ct_id, label: ct.ct_person ?? ct.ct_number ?? "this contact" })} className="text-xs px-2 py-1 rounded-lg border border-red-200 text-red-400 hover:bg-red-50 transition">Remove</button>
+                  </div>
+                )}
               </div>
             )}
           </div>
         ))}
-        {showAddContact && (
-          <ContactForm form={newContact} setForm={setNewContact} onSave={handleSaveContact} onCancel={() => { setShowAddContact(false); setNewContact({ ...EMPTY_CONTACT }); }} isEdit={false} />
+        {!viewMode && showAddContact && (
+          <ContactForm form={newContact} setForm={setNewContact} onSave={handleSaveContact} onCancel={() => { setShowAddContact(false); setNewContact({ ...EMPTY_CONTACT }); }} isEdit={false} saving={saving} isPrivileged={isPrivileged} contactTypes={contactTypes} />
         )}
-        {!showAddContact && (
+        {!viewMode && !showAddContact && (
           <button onClick={() => { setShowAddContact(true); setEditContactId(null); }} className="text-xs font-semibold text-indigo-600 border border-dashed border-indigo-300 rounded-lg px-4 py-2 hover:bg-indigo-50 transition w-full mt-1">
             + Add Contact
           </button>
@@ -731,8 +913,8 @@ export default function EmployeeProfilePage() {
         )}
         {addresses.map((addr) => (
           <div key={addr.address_id}>
-            {editAddrId === addr.address_id ? (
-              <AddressForm form={editAddr} setForm={setEditAddr} onSave={handleSaveAddr} onCancel={() => { setEditAddrId(null); setEditAddr({ ...EMPTY_ADDRESS }); }} isEdit={true} />
+            {!viewMode && editAddrId === addr.address_id ? (
+              <AddressForm form={editAddr} setForm={setEditAddr} onSave={handleSaveAddr} onCancel={() => { setEditAddrId(null); setEditAddr({ ...EMPTY_ADDRESS }); }} isEdit={true} saving={saving} isPrivileged={isPrivileged} addressTypes={addressTypes} />
             ) : (
               <div className="flex items-start justify-between bg-gray-50 rounded-xl p-3 border border-gray-100 hover:border-indigo-200 transition">
                 <div className="space-y-0.5">
@@ -740,18 +922,20 @@ export default function EmployeeProfilePage() {
                   <p className="text-sm text-gray-700 mt-1">{addrSummary(addr)}</p>
                   {addr.pincode && <p className="text-xs text-gray-400">PIN: {addr.pincode}</p>}
                 </div>
-                <div className="flex gap-1 shrink-0 ml-2">
-                  <button onClick={() => { setEditAddrId(addr.address_id); setEditAddr({ address_type_id: addr.address_type_id ? String(addr.address_type_id) : "", door_no: addr.door_no ?? "", street: addr.street ?? "", address_line_1: addr.address_line_1 ?? "", address_line_2: addr.address_line_2 ?? "", area_locality: addr.area_locality ?? "", district: addr.district ?? "", taluk_city: addr.taluk_city ?? "", post: addr.post ?? "", state: addr.state ?? "", pincode: addr.pincode ? String(addr.pincode) : "" }); setShowAddAddr(false); }} className="text-xs px-2 py-1 rounded-lg border border-gray-300 hover:border-indigo-400 hover:text-indigo-600 transition">Edit</button>
-                  <button onClick={() => setDeleteTarget({ section: "address", id: addr.address_id, label: `${lovLabel(addressTypes, addr.address_type_id)} address` })} className="text-xs px-2 py-1 rounded-lg border border-red-200 text-red-400 hover:bg-red-50 transition">Remove</button>
-                </div>
+                {!viewMode && (
+                  <div className="flex gap-1 shrink-0 ml-2">
+                    <button onClick={() => { setEditAddrId(addr.address_id); setEditAddr({ address_type_id: addr.address_type_id ? String(addr.address_type_id) : "", door_no: addr.door_no ?? "", street: addr.street ?? "", address_line_1: addr.address_line_1 ?? "", address_line_2: addr.address_line_2 ?? "", area_locality: addr.area_locality ?? "", district: addr.district ?? "", taluk_city: addr.taluk_city ?? "", post: addr.post ?? "", state: addr.state ?? "", pincode: addr.pincode ? String(addr.pincode) : "" }); setShowAddAddr(false); }} className="text-xs px-2 py-1 rounded-lg border border-gray-300 hover:border-indigo-400 hover:text-indigo-600 transition">Edit</button>
+                    <button onClick={() => setDeleteTarget({ section: "address", id: addr.address_id, label: `${lovLabel(addressTypes, addr.address_type_id)} address` })} className="text-xs px-2 py-1 rounded-lg border border-red-200 text-red-400 hover:bg-red-50 transition">Remove</button>
+                  </div>
+                )}
               </div>
             )}
           </div>
         ))}
-        {showAddAddr && (
-          <AddressForm form={newAddr} setForm={setNewAddr} onSave={handleSaveAddr} onCancel={() => { setShowAddAddr(false); setNewAddr({ ...EMPTY_ADDRESS }); }} isEdit={false} />
+        {!viewMode && showAddAddr && (
+          <AddressForm form={newAddr} setForm={setNewAddr} onSave={handleSaveAddr} onCancel={() => { setShowAddAddr(false); setNewAddr({ ...EMPTY_ADDRESS }); }} isEdit={false} saving={saving} isPrivileged={isPrivileged} addressTypes={addressTypes} />
         )}
-        {!showAddAddr && (
+        {!viewMode && !showAddAddr && (
           <button onClick={() => { setShowAddAddr(true); setEditAddrId(null); }} className="text-xs font-semibold text-indigo-600 border border-dashed border-indigo-300 rounded-lg px-4 py-2 hover:bg-indigo-50 transition w-full mt-1">
             + Add Address
           </button>
@@ -768,8 +952,8 @@ export default function EmployeeProfilePage() {
         )}
         {quals.map((q) => (
           <div key={q.qualification_id}>
-            {editQualId === q.qualification_id ? (
-              <QualForm form={editQual} setForm={setEditQual} onSave={handleSaveQual} onCancel={() => { setEditQualId(null); setEditQual({ ...EMPTY_QUAL }); }} isEdit={true} />
+            {!viewMode && editQualId === q.qualification_id ? (
+              <QualForm form={editQual} setForm={setEditQual} onSave={handleSaveQual} onCancel={() => { setEditQualId(null); setEditQual({ ...EMPTY_QUAL }); }} isEdit={true} saving={saving} isPrivileged={isPrivileged} />
             ) : (
               <div className="flex items-start justify-between bg-gray-50 rounded-xl p-3 border border-gray-100 hover:border-indigo-200 transition">
                 <div>
@@ -782,22 +966,71 @@ export default function EmployeeProfilePage() {
                     {q.month_year_passing && <span className="text-xs text-gray-400">{q.month_year_passing}</span>}
                   </div>
                 </div>
-                <div className="flex gap-1 shrink-0 ml-2">
-                  <button onClick={() => { setEditQualId(q.qualification_id); setEditQual({ qualification: q.qualification ?? "", university_board: q.university_board ?? "", institution: q.institution ?? "", percentage: q.percentage ?? "", grade: q.grade ?? "", month_year_passing: q.month_year_passing ?? "" }); setShowAddQual(false); }} className="text-xs px-2 py-1 rounded-lg border border-gray-300 hover:border-indigo-400 hover:text-indigo-600 transition">Edit</button>
-                  <button onClick={() => setDeleteTarget({ section: "qualification", id: q.qualification_id, label: q.qualification ?? "this qualification" })} className="text-xs px-2 py-1 rounded-lg border border-red-200 text-red-400 hover:bg-red-50 transition">Remove</button>
-                </div>
+                {!viewMode && (
+                  <div className="flex gap-1 shrink-0 ml-2">
+                    <button onClick={() => { setEditQualId(q.qualification_id); setEditQual({ qualification: q.qualification ?? "", university_board: q.university_board ?? "", institution: q.institution ?? "", percentage: q.percentage ?? "", grade: q.grade ?? "", month_year_passing: q.month_year_passing ?? "" }); setShowAddQual(false); }} className="text-xs px-2 py-1 rounded-lg border border-gray-300 hover:border-indigo-400 hover:text-indigo-600 transition">Edit</button>
+                    <button onClick={() => setDeleteTarget({ section: "qualification", id: q.qualification_id, label: q.qualification ?? "this qualification" })} className="text-xs px-2 py-1 rounded-lg border border-red-200 text-red-400 hover:bg-red-50 transition">Remove</button>
+                  </div>
+                )}
               </div>
             )}
           </div>
         ))}
-        {showAddQual && (
-          <QualForm form={newQual} setForm={setNewQual} onSave={handleSaveQual} onCancel={() => { setShowAddQual(false); setNewQual({ ...EMPTY_QUAL }); }} isEdit={false} />
+        {!viewMode && showAddQual && (
+          <QualForm form={newQual} setForm={setNewQual} onSave={handleSaveQual} onCancel={() => { setShowAddQual(false); setNewQual({ ...EMPTY_QUAL }); }} isEdit={false} saving={saving} isPrivileged={isPrivileged} />
         )}
-        {!showAddQual && (
+        {!viewMode && !showAddQual && (
           <button onClick={() => { setShowAddQual(true); setEditQualId(null); }} className="text-xs font-semibold text-indigo-600 border border-dashed border-indigo-300 rounded-lg px-4 py-2 hover:bg-indigo-50 transition w-full mt-1">
             + Add Qualification
           </button>
         )}
+        {/* Resume */}
+        <div className="bg-gray-50 rounded-xl border border-gray-100 p-4 mt-2">
+          <p className="text-xs font-semibold text-gray-600 mb-3">Resume / CV</p>
+          <div className="flex items-center gap-4">
+            <div className="w-12 h-12 rounded-lg bg-indigo-50 flex items-center justify-center flex-shrink-0 border border-indigo-200">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-indigo-400">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+              </svg>
+            </div>
+            <div className="flex-1 space-y-2">
+              {resumeUrl
+                ? <a href={resumeUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-indigo-600 underline block truncate">View current resume</a>
+                : viewMode && <p className="text-xs text-gray-400">No resume uploaded.</p>
+              }
+              {!viewMode && (
+                <div
+                  className={`mt-2 rounded-xl border-2 p-4 transition-colors ${
+                    resumeDragOver ? "border-indigo-400 bg-indigo-50" : "border-dashed border-gray-200 bg-gray-50"
+                  }`}
+                  onDragOver={(e) => { e.preventDefault(); setResumeDragOver(true); }}
+                  onDragLeave={() => setResumeDragOver(false)}
+                  onDrop={(e) => {
+                    e.preventDefault(); setResumeDragOver(false);
+                    const f = e.dataTransfer.files?.[0];
+                    if (f) handleDocUpload("resume", f);
+                  }}
+                >
+                  <p className="text-xs text-gray-400 mb-2">{resumeDragOver ? "Drop file here" : "Drag & drop a PDF/Word file, or"}</p>
+                  <label className={`inline-flex items-center gap-2 px-4 py-1.5 text-xs font-semibold rounded-lg cursor-pointer transition ${
+                    resumeUploading ? "bg-gray-200 text-gray-400 cursor-not-allowed" : "bg-indigo-600 text-white hover:bg-indigo-700"
+                  }`}>
+                    {resumeUploading ? "Uploading…" : resumeUrl ? "Update Resume" : "Upload Resume"}
+                    <input
+                      ref={resumeInputRef}
+                      type="file" accept="application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                      className="hidden"
+                      disabled={resumeUploading}
+                      onChange={(e) => { const f = e.target.files?.[0]; if (f) handleDocUpload("resume", f); e.target.value = ""; }}
+                    />
+                  </label>
+                  {!isPrivileged && <p className="text-xs text-amber-600 mt-1">Resume change requires admin approval.</p>}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
@@ -914,8 +1147,10 @@ export default function EmployeeProfilePage() {
             ) : (
               selectedEmp ? (
                 <div className="text-center py-2">
-                  <div className="w-14 h-14 rounded-full bg-indigo-100 flex items-center justify-center text-xl font-bold text-indigo-600 mx-auto mb-2">
-                    {selectedEmp.first_name?.[0]}{selectedEmp.last_name?.[0]}
+                  <div className="w-16 h-16 rounded-full overflow-hidden bg-indigo-100 flex items-center justify-center text-xl font-bold text-indigo-600 mx-auto mb-2 border-2 border-indigo-200">
+                    {photoUrl
+                      ? <img src={photoUrl} alt={fullName(selectedEmp)} className="w-full h-full object-cover" />
+                      : <>{selectedEmp.first_name?.[0]}{selectedEmp.last_name?.[0]}</>}
                   </div>
                   <p className="font-semibold text-gray-800">{fullName(selectedEmp)}</p>
                   <p className="text-xs text-gray-400">{selectedEmp.emp_number ?? selectedEmp.ct_email ?? "—"}</p>
@@ -945,18 +1180,28 @@ export default function EmployeeProfilePage() {
               {/* Employee header */}
               <div className="px-6 pt-5 pb-4 border-b border-gray-100">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-indigo-100 flex items-center justify-center text-base font-bold text-indigo-600">
-                    {selectedEmp.first_name?.[0]}{selectedEmp.last_name?.[0]}
+                  <div className="w-10 h-10 rounded-full overflow-hidden bg-indigo-100 flex items-center justify-center text-base font-bold text-indigo-600 flex-shrink-0">
+                    {photoUrl
+                      ? <img src={photoUrl} alt={fullName(selectedEmp)} className="w-full h-full object-cover" />
+                      : <>{selectedEmp.first_name?.[0]}{selectedEmp.last_name?.[0]}</>}
                   </div>
                   <div>
                     <h2 className="text-base font-bold text-gray-900">{fullName(selectedEmp)}</h2>
                     <p className="text-xs text-gray-400">{selectedEmp.emp_number ? `Emp# ${selectedEmp.emp_number}` : selectedEmp.ct_email ?? "—"}</p>
                   </div>
-                  {!isPrivileged && (
-                    <span className="ml-auto text-xs bg-amber-50 text-amber-700 border border-amber-200 px-2 py-1 rounded-lg">
-                      Changes require approval
-                    </span>
-                  )}
+                  <div className="ml-auto flex items-center gap-2">
+                    {!isPrivileged && (
+                      <span className="text-xs bg-amber-50 text-amber-700 border border-amber-200 px-2 py-1 rounded-lg">
+                        Changes require approval
+                      </span>
+                    )}
+                    {viewMode && (
+                      <button onClick={() => setViewMode(false)} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-amber-500 text-white hover:bg-amber-600 transition">
+                        <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
+                        Edit
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -982,11 +1227,11 @@ export default function EmployeeProfilePage() {
                   <div className="text-center py-12 text-gray-400">Loading…</div>
                 ) : (
                   <>
-                    {activeTab === "profile"        && <ProfileTab />}
-                    {activeTab === "contacts"       && <ContactsTab />}
-                    {activeTab === "addresses"      && <AddressesTab />}
-                    {activeTab === "qualifications" && <QualificationsTab />}
-                    {activeTab === "requests"       && <RequestsTab />}
+                    {activeTab === "profile"        && ProfileTab()}
+                    {activeTab === "contacts"       && ContactsTab()}
+                    {activeTab === "addresses"      && AddressesTab()}
+                    {activeTab === "qualifications" && QualificationsTab()}
+                    {activeTab === "requests"       && RequestsTab()}
                   </>
                 )}
               </div>

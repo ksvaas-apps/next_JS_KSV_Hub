@@ -16,7 +16,9 @@ export async function GET() {
           name: session.user?.name ?? null,
           email: session.user?.email ?? null,
           image: session.user?.image ?? null,
-          userId: (session.user as any)?.userId ?? null,
+          userId: session.user?.userId ?? null,
+          permissions: session.user?.permissions ?? [],
+          photoUrl: session.user?.photoUrl ?? null,
         },
         expires: session.expires,
       }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { decrypt } from "@/app/lib/crypto";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -13,6 +14,7 @@ interface SessionUser {
   image?: string | null;
   userId?: number | null;
   permissions?: { form_route: string; perm_level: string }[];
+  photoUrl?: string | null;
 }
 
 interface SessionData {
@@ -84,22 +86,45 @@ export function refreshSession(): void {
 
 // ─── Hook ─────────────────────────────────────────────────────────────────────
 
+// Pages that do not require RBAC permission checks
+const NO_RBAC_PATHS = new Set(["/", "/signup", "/unauthorized", "/dashboard"]);
+
 /**
  * Drop-in replacement for NextAuth's `useSession`.
  * Returns `{ data, status }` with an encrypted transport; the raw session
  * payload is never visible as plain JSON in the browser network tab.
+ *
+ * Also enforces client-side RBAC: once the session loads, if the user lacks
+ * permission for the current path they are redirected to /unauthorized.
  */
 export function useSecureSession(): SecureSessionResult {
   const [, forceRender] = useState(0);
+  const pathname = usePathname();
+  const router = useRouter();
 
   useEffect(() => {
-    const listener = () => forceRender((n) => n + 1);
+    const listener = () => {
+      forceRender((n) => n + 1);
+
+      // RBAC check — run once after session resolves
+      const { data, status } = _cache;
+      if (status !== "authenticated") return;
+      if (NO_RBAC_PATHS.has(pathname)) return;
+
+      const permissions: { form_route: string }[] = data?.user?.permissions ?? [];
+      const hasAccess = permissions.some(
+        (p) => pathname === p.form_route || pathname.startsWith(p.form_route + "/")
+      );
+      if (!hasAccess) {
+        router.replace("/unauthorized");
+      }
+    };
     _listeners.add(listener);
     _init();
     return () => {
       _listeners.delete(listener);
     };
-  }, []);
+  }, [pathname, router]);
 
   return _cache;
 }

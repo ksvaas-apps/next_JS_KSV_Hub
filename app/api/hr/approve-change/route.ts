@@ -194,6 +194,34 @@ export async function POST(request: Request) {
           );
         }
 
+      } else if (req.section === "documents") {
+        // Activate the pending attachment and deactivate the old active one of same type
+        const attachmentId = changeData.attachment_id as number | null;
+        const attachmentType = changeData.attachment_type as string | null;
+        if (attachmentId && attachmentType) {
+          // Deactivate old active record(s) for this employee + type
+          await client.query(
+            `UPDATE common.attachment_t a
+             SET    approved_flag = false, last_updated_by = $1, last_updated_date = NOW()
+             FROM   common.lov_t lt
+             WHERE  a.attachment_type_id = lt.lov_id
+               AND  lt.field_name = 'Attachment Type'
+               AND  lt.value      = $2
+               AND  a.ref_table   = 'employee_t'
+               AND  a.ref_id      = $3
+               AND  a.approved_flag = true
+               AND  a.attachment_id <> $4`,
+            [reviewedBy, attachmentType, req.employee_id, attachmentId]
+          );
+          // Activate the newly uploaded record
+          await client.query(
+            `UPDATE common.attachment_t
+             SET    approved_flag = true, last_updated_by = $1, last_updated_date = NOW()
+             WHERE  attachment_id = $2`,
+            [reviewedBy, attachmentId]
+          );
+        }
+
       } else if (req.section === "qualification") {
         if (req.action === "delete") {
           await client.query(

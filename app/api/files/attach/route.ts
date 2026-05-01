@@ -53,7 +53,8 @@ export async function POST(request: NextRequest) {
       return encRes({ success: false, error: 'File too large (max 50 MB)' }, 400);
     }
     if (!ALLOWED_MIME_TYPES.has(file.type)) {
-      return encRes({ success: false, error: 'File type not allowed' }, 400);
+      console.error(`[Attach] Rejected MIME type: "${file.type}" for file "${file.name}"`);
+      return encRes({ success: false, error: `File type not allowed: ${file.type}` }, 400);
     }
 
     const meta = JSON.parse(await decrypt(encMeta)) as Record<string, string>;
@@ -62,6 +63,21 @@ export async function POST(request: NextRequest) {
     const attachment_type = meta.attachment_type;
     const bucket          = meta.bucket || 'master-docs';
     const doc_hash        = meta.doc_hash || null;
+
+    // ── SECURITY: Never trust active_flag from client meta.
+    // NEXT_PUBLIC_GQL_PROXY_KEY is exposed in the browser bundle, so the
+    // encrypted meta can be forged by a determined user. Determine privilege
+    // server-side from the authenticated session's RBAC permissions instead.
+    //
+    // Map each ref_table to the form_route whose 'admin' perm grants approval rights.
+    const REF_TABLE_FORM_MAP: Record<string, string> = {
+      employee_t: '/hr/employee-profile',
+    };
+    const formRouteForTable = REF_TABLE_FORM_MAP[ref_table] ?? null;
+    const sessionPerms = (session.user as any).permissions as { form_route: string; perm_level: string }[] ?? [];
+    const active_flag = formRouteForTable
+      ? sessionPerms.some((p) => p.form_route === formRouteForTable && p.perm_level === 'admin')
+      : (meta.active_flag !== 'false'); // fallback for tables not in map (pre-existing behaviour)
 
     if (!ALLOWED_BUCKETS.has(bucket)) {
       return encRes({ success: false, error: 'Invalid bucket' }, 400);
@@ -72,6 +88,30 @@ export async function POST(request: NextRequest) {
         { success: false, error: 'Missing required fields: ref_id, ref_table, attachment_type' },
         400
       );
+    }
+
+    const userId = (session.user as any)?.userId as number | null ?? null;
+
+    // ── SECURITY: For employee_t uploads by non-privileged users, verify the
+    // ref_id matches the authenticated user's own employee record. This prevents
+    // a non-privileged user forging a meta payload with another employee's ref_id.
+    if (!active_flag && ref_table === 'employee_t') {
+      if (!userId) {
+        return encRes({ success: false, error: 'Unauthorized: no user identity in session' }, 401);
+      }
+      const empCheckRes = await fetch(process.env.GQL_URL!, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-hasura-admin-secret': process.env.GQL_PWD || '' },
+        body: JSON.stringify({
+          query: `query ($uid: Int!) { sysadmin_user_t(where:{user_id:{_eq:$uid}}) { employee_id } }`,
+          variables: { uid: userId },
+        }),
+      });
+      const empCheckData = await empCheckRes.json();
+      const myEmpId = empCheckData.data?.sysadmin_user_t?.[0]?.employee_id ?? null;
+      if (myEmpId === null || myEmpId !== parseInt(ref_id)) {
+        return encRes({ success: false, error: 'Forbidden: cannot upload on behalf of another employee' }, 403);
+      }
     }
 
     // ── Step 1: Build S3 key (matches Appsmith pattern: cleanType_YYYYMMDD_HHmmss.ext) ─────
@@ -88,15 +128,29 @@ export async function POST(request: NextRequest) {
     const body = Buffer.from(await file.arrayBuffer());
 
     // ── Step 3: Hash + duplicate check via Python API ───────────────────────
+    if (!PY_API_URL) {
+      console.error('[Attach] PY_API_URL is not set in environment');
+      return encRes({ success: false, error: 'Server configuration error: PY_API_URL is not configured.' }, 500);
+    }
     const pyFd = new FormData();
     pyFd.append('file', new Blob([body], { type: file.type }), file.name);
-    pyFd.append('ref_table', ref_table);
-    const pyRes = await fetch(`${PY_API_URL}/api/check_attachment_upload_with_ref_table`, {
-      method: 'POST',
-      headers: { Authorization: buildAuthHeader() },
-      body: pyFd,
-    });
-    if (!pyRes.ok) throw new Error('Hash check service unavailable');
+    const pyUrl = `${PY_API_URL.replace(/\/$/, '')}/api/check-attachment-upload-hash`;
+    let pyRes: Response;
+    try {
+      pyRes = await fetch(pyUrl, {
+        method: 'POST',
+        headers: { Authorization: buildAuthHeader() },
+        body: pyFd,
+      });
+    } catch (fetchErr) {
+      console.error('[Attach] Network error reaching Python API:', fetchErr);
+      return encRes({ success: false, error: 'Could not connect to the duplicate-check service. Please try again.' }, 503);
+    }
+    if (!pyRes.ok) {
+      const pyBody = await pyRes.text().catch(() => '');
+      console.error(`[Attach] Hash check failed: HTTP ${pyRes.status} — URL: ${pyUrl} — Response: ${pyBody}`);
+      return encRes({ success: false, error: `Duplicate-check service error (HTTP ${pyRes.status}). Please try again.` }, 503);
+    }
     const pyData = await pyRes.json() as {
       status: boolean;
       message?: string;
@@ -142,75 +196,85 @@ export async function POST(request: NextRequest) {
 
     const attach_url = s3PublicUrl(attach_bkt, attach_path);
 
-    // ── Step 5b: Check if record already exists for this ref+type ───────────
-    const existRes = await fetch(gqlUrl, {
-      method: 'POST', headers: gqlHeaders,
-      body: JSON.stringify({
-        query: `query ($rid: Int!, $rtbl: String!, $tid: Int!) {
-          common_attachment_t(
-            where: { ref_id: { _eq: $rid }, ref_table: { _eq: $rtbl }, attachment_type_id: { _eq: $tid } }
-            limit: 1
-          ) { attachment_id }
-        }`,
-        variables: { rid: parseInt(ref_id), rtbl: ref_table, tid: attachment_type_id },
-      }),
-    });
-    const existData = await existRes.json();
-    const existingId: number | null = existData.data?.common_attachment_t?.[0]?.attachment_id ?? null;
+    const now    = new Date().toISOString();
 
-    let attachmentId: number;
-
-    if (existingId !== null) {
-      // ── Step 5a: UPDATE existing record – preserve attachment_id and all other fields ──
-      const userId = (session.user as any)?.userId ?? null;
-      const now    = new Date().toISOString();
-      const updateSet: Record<string, unknown> = { attach_path, attach_bkt, attach_url, added_by: userId, added_at: now };
-      if (effectiveHash) updateSet.doc_hash = effectiveHash;
-      const updRes = await fetch(gqlUrl, {
+    // ── Step 5b: If active_flag=true, deactivate any existing active record of same type ──
+    // This ensures only one active Photo/Resume exists per employee at a time.
+    if (active_flag) {
+      await fetch(gqlUrl, {
         method: 'POST', headers: gqlHeaders,
         body: JSON.stringify({
-          query: `mutation ($aid: Int!, $set: common_attachment_t_set_input!) {
-            update_common_attachment_t(where: { attachment_id: { _eq: $aid } }, _set: $set) {
-              returning { attachment_id }
-            }
+          query: `mutation ($rid: Int!, $rtbl: String!, $tid: Int!, $now: timestamptz!, $uid: Int) {
+            update_common_attachment_t(
+              where: { ref_id: { _eq: $rid }, ref_table: { _eq: $rtbl }, attachment_type_id: { _eq: $tid }, approved_flag: { _eq: true } }
+              _set: { approved_flag: false, last_updated_by: $uid, last_updated_date: $now }
+            ) { affected_rows }
           }`,
-          variables: { aid: existingId, set: updateSet },
+          variables: { rid: parseInt(ref_id), rtbl: ref_table, tid: attachment_type_id, now, uid: userId },
         }),
       });
-      const updData = await updRes.json();
-      if (updData.errors) throw new Error(`GraphQL Error: ${JSON.stringify(updData.errors)}`);
-      attachmentId = existingId;
-      // console.log(`[Attach] Record updated: attachment_id=${attachmentId}`);
-    } else {
-      // ── Step 5b: INSERT new record ───────────────────────────────────────
-      const insRes = await fetch(gqlUrl, {
+    }
+
+    // ── Step 5c: INSERT new record with the given active_flag ──────────────
+    const insRes = await fetch(gqlUrl, {
+      method: 'POST', headers: gqlHeaders,
+      body: JSON.stringify({
+        query: `mutation ($obj: common_attachment_t_insert_input!) {
+          action: insert_common_attachment_t(objects: [$obj]) {
+            returning { attachment_id }
+          }
+        }`,
+        variables: {
+          obj: {
+            ref_id: parseInt(ref_id), ref_table, attach_bkt, attach_path, attach_url,
+            attachment_type_id, approved_flag: active_flag,
+            added_by: userId,
+            added_at: now,
+            ...(effectiveHash ? { doc_hash: effectiveHash } : {}),
+          },
+        },
+      }),
+    });
+    const insData = await insRes.json();
+    if (insData.errors) throw new Error(`GraphQL Error: ${JSON.stringify(insData.errors)}`);
+    if (!insData.data?.action?.returning?.length) throw new Error('Failed to insert attachment record');
+    const attachmentId = insData.data.action.returning[0].attachment_id;
+
+    // ── Step 5d: For non-privileged employee document uploads, auto-create change request ──
+    // This avoids a separate client-side GraphQL call (which requires userId in session).
+    let changeRequestId: number | null = null;
+    if (!active_flag && ref_table === 'employee_t' && userId) {
+      const crRes = await fetch(gqlUrl, {
         method: 'POST', headers: gqlHeaders,
         body: JSON.stringify({
-          query: `mutation ($obj: common_attachment_t_insert_input!) {
-            action: insert_common_attachment_t(objects: [$obj]) {
-              returning { attachment_id }
-            }
+          query: `mutation ($d: hr_emp_change_request_t_insert_input!) {
+            insert_hr_emp_change_request_t_one(object: $d) { request_id }
           }`,
           variables: {
-            obj: {
-              ref_id: parseInt(ref_id), ref_table, attach_bkt, attach_path, attach_url, attachment_type_id,
-              added_by: (session.user as any)?.userId ?? null,
-              added_at: new Date().toISOString(),
-              ...(effectiveHash ? { doc_hash: effectiveHash } : {}),
+            d: {
+              employee_id: parseInt(ref_id),
+              section: 'documents',
+              action: 'upsert',
+              ref_id: null,
+              change_data: { attachment_id: attachmentId, attachment_type },
+              requested_by: userId,
+              created_by: userId,
             },
           },
         }),
       });
-      const insData = await insRes.json();
-      if (insData.errors) throw new Error(`GraphQL Error: ${JSON.stringify(insData.errors)}`);
-      if (!insData.data?.action?.returning?.length) throw new Error('Failed to insert attachment record');
-      attachmentId = insData.data.action.returning[0].attachment_id;
-      // console.log(`[Attach] Record created: attachment_id=${attachmentId}`);
+      const crData = await crRes.json();
+      if (crData.errors) {
+        console.error('[Attach] Change request creation failed:', JSON.stringify(crData.errors));
+      } else {
+        changeRequestId = crData.data?.insert_hr_emp_change_request_t_one?.request_id ?? null;
+      }
     }
 
     return encRes({
       success: true,
       message: 'File uploaded and attachment record created successfully',
+      change_request_created: changeRequestId !== null,
       attachment: { attachment_id: attachmentId, ref_id, ref_table, url: attach_url },
     });
 
