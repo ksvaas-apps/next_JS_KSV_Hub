@@ -39,6 +39,7 @@ const pool = new Pool({
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   adapter: PostgresAdapter(pool),
+  trustHost: true,
 
   providers: [
     MicrosoftEntraID({
