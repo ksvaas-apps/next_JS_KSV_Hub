@@ -19,6 +19,7 @@ export default function SignupApprovalsPage() {
     official_email: "",
     password: "",
     start_date: "",
+    emp_number: "",
   });
 
   // Fetch LOV data
@@ -230,6 +231,8 @@ export default function SignupApprovalsPage() {
           $pan: String
           $ctNumber: bigint!
           $ctEmail: String!
+          $empTypeId: Int
+          $empNumber: String
         ) {
           insert_hr_employee_t(objects: [{
             first_name: $firstName
@@ -242,6 +245,8 @@ export default function SignupApprovalsPage() {
             pan: $pan
             ct_number: $ctNumber
             ct_email: $ctEmail
+            emp_type_id: $empTypeId
+            emp_number: $empNumber
           }]) {
             returning {
               employee_id
@@ -261,6 +266,8 @@ export default function SignupApprovalsPage() {
         pan: selectedApproval.pan,
         ctNumber: parseInt(selectedApproval.contact_no) || 0,
         ctEmail: approvalForm.official_email,
+        empTypeId: approvalForm.employee_category ? parseInt(approvalForm.employee_category) : null,
+        empNumber: approvalForm.emp_number || null,
       });
 
       if (!employeeResult?.insert_hr_employee_t) {
@@ -874,17 +881,31 @@ export default function SignupApprovalsPage() {
                 </div>
               </div>
 
-              {/* Row 3: Start Date (Full Width) */}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Start Date *
-                </label>
-                <input
-                  type="date"
-                  value={approvalForm.start_date || ""}
-                  onChange={(e) => handleApprovalModalChange("start_date", e.target.value)}
-                  className="w-full px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-emerald-500 focus:border-transparent text-gray-900 bg-white"
-                />
+              {/* Row 3: Employee No. & Start Date */}
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Employee No.
+                  </label>
+                  <input
+                    type="text"
+                    value={approvalForm.emp_number || ""}
+                    onChange={(e) => handleApprovalModalChange("emp_number", e.target.value)}
+                    className="w-full px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-emerald-500 focus:border-transparent text-gray-900 bg-white"
+                    placeholder="e.g. EMP001"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Start Date *
+                  </label>
+                  <input
+                    type="date"
+                    value={approvalForm.start_date || ""}
+                    onChange={(e) => handleApprovalModalChange("start_date", e.target.value)}
+                    className="w-full px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-emerald-500 focus:border-transparent text-gray-900 bg-white"
+                  />
+                </div>
               </div>
             </div>
 
