@@ -1,6 +1,6 @@
 -- =============================================================================
 -- Asset Sale Receipt Table  (schema: party)
--- Records how proceeds from asset sales were received. test
+-- Records how proceeds from asset sales were received.
 -- Receipt modes: CASH or EFT.
 -- For EFT the amount is received either:
 --   (a) into a known client account  → account_id FK to fins.account_t
