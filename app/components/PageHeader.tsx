@@ -1,6 +1,6 @@
 "use client";
 
-import { ReactNode } from "react";
+import { ReactNode, useState, useEffect } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 
 interface PageHeaderProps {
@@ -21,6 +21,8 @@ export default function PageHeader({
   children,
 }: PageHeaderProps) {
   const { data: session } = useSession();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => { setMounted(true); }, []);
 
   const stickyClass = sticky
     ? "sticky top-0 z-40 bg-white/80 backdrop-blur-xl"
@@ -57,8 +59,8 @@ export default function PageHeader({
           {showUserInfo && (
             <div className="text-right">
               <p className="text-xs text-slate-400">Logged in as</p>
-              <p className="text-xs font-semibold text-slate-700">
-                {session?.user?.name || "User"}
+              <p className="text-xs font-semibold text-slate-700" suppressHydrationWarning>
+                {mounted ? (session?.user?.name || "User") : ""}
               </p>
             </div>
           )}

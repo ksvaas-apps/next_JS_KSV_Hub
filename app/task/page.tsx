@@ -1441,6 +1441,17 @@ export default function TaskPage() {
               </button>
             </div>
             <div className="p-5 space-y-3 flex-1 overflow-y-auto">
+              {/* Task subject & description from task_t */}
+              {(taskDetail?.subject || taskDetail?.description) && (
+                <div className="border border-slate-200 bg-slate-50 rounded-xl px-3 py-2.5">
+                  {taskDetail.subject && (
+                    <span className="text-xs font-bold text-slate-700 block mb-1">{taskDetail.subject}</span>
+                  )}
+                  {taskDetail.description && (
+                    <p className="text-xs text-slate-600 whitespace-pre-wrap">{taskDetail.description}</p>
+                  )}
+                </div>
+              )}
               <FloatingInput label="Subject *" value={updateSubject} onChange={setUpdateSubject} placeholder="Update subject" />
               <div className="flex flex-col gap-1">
                 <label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Description</label>

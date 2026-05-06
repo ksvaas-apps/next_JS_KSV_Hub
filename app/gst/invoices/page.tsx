@@ -88,6 +88,18 @@ const QUERY_FULL_DOC_CHECK = `
   }
 `;
 
+const QUERY_FETCH_GROUP_TASK = `
+  query fetch_group_task($gstn_reg_id: Int!, $period: String!, $bill_type: String!) {
+    inv_processing_inv_group_t(where: {
+      _and: {
+        gstn_reg_id: { _eq: $gstn_reg_id }
+        period: { _eq: $period }
+        bill_type: { _eq: $bill_type }
+      }
+    }, order_by: { id: desc }, limit: 1) { id task_id }
+  }
+`;
+
 const QUERY_FETCH_UPLOADS = `
   query fetch_uploads($where: inv_processing_inv_up_doc_t_bool_exp = {}) {
     inv_processing_inv_up_doc_t(
@@ -114,19 +126,6 @@ const QUERY_FETCH_FILES = `
   }
 `;
 
-const QUERY_FETCH_TASK = `
-  query fetch_task($client_id: Int!, $period: String!, $serviceId: Int!, $statusIds: [Int!]!) {
-    task_task_t(where: {
-      _and: {
-        service_id: { _eq: $serviceId }
-        status_id: { _in: $statusIds }
-        client_id: { _eq: $client_id }
-        period: { _eq: $period }
-      }
-    }) { task_id client_id }
-  }
-`;
-
 const MUTATION_CALL_FN = `
   mutation call_fn($object: sysadmin_hasura_obj_exe_t_insert_input!) {
     action: insert_sysadmin_hasura_obj_exe_t(objects: [$object]) {
@@ -139,6 +138,32 @@ const MUTATION_INSERT_TASK_UPDATE = `
   mutation insert_task_update($objects: [task_task_update_t_insert_input!]!) {
     insert_task_task_update_t(objects: $objects) {
       returning { task_update_id }
+    }
+  }
+`;
+
+const QUERY_FETCH_TASK_BY_ID = `
+  query fetch_task_by_id($task_id: Int!) {
+    task_task_t(where: { task_id: { _eq: $task_id } }, limit: 1) {
+      task_id subject description
+    }
+  }
+`;
+
+const QUERY_FETCH_TASK = `
+  query fetch_gst_task($client_id: Int!, $period: String!, $gst_reg_id: Int!, $bill_type: String) {
+    task_task_t(where: {
+      _and: [
+        { client_id:  { _eq: $client_id } }
+        { period:     { _eq: $period } }
+        { gst_reg_id: { _eq: $gst_reg_id } }
+        { _or: [
+          { bill_type: { _eq: $bill_type } }
+          { bill_type: { _is_null: true } }
+        ] }
+      ]
+    }, order_by: { task_id: desc }, limit: 1) {
+      task_id subject description
     }
   }
 `;
@@ -270,14 +295,8 @@ function GstInvoicePage() {
   );
 
   // Resolved LOV IDs — no hardcoding, survives migration
-  const gstServiceId          = useMemo(() => getLovId("Services",    "GST Filing"),        [getLovId]);
-  const docPendingStatusId    = useMemo(() => getLovId("Task Status", "Document Pending"),  [getLovId]);
-  const docReceivedStatusId   = useMemo(() => getLovId("Task Status", "Document Received"), [getLovId]);
-  const countMismatchStatusId = useMemo(() => getLovId("Task Status", "Count Mismatch"),    [getLovId]);
-  const taskCompletedStatusId = useMemo(() => getLovId("Task Status", "Task Completed"),    [getLovId]);
-
   // ── URL param prefill (from task page navigation) ──────────────────────────
-  const paramTaskId   = searchParams.get("task_id");
+  const paramTaskId   = searchParams.get("task_id");     // set when navigating from task page
   const paramClientId = searchParams.get("client_id");
   const paramPeriod   = searchParams.get("task_period"); // "January" format
   const paramFinYear  = searchParams.get("fin_year");    // "2024-25" format
@@ -291,9 +310,11 @@ function GstInvoicePage() {
   const [fullDocTaskDesc, setFullDocTaskDesc] = useState("");
   const [fullDocTimeSpent, setFullDocTimeSpent] = useState("");
   const [pendingFullDocState, setPendingFullDocState] = useState<{
-    clientId: number; billType: string; gstnRegId: number; period: string; expectedDocs: string;
-    taskId: number | null;
+    clientId: number; billType: string; gstnRegId: number; period: string; rawPeriod: string;
+    groupTaskId: number | null; expectedDocs: string;
+    groupLabel: string; clientName: string; finYear: string;
   } | null>(null);
+  const [pendingTaskInfo, setPendingTaskInfo] = useState<{ subject: string | null; description: string | null } | null | undefined>(undefined);
 
   // Client master list
   const [clients, setClients] = useState<GstClient[]>([]);
@@ -420,18 +441,24 @@ function GstInvoicePage() {
     }
     // Prefill bill type from URL param
     if (paramBillType) setUpBillType(paramBillType);
-    // Convert "January" + "2024-25" → "Jan-25"
-    if (paramPeriod && paramFinYear) {
-      const full  = ["January","February","March","April","May","June","July","August","September","October","November","December"];
-      const short = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-      const idx = full.indexOf(paramPeriod);
-      if (idx >= 0) {
-        const parts   = paramFinYear.split("-");
-        const fyStart = parseInt(parts[0], 10);
-        const fyEnd   = 2000 + parseInt(parts[1], 10);
-        const yr      = idx < 3 ? String(fyEnd).slice(-2) : String(fyStart).slice(-2);
-        const converted = `${short[idx]}-${yr}`;
-        if (MONTH_OPTIONS.some((o) => o.value === converted)) setUpPeriod(converted);
+    // Set period: if already in "Mon-YY" format use directly, else convert full month name + fin_year
+    if (paramPeriod) {
+      if (MONTH_OPTIONS.some((o) => o.value === paramPeriod)) {
+        // Already in short format e.g. "Mar-26" (stored by Appsmith-created tasks)
+        setUpPeriod(paramPeriod);
+      } else if (paramFinYear) {
+        // Full month name e.g. "March" + "2025-26" → "Mar-26"
+        const full  = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+        const short = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+        const idx = full.indexOf(paramPeriod);
+        if (idx >= 0) {
+          const parts   = paramFinYear.split("-");
+          const fyStart = parseInt(parts[0], 10);
+          const fyEnd   = 2000 + parseInt(parts[1], 10);
+          const yr      = idx < 3 ? String(fyEnd).slice(-2) : String(fyStart).slice(-2);
+          const converted = `${short[idx]}-${yr}`;
+          if (MONTH_OPTIONS.some((o) => o.value === converted)) setUpPeriod(converted);
+        }
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -786,61 +813,103 @@ function GstInvoicePage() {
 
       // If full doc: call complete_gst_group backend function, then prompt for task close
       if (upFullDoc) {
+        const fnUserId = (session?.user as any)?.userId ?? null;
+
+        // Step 1: complete_gst_group — MUST succeed before we open task close modal
+        let cgGroupTaskId: number | null = null;
         try {
-          const fnUserId = (session?.user as any)?.userId ?? null;
-          // Step 1: Call inv_processing.complete_gst_group
+          const cgReq = {
+            client_id:     Number(upClient),
+            bill_type:     upBillType,
+            gstn_reg_id:   upGstnRegId,
+            period:        upPeriod,
+            expected_docs: Number(upExpectedDocs) || 0,
+          };
+          console.log("[complete_gst_group] request:", cgReq);
           const cgRes = await gql(MUTATION_CALL_FN, {
             object: {
               user_id: fnUserId,
               obj_name: "inv_processing.complete_gst_group",
-              request: {
-                client_id:     Number(upClient),
-                bill_type:     upBillType,
-                gstn_reg_id:   upGstnRegId,
-                period:        upPeriod,
-                expected_docs: Number(upExpectedDocs) || 0,
-              },
+              request: cgReq,
             },
           });
           const cgResp = cgRes?.action?.returning?.[0]?.response;
+          console.log("[complete_gst_group] response:", cgResp);
           if (cgResp?.status === "error") {
             showToast("error", cgResp.message || "Failed to mark full document group.");
+            resetUploadForm();
+            return;  // abort — don't open task close modal
           }
-        } catch { /* non-critical */ }
-
-        // Step 2: Resolve task ID for the prompt
-        let resolvedTaskId: number | null = paramTaskId ? Number(paramTaskId) : null;
-        if (!resolvedTaskId && gstServiceId !== null) {
-          try {
-            // Convert upPeriod "Jan-25" → "January" (task table stores full month names)
-            const shortMonths = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-            const fullMonths  = ["January","February","March","April","May","June","July","August","September","October","November","December"];
-            const taskPeriod  = fullMonths[shortMonths.indexOf(upPeriod.split("-")[0])] ?? upPeriod;
-
-            // Include Document Pending + Document Received + Count Mismatch
-            const statusIds = [docPendingStatusId, docReceivedStatusId, countMismatchStatusId].filter((v): v is number => v !== null);
-            if (statusIds.length) {
-              const taskData = await gql(QUERY_FETCH_TASK, {
-                client_id: Number(upClient),
-                period:    taskPeriod,
-                serviceId: gstServiceId,
-                statusIds,
-              });
-              const tasks = taskData?.task_task_t ?? [];
-              if (tasks.length > 0) resolvedTaskId = tasks[0].task_id;
-            }
-          } catch { /* ignore */ }
+        } catch (e: any) {
+          showToast("error", e.message || "Failed to mark full document group.");
+          resetUploadForm();
+          return;  // abort
         }
 
-        // Step 3: Show "Do you want to close the task?" modal
+        // Step 2: Verify inv_group_t has a task_id linked (set by complete_gst_group)
+        try {
+          const grpData = await gql(QUERY_FETCH_GROUP_TASK, {
+            gstn_reg_id: upGstnRegId!,
+            period:      upPeriod,
+            bill_type:   upBillType,
+          });
+          const grpRow = grpData?.inv_processing_inv_group_t?.[0] ?? null;
+          cgGroupTaskId = grpRow?.task_id ?? null;
+          console.log("[inv_group_t] row:", grpRow, "→ task_id:", cgGroupTaskId);
+        } catch (e) {
+          console.warn("[inv_group_t] fetch failed:", e);
+        }
+
+        // Step 3: Prepare modal state
+        const shortMonths = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+        const fullMonths  = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+        const [monPart, yrPart] = upPeriod.split("-");
+        const monIdx    = shortMonths.indexOf(monPart);
+        const yrNum     = 2000 + parseInt(yrPart, 10);
+        const finYear   = monIdx >= 3
+          ? `${yrNum}-${String(yrNum + 1).slice(-2)}`
+          : `${yrNum - 1}-${String(yrNum).slice(-2)}`;
+        const taskPeriod  = fullMonths[monIdx] ?? upPeriod;
+        const groupLabel  = groupOptions.find((g) => g.value === upGroup)?.label ?? upGroup;
+        const clientName  = selectedUpClient?.trade_name ?? upClient;
+
+        // Show "Do you want to close the task?" modal
         setPendingFullDocState({
           clientId:     Number(upClient),
           billType:     upBillType,
           gstnRegId:    upGstnRegId!,
-          period:       upPeriod,
+          period:       taskPeriod,   // "January" — for display
+          rawPeriod:    upPeriod,     // "Jan-25"  — for API calls
+          groupTaskId:  cgGroupTaskId, // task_id from inv_group_t (set by complete_gst_group)
           expectedDocs: upExpectedDocs,
-          taskId:       resolvedTaskId,
+          groupLabel,
+          clientName,
+          finYear,
         });
+
+        // Fetch existing task subject & description from task_t
+        // If we navigated from the task page, task_id is in the URL — use it directly.
+        // Otherwise fall back to filtering by client/period/gstn/bill_type.
+        try {
+          let taskRow: any = null;
+          if (paramTaskId) {
+            const byId = await gql(QUERY_FETCH_TASK_BY_ID, { task_id: Number(paramTaskId) });
+            taskRow = byId?.task_task_t?.[0] ?? null;
+          }
+          if (!taskRow) {
+            const byFilter = await gql(QUERY_FETCH_TASK, {
+              client_id:  Number(upClient),
+              period:     upPeriod,   // "Mar-26" format matching task_t.period
+              gst_reg_id: upGstnRegId!,
+              bill_type:  upBillType || null,
+            });
+            taskRow = byFilter?.task_task_t?.[0] ?? null;
+          }
+          setPendingTaskInfo(taskRow ? { subject: taskRow.subject ?? null, description: taskRow.description ?? null } : null);
+        } catch {
+          setPendingTaskInfo(null);
+        }
+
         setFullDocTaskSub("");
         setFullDocTaskDesc("");
         setFullDocTimeSpent("");
@@ -872,35 +941,29 @@ function GstInvoicePage() {
 
   // Submit full-doc task close (task.complete_gst_task)
   async function submitFullDocTask() {
-    if (!pendingFullDocState?.taskId) {
-      showToast("error", "Could not find the related task. Please update manually.");
-      setShowFullDocModal(false);
-      setPendingFullDocState(null);
-      resetUploadForm();
-      return;
-    }
+    if (!pendingFullDocState) return;
     setFullDocSubmitting(true);
     try {
       const fnUserId = (session?.user as any)?.userId ?? null;
       const s = pendingFullDocState;
+      const request: Record<string, unknown> = {
+        client_id:     s.clientId,
+        bill_type:     s.billType || null,
+        gstn_reg_id:   s.gstnRegId,
+        period:        s.rawPeriod,
+        expected_docs: Number(s.expectedDocs) || 0,
+        u_sub:         fullDocTaskSub  || null,
+        u_desc:        fullDocTaskDesc || null,
+        time_spent:    Number(fullDocTimeSpent) || 0,
+      };
+      // If complete_gst_group linked this group to a task, include task_id so backend can find it directly
+      if (s.groupTaskId) request.task_id = s.groupTaskId;
+      console.log("[complete_gst_task] request:", request);
       const fnRes = await gql(MUTATION_CALL_FN, {
-        object: {
-          user_id: fnUserId,
-          obj_name: "task.complete_gst_task",
-          request: {
-            client_id:     s.clientId,
-            bill_type:     s.billType || null,
-            gstn_reg_id:   s.gstnRegId,
-            period:        s.period,
-            expected_docs: Number(s.expectedDocs) || 0,
-            task_id:       s.taskId,
-            u_sub:         fullDocTaskSub  || null,
-            u_desc:        fullDocTaskDesc || null,
-            time_spent:    Number(fullDocTimeSpent) || 0,
-          },
-        },
+        object: { user_id: fnUserId, obj_name: "task.complete_gst_task", request },
       });
       const resp = fnRes?.action?.returning?.[0]?.response;
+      console.log("[complete_gst_task] response:", resp);
       if (resp?.status === "error") {
         showToast("error", resp.message || "Task completion failed.");
         return;
@@ -912,6 +975,7 @@ function GstInvoicePage() {
       setFullDocSubmitting(false);
       setShowFullDocModal(false);
       setPendingFullDocState(null);
+      setPendingTaskInfo(undefined);
       resetUploadForm();
     }
   }
@@ -1675,60 +1739,95 @@ function GstInvoicePage() {
       {/* ── Full Document Task Close Modal ─────────────────────────────────── */}
       {showFullDocModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-          <div className="bg-white rounded-2xl shadow-xl p-6 w-full max-w-sm mx-4">
-            {!pendingFullDocState?.taskId ? (
-              <>
-                <h3 className="text-sm font-bold text-slate-800 mb-2">Full Document Uploaded</h3>
-                <p className="text-xs text-slate-600 mb-5">
-                  Could not find a related open task. You may update the task manually if needed.
-                </p>
-                <div className="flex justify-end">
-                  <button
-                    onClick={() => { setShowFullDocModal(false); setPendingFullDocState(null); resetUploadForm(); }}
-                    className="px-4 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
-                  >OK</button>
+          <div className="bg-white rounded-2xl shadow-xl p-6 w-full max-w-md mx-4">
+            <>
+              <h3 className="text-sm font-bold text-slate-800 mb-1">Close Task</h3>
+              <p className="text-xs text-slate-500 mb-3">Full document uploaded. Do you want to close the related task?</p>
+
+              {/* Task info summary */}
+              {pendingFullDocState && (
+                <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2.5 mb-4 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+                  <div>
+                    <span className="text-slate-400 font-semibold uppercase tracking-wide text-[10px]">Group</span>
+                    <p className="text-slate-700 font-medium mt-0.5">{pendingFullDocState.groupLabel || "—"}</p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 font-semibold uppercase tracking-wide text-[10px]">Client</span>
+                    <p className="text-slate-700 font-medium mt-0.5">{pendingFullDocState.clientName || "—"}</p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 font-semibold uppercase tracking-wide text-[10px]">Fin Year</span>
+                    <p className="text-slate-700 font-medium mt-0.5">{pendingFullDocState.finYear || "—"}</p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 font-semibold uppercase tracking-wide text-[10px]">Period</span>
+                    <p className="text-slate-700 font-medium mt-0.5">{pendingFullDocState.period || "—"}</p>
+                  </div>
                 </div>
-              </>
-            ) : (
-              <>
-                <h3 className="text-sm font-bold text-slate-800 mb-2">Full Document Uploaded</h3>
-                <p className="text-xs text-slate-600 mb-4">Do you want to close the related task?</p>
-                <div className="space-y-2 mb-4">
+              )}
+
+              {/* Existing task subject & description from task_t */}
+              {pendingTaskInfo && (pendingTaskInfo.subject || pendingTaskInfo.description) ? (
+                <div className="mb-4">
+                  <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide mb-1">Task</p>
+                  <div className="border border-slate-200 bg-slate-50 rounded-xl p-3">
+                    {pendingTaskInfo.subject && (
+                      <span className="text-xs font-bold text-slate-700 block mb-1">{pendingTaskInfo.subject}</span>
+                    )}
+                    {pendingTaskInfo.description && (
+                      <p className="text-xs text-slate-600 whitespace-pre-wrap">{pendingTaskInfo.description}</p>
+                    )}
+                  </div>
+                </div>
+              ) : pendingTaskInfo === null ? (
+                <p className="text-[10px] text-slate-400 italic mb-3">No matching task found.</p>
+              ) : null}
+
+              {/* Update entry inputs */}
+              <div className="space-y-2 mb-3">
+                <div className="flex flex-col gap-0.5">
+                  <label className="text-[10px] font-semibold text-slate-500 uppercase tracking-wide">Subject</label>
                   <input
                     value={fullDocTaskSub}
                     onChange={(e) => setFullDocTaskSub(e.target.value)}
                     placeholder="Subject (optional)"
-                    className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400"
+                    className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 bg-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-400"
                   />
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <label className="text-[10px] font-semibold text-slate-500 uppercase tracking-wide">Description</label>
                   <textarea
                     value={fullDocTaskDesc}
                     onChange={(e) => setFullDocTaskDesc(e.target.value)}
                     placeholder="Description (optional)"
                     rows={3}
-                    className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400"
+                    className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 bg-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-400 resize-none"
                   />
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <label className="text-[10px] font-semibold text-slate-500 uppercase tracking-wide">Time Spent (minutes)</label>
                   <input
                     type="number"
                     value={fullDocTimeSpent}
                     onChange={(e) => setFullDocTimeSpent(e.target.value)}
-                    placeholder="Time Spent (minutes)"
-                    className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400"
+                    placeholder="e.g. 30"
+                    className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 bg-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-400"
                   />
                 </div>
-                <div className="flex justify-end gap-2">
-                  <button
-                    disabled={fullDocSubmitting}
-                    onClick={() => { setShowFullDocModal(false); setPendingFullDocState(null); resetUploadForm(); }}
-                    className="px-4 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg disabled:opacity-50"
-                  >Skip</button>
-                  <button
-                    disabled={fullDocSubmitting}
-                    onClick={submitFullDocTask}
-                    className="px-4 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-50"
-                  >{fullDocSubmitting ? "Closing…" : "Close Task"}</button>
-                </div>
-              </>
-            )}
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  disabled={fullDocSubmitting}
+                  onClick={() => { setShowFullDocModal(false); setPendingFullDocState(null); setPendingTaskInfo(undefined); resetUploadForm(); }}
+                  className="px-4 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg disabled:opacity-50"
+                >Skip</button>
+                <button
+                  disabled={fullDocSubmitting}
+                  onClick={submitFullDocTask}
+                  className="px-4 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-50"
+                >{fullDocSubmitting ? "Closing…" : "Close Task"}</button>
+              </div>
+            </>
           </div>
         </div>
       )}

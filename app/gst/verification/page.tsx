@@ -557,14 +557,25 @@ function GstVerificationPage() {
 
   // Auto-search once prefill is applied (all required filters set)
   const autoSearchDoneRef = useRef(false);
+  const autoLoadFirstRef  = useRef(false);
   useEffect(() => {
     if (autoSearchDoneRef.current) return;
     if (!prefillAppliedRef.current) return;
     if (!fProcessed || !fClient) return;
     autoSearchDoneRef.current = true;
+    autoLoadFirstRef.current  = true;
     handleSearch();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fProcessed, fClient]);
+
+  // Auto-load first invoice after auto-search completes
+  useEffect(() => {
+    if (!autoLoadFirstRef.current) return;
+    if (!searched) return;
+    autoLoadFirstRef.current = false;
+    if (invoices.length > 0) loadInvoice(0);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searched, invoices]);
 
   async function fetchVerificationConfig() {
     try {
