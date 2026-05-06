@@ -3,6 +3,7 @@
 
 
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { useRouter } from "next/navigation";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { decrypt } from "@/app/lib/crypto";
@@ -126,9 +127,45 @@ function FileDropZone({ onFiles }: { onFiles: (files: File[]) => void }) {
   );
 }
 
+// ─── Period helpers ────────────────────────────────────────────────────────────
+// Convert task period ("January") + finYear ("2024-25") → invoice page format ("Jan-25")
+function taskPeriodToInvFmt(period: string, finYear: string): string {
+  const full = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+  const short = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  const idx = full.indexOf(period);
+  if (idx < 0) return "";
+  const parts = (finYear || "").split("-");
+  if (parts.length < 2) return "";
+  const fyStart = parseInt(parts[0], 10); // e.g. 2024
+  const fyEnd   = 2000 + parseInt(parts[1], 10); // e.g. 2025
+  // Jan(0) Feb(1) Mar(2) fall in the FY end year; Apr–Dec in start year
+  const yr = idx < 3 ? String(fyEnd).slice(-2) : String(fyStart).slice(-2);
+  return `${short[idx]}-${yr}`;
+}
+
+// Extract GSTIN from a text string (e.g. task subject "GSTIN: 29ABCDE1234F1Z5")
+// Returns the 15-character GSTIN or null if not found.
+function extractGstinFromText(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const m = text.match(/\b([0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1})\b/i);
+  return m ? m[1].toUpperCase() : null;
+}
+
+// Resolve reg_typ_id from a client's reg_nos list by matching GSTIN text.
+function resolveRegTypId(
+  gstin: string | null,
+  regNos: { reg_typ_id: number; reg_no: string }[] | null | undefined
+): number | null {
+  if (!gstin || !regNos?.length) return null;
+  const upper = gstin.toUpperCase();
+  const found = regNos.find((r) => r.reg_no.toUpperCase() === upper);
+  return found ? found.reg_typ_id : null;
+}
+
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function TaskPage() {
   const { data: session } = useSession();
+  const router = useRouter();
 
   // LOV data
   const { data: lovData } = useLOV(["Task Status", "Services", "Attachment Type", "Group"]);
@@ -378,7 +415,7 @@ export default function TaskPage() {
     setTaskAttachments([]);
     try {
       const [detailData, clientsData, taskAttData] = await Promise.all([
-        gql(`query($id: Int!) { task_task_t(where: {task_id: {_eq: $id}}) { task_id client_id service_id target_date assigned_to_id status_id parent_task_id subject description fin_year period reviewer_id client_t { group_id legal_name } } }`, { id: task.task_id }),
+        gql(`query($id: Int!) { task_task_t(where: {task_id: {_eq: $id}}) { task_id client_id service_id target_date assigned_to_id status_id parent_task_id subject description fin_year period reviewer_id gst_reg_id bill_type client_t { group_id legal_name reg_typ_ts { reg_typ_id reg_no } } } }`, { id: task.task_id }),
         gql(`query GetClients($group: Int!) { party_client_t(where: {group_id: {_eq: $group}, active_flag: {_eq: true}}) { client_id legal_name } }`, { group: task.client_t?.group_id || 0 }),
         gql(`query($id: Int!) { common_attachment_t(where: {ref_id: {_eq: $id}, ref_table: {_eq: "task_task_t"}}) { attachment_id attach_bkt attach_path attach_url attachment_type_id } }`, { id: task.task_id }),
       ]);
@@ -512,7 +549,7 @@ export default function TaskPage() {
       await fetchTasks();
       await reloadUpdates(taskDetail.task_id);
       // Refresh detail
-      const updated = await gql(`query($id: Int!) { task_task_t(where: {task_id: {_eq: $id}}) { task_id subject status_id service_id assigned_to_id reviewer_id target_date fin_year period parent_task_id client_id client_t { legal_name group_id } } }`, { id: taskDetail.task_id });
+      const updated = await gql(`query($id: Int!) { task_task_t(where: {task_id: {_eq: $id}}) { task_id subject status_id service_id assigned_to_id reviewer_id target_date fin_year period parent_task_id client_id gst_reg_id bill_type client_t { legal_name group_id reg_typ_ts { reg_typ_id reg_no } } } }`, { id: taskDetail.task_id });
       if (updated?.task_task_t?.[0]) setSelectedTask(updated.task_task_t[0]);
     } catch (e: any) {
       alert("Save failed: " + e.message);
@@ -705,7 +742,7 @@ export default function TaskPage() {
       // Reload updates + detail status
       const [, detRes] = await Promise.all([
         reloadUpdates(taskDetail.task_id),
-        gql(`query($id: Int!) { task_task_t(where: {task_id: {_eq: $id}}) { task_id subject status_id service_id assigned_to_id reviewer_id target_date fin_year period parent_task_id client_id client_t { legal_name group_id } } }`, { id: taskDetail.task_id }),
+        gql(`query($id: Int!) { task_task_t(where: {task_id: {_eq: $id}}) { task_id subject status_id service_id assigned_to_id reviewer_id target_date fin_year period parent_task_id client_id gst_reg_id bill_type client_t { legal_name group_id reg_typ_ts { reg_typ_id reg_no } } } }`, { id: taskDetail.task_id }),
       ]);
       if (detRes?.task_task_t?.[0]) {
         setEditStatus(String(detRes.task_task_t[0].status_id || ""));
@@ -756,6 +793,12 @@ export default function TaskPage() {
   const currentStatusLabel = getLovLabel("Task Status", editStatus);
   const isReviewSubmitted = currentStatusLabel === "Review Submitted";
   const isReviewCompleted = currentStatusLabel === "Review Completed" || currentStatusLabel === "Closed";
+
+  // ── GST-specific state derivations ───────────────────────────────────────────
+  const isGstFiling      = editServiceLabel.toLowerCase().includes("gst");
+  const isDocReceived    = currentStatusLabel === "Document Received";
+  const isFirstValid     = currentStatusLabel === "First Validation" || currentStatusLabel === "Reopen First Level Validation";
+  const isSecondValid    = currentStatusLabel === "Second Validation" || currentStatusLabel === "Reopen Second Level Validation";
 
   // Total time spent across all updates
   const totalTimeSpent = useMemo(() => taskUpdates.reduce((acc, u) => acc + (u.time_spent || 0), 0), [taskUpdates]);
@@ -942,6 +985,73 @@ export default function TaskPage() {
                 <button onClick={() => setShowAddUpdateModal(true)}
                   className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800"
                 >+ Add Update</button>
+                {/* GST Filing action buttons */}
+                {isGstFiling && isDocReceived && taskDetail && (
+                  <button
+                    onClick={() => {
+                      const params = new URLSearchParams({
+                        task_id:     String(taskDetail.task_id),
+                        client_id:   String(taskDetail.client_id),
+                        task_period: editPeriod,
+                        fin_year:    editFinYear,
+                      });
+                      // Prefer stored gst_reg_id; fall back to GSTIN extracted from subject
+                      const regId = taskDetail.gst_reg_id
+                        ?? resolveRegTypId(
+                             extractGstinFromText(taskDetail.subject),
+                             taskDetail.client_t?.reg_typ_ts
+                           );
+                      if (regId)              params.set("gst_reg_id", String(regId));
+                      if (taskDetail.bill_type) params.set("bill_type", taskDetail.bill_type);
+                      router.push(`/gst/invoices?${params.toString()}`);
+                    }}
+                    className="px-4 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 flex items-center gap-1.5"
+                  >📤 Upload Invoices</button>
+                )}
+                {isGstFiling && isFirstValid && taskDetail && (
+                  <button
+                    onClick={() => {
+                      const invPeriod = taskPeriodToInvFmt(editPeriod, editFinYear);
+                      const params = new URLSearchParams({
+                        task_id:   String(taskDetail.task_id),
+                        client_id: String(taskDetail.client_id),
+                        status:    currentStatusLabel,
+                      });
+                      if (invPeriod) params.set("period", invPeriod);
+                      if (taskDetail.bill_type) params.set("bill_type", taskDetail.bill_type);
+                      const regId = taskDetail.gst_reg_id
+                        ?? resolveRegTypId(
+                             extractGstinFromText(taskDetail.subject),
+                             taskDetail.client_t?.reg_typ_ts
+                           );
+                      if (regId) params.set("gst_reg_id", String(regId));
+                      router.push(`/gst/verification?${params.toString()}`);
+                    }}
+                    className="px-4 py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 flex items-center gap-1.5"
+                  >✅ Verify L1 Invoices</button>
+                )}
+                {isGstFiling && isSecondValid && taskDetail && (
+                  <button
+                    onClick={() => {
+                      const invPeriod = taskPeriodToInvFmt(editPeriod, editFinYear);
+                      const params = new URLSearchParams({
+                        task_id:   String(taskDetail.task_id),
+                        client_id: String(taskDetail.client_id),
+                        status:    currentStatusLabel,
+                      });
+                      if (invPeriod) params.set("period", invPeriod);
+                      if (taskDetail.bill_type) params.set("bill_type", taskDetail.bill_type);
+                      const regId = taskDetail.gst_reg_id
+                        ?? resolveRegTypId(
+                             extractGstinFromText(taskDetail.subject),
+                             taskDetail.client_t?.reg_typ_ts
+                           );
+                      if (regId) params.set("gst_reg_id", String(regId));
+                      router.push(`/gst/verification?${params.toString()}`);
+                    }}
+                    className="px-4 py-1.5 rounded-lg text-xs font-bold bg-violet-600 text-white hover:bg-violet-700 flex items-center gap-1.5"
+                  >✅ Verify L2 Invoices</button>
+                )}
                 {!isReviewSubmitted && !isReviewCompleted && (
                   <button onClick={() => setShowReviewSubmitModal(true)}
                     className="px-4 py-1.5 rounded-lg text-xs font-bold bg-amber-600 text-white hover:bg-amber-700"

@@ -979,6 +979,11 @@ export default function RequirementsPage() {
   const investTypeOptions = getLov("Investment Type");
   const paymentTypeOptions = getLov("Payment Type");
   const clientPartyTypeOptions = getLov("Client Party Type");
+  const ledgerTypeOptions = (() => {
+    const labels = LEDGER_TYPE_LABELS[panelMode] ?? [];
+    if (!labels.length) return clientPartyTypeOptions;
+    return clientPartyTypeOptions.filter(o => labels.some(l => o.label.toLowerCase() === l.toLowerCase()));
+  })();
 
   // --- Load clients on group change -----------------------------------------
 
@@ -1262,9 +1267,14 @@ export default function RequirementsPage() {
         setActivePanel("accounts");
       } else if (LEDGER_MODE_MAP[docLabel]) {
         const mode = LEDGER_MODE_MAP[docLabel];
+        const ledgerTypeLabels = LEDGER_TYPE_LABELS[mode] ?? [];
+        const ledgerTypeIds = allLov
+          .filter(l => l.field_name === "Client Party Type" && ledgerTypeLabels.some(tl => l.value.toLowerCase() === tl.toLowerCase()))
+          .map(l => l.lov_id);
         const where = {
           client_party_t: { client_id: { _eq: selectedClient } },
           active_flag: { _eq: true },
+          ...(ledgerTypeIds.length ? { detail_id: { _in: ledgerTypeIds } } : {}),
         };
         const [ledgerRes, partyRes] = await Promise.all([
           gql(Q_PARTY_LEDGER, { where }),
@@ -3043,7 +3053,7 @@ export default function RequirementsPage() {
                   <FInput label="PAN" value={ledgerPartyPan} onChange={setLedgerPartyPan} placeholder="ABCDE1234F" />
                   <FInput label="GST No." value={ledgerPartyGst} onChange={setLedgerPartyGst} placeholder="GST Number" />
                 </div>
-                <FSelect label="Party Type" value={ledgerPartyType} options={clientPartyTypeOptions} onChange={v => setLedgerPartyType(v as number | null)} />
+                <FSelect label="Party Type" value={ledgerPartyType} options={ledgerTypeOptions} onChange={v => setLedgerPartyType(v as number | null)} />
                 <div className="grid grid-cols-2 gap-3">
                   <FInput label="Start Date" value={ledgerPartyStart} onChange={setLedgerPartyStart} type="date" />
                   <FInput label="End Date" value={ledgerPartyEnd} onChange={setLedgerPartyEnd} type="date" />
@@ -3051,7 +3061,12 @@ export default function RequirementsPage() {
               </div>
             )}
           </div>
-          <FSelect label="Ledger Type" value={ledgerDetailId} options={clientPartyTypeOptions} onChange={v => setLedgerDetailId(v as number | null)} required />
+          <FSelect label="Ledger Type" value={ledgerDetailId} options={ledgerTypeOptions} onChange={v => setLedgerDetailId(v as number | null)} required />
+          {ledgerTypeOptions.length === 0 && (
+            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-3 py-2">
+              No types available. Please add <strong>{LEDGER_TYPE_LABELS[panelMode]?.join(" / ")}</strong> values to the <em>Client Party Type</em> LOV in Admin → LOV Management.
+            </p>
+          )}
           <div className="grid grid-cols-2 gap-4">
             <FInput label="Balance Date" value={ledgerDate} onChange={setLedgerDate} type="date" required />
             <FInput label="Amount (₹)" value={ledgerAmount} onChange={setLedgerAmount} type="number" placeholder="0.00" required />

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 import LoadingCard from "@/app/components/LoadingCard";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
@@ -153,6 +154,35 @@ const MUTATION_UPDATE_VERIFICATION_LEVEL = `
       pk_columns: { invoice_id: $id }
       _set: { current_verification_level: $level }
     ) { invoice_id current_verification_level }
+  }
+`;
+
+const QUERY_FETCH_GST_TASK = `
+  query fetch_gst_task($client_id: Int!, $period: String!, $serviceId: Int!, $statusIds: [Int!]!) {
+    task_task_t(where: {
+      _and: {
+        client_id:  { _eq: $client_id }
+        period:     { _eq: $period }
+        service_id: { _eq: $serviceId }
+        status_id:  { _in: $statusIds }
+      }
+    }) { task_id }
+  }
+`;
+
+const MUTATION_UPDATE_GST_TASK = `
+  mutation update_gst_task($task_id: Int!, $_set: task_task_t_set_input!) {
+    update_task_task_t_by_pk(pk_columns: { task_id: $task_id }, _set: $_set) {
+      task_id
+    }
+  }
+`;
+
+const MUTATION_INSERT_TASK_UPDATE_LOG = `
+  mutation insert_task_update_log($objects: [task_task_update_t_insert_input!]!) {
+    insert_task_task_update_t(objects: $objects) {
+      returning { task_update_id }
+    }
   }
 `;
 
@@ -313,7 +343,43 @@ function StatusBadge({ level, requiredLevels }: { level: number; requiredLevels:
 
 function GstVerificationPage() {
   const { data: session, status } = useSession();
-  const { data: lovData, loading: lovLoading } = useLOV(["Group"]);
+  const { data: lovData, loading: lovLoading } = useLOV(["Group", "Task Status", "Services"]);
+  const searchParams = useSearchParams();
+
+  // ── URL params (navigated from task page) ─────────────────────
+  const paramTaskId    = searchParams.get("task_id");
+  const paramClientId  = searchParams.get("client_id");
+  const paramPeriod    = searchParams.get("task_period"); // "January" format (legacy)
+  const paramFinYear   = searchParams.get("fin_year");    // "2024-25" format (legacy)
+  const paramLevel     = searchParams.get("level");       // "0" or "1" (legacy fallback)
+  const paramStatus    = searchParams.get("status");      // label e.g. "First Validation"
+  const paramGstRegId  = searchParams.get("gst_reg_id");  // reg_typ_id string
+  const paramBillType  = searchParams.get("bill_type");   // "Purchase" / "Sales"
+
+  // ── LOV helpers ───────────────────────────────────────────────
+  const getLovId = useCallback(
+    (field: string, value: string): number | null => {
+      const all = lovData[field] ?? [];
+      const found = all.find((l: any) => l.label === value);
+      return found ? Number(found.value) : null;
+    },
+    [lovData]
+  );
+  const gstServiceId         = useMemo(() => getLovId("Services",    "GST Filing"),                    [getLovId]);
+  const firstValidId         = useMemo(() => getLovId("Task Status", "First Validation"),              [getLovId]);
+  const reopenFirstId        = useMemo(() => getLovId("Task Status", "Reopen First Level Validation"), [getLovId]);
+  const secondValidId        = useMemo(() => getLovId("Task Status", "Second Validation"),             [getLovId]);
+  const reopenSecondId       = useMemo(() => getLovId("Task Status", "Reopen Second Level Validation"),[getLovId]);
+  const taskCompletedId      = useMemo(() => getLovId("Task Status", "Task Completed"),                [getLovId]);
+
+  // ── Task submit confirmation state ────────────────────────────
+  const [showTaskSubmitModal, setShowTaskSubmitModal] = useState(false);
+  const [taskSubmitMsg,       setTaskSubmitMsg]       = useState("");
+  const [taskSubmitNextId,    setTaskSubmitNextId]    = useState<number | null>(null);
+  const [taskSubmitting,      setTaskSubmitting]      = useState(false);
+  const [taskSubmitSub,       setTaskSubmitSub]       = useState("");
+  const [taskSubmitDesc,      setTaskSubmitDesc]      = useState("");
+  const [taskSubmitTimeSpent, setTaskSubmitTimeSpent] = useState("");
 
   // Client list
   const [clients, setClients]           = useState<GstClient[]>([]);
@@ -396,6 +462,33 @@ function GstVerificationPage() {
   const allProcessed   = searched && invoices.length > 0 && invoices.every((inv) => inv.current_verification_level >= verificationConfig.required_levels);
   const anyUnprocessed = searched && invoices.some((inv) => inv.current_verification_level < verificationConfig.required_levels);
 
+  // When all invoices are verified and we came from the task page, prompt task status update
+  useEffect(() => {
+    if (!allProcessed) return;
+    if (fProcessed !== "0" && fProcessed !== "1") return;
+    if (showTaskSubmitModal) return; // already showing
+
+    // Reset input fields
+    setTaskSubmitSub(""); setTaskSubmitDesc(""); setTaskSubmitTimeSpent("");
+
+    if (fProcessed === "0") {
+      // L1 done → move to Second Validation
+      if (secondValidId !== null) {
+        setTaskSubmitNextId(secondValidId);
+        setTaskSubmitMsg("All L1 invoices verified. Update task status to \u201cSecond Validation\u201d?");
+        setShowTaskSubmitModal(true);
+      }
+    } else {
+      // L2 done → move to Task Completed
+      if (taskCompletedId !== null) {
+        setTaskSubmitNextId(taskCompletedId);
+        setTaskSubmitMsg("All L2 invoices verified. Update task status to \u201cTask Completed\u201d?");
+        setShowTaskSubmitModal(true);
+      }
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allProcessed]);
+
   const lineTotals = useMemo(() => ({
     quantity:      editLines.reduce((s, r) => s + (parseFloat(r.quantity)      || 0), 0),
     taxable_value: editLines.reduce((s, r) => s + (parseFloat(r.taxable_value) || 0), 0),
@@ -412,6 +505,66 @@ function GstVerificationPage() {
     fetchVerificationConfig();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status]);
+
+  // Prefill filters from URL params (navigated from task page)
+  const prefillAppliedRef = useRef(false);
+  useEffect(() => {
+    if (prefillAppliedRef.current) return;
+    if (!paramClientId || clients.length === 0) return;
+    const c = clients.find((x) => String(x.client_id) === paramClientId);
+    if (!c) return;
+    prefillAppliedRef.current = true;
+
+    // Map status label → fProcessed ("0"=L1/NP, "1"=L2/V)
+    let processed = "";
+    if (paramStatus === "First Validation" || paramStatus === "Reopen First Level Validation") {
+      processed = "0";
+    } else if (paramStatus === "Second Validation" || paramStatus === "Reopen Second Level Validation") {
+      processed = "1";
+    } else if (paramLevel !== null) {
+      // Fallback: legacy level param
+      const levelToProcessed: Record<string, string> = { "0": "0", "1": "1" };
+      processed = levelToProcessed[paramLevel] ?? "";
+    }
+    if (processed) setFProcessed(processed);
+    setFGroup(String(c.group_id));
+    setFClient(String(c.client_id));
+
+    // Prefill GSTN from URL param
+    if (paramGstRegId) {
+      const reg = c.reg_nos?.find((r) => String(r.reg_typ_id) === paramGstRegId);
+      if (reg) setFGstn(String(reg.reg_typ_id));
+    }
+    // Prefill bill type from URL param
+    if (paramBillType) setFBillType(paramBillType);
+
+    // Convert "January" + "2024-25" → "Jan-2025"
+    if (paramPeriod && paramFinYear) {
+      const full  = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+      const short = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+      const idx = full.indexOf(paramPeriod);
+      if (idx >= 0) {
+        const parts   = paramFinYear.split("-");
+        const fyStart = parseInt(parts[0], 10);
+        const fyEnd   = 2000 + parseInt(parts[1], 10);
+        const yr4     = idx < 3 ? String(fyEnd) : String(fyStart);
+        const converted = `${short[idx]}-${yr4}`;
+        if (MONTH_OPTIONS.some((o) => o.value === converted)) setFPeriod(converted);
+      }
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clients, paramClientId, paramStatus, paramLevel, paramPeriod, paramFinYear, paramGstRegId, paramBillType]);
+
+  // Auto-search once prefill is applied (all required filters set)
+  const autoSearchDoneRef = useRef(false);
+  useEffect(() => {
+    if (autoSearchDoneRef.current) return;
+    if (!prefillAppliedRef.current) return;
+    if (!fProcessed || !fClient) return;
+    autoSearchDoneRef.current = true;
+    handleSearch();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fProcessed, fClient]);
 
   async function fetchVerificationConfig() {
     try {
@@ -497,6 +650,77 @@ function GstVerificationPage() {
     setFGroup(""); setFClient(""); setFGstn(""); setFPeriod(""); setFBillType(""); setFProcessed("");
     setInvoices([]); setSearched(false); setSelectedIdx(null);
     setEditForm({}); setEditLines([]); setOrigLines([]);
+  }
+
+  // ── Task Status Update (after verification complete) ──────────
+
+  async function handleTaskStatusUpdate() {
+    setTaskSubmitting(true);
+    try {
+      let taskId: number | null = paramTaskId ? Number(paramTaskId) : null;
+
+      if (!taskId) {
+        // Auto-detect: convert fPeriod "Jan-2025" → "January" for the task table
+        const short = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+        const full  = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+        const monthPart = fPeriod.split("-")[0];
+        const taskPeriodFmt = full[short.indexOf(monthPart)] ?? "";
+
+        const validStatusIds = fProcessed === "0"
+          ? [firstValidId, reopenFirstId].filter(Boolean) as number[]
+          : [secondValidId, reopenSecondId].filter(Boolean) as number[];
+
+        if (fClient && taskPeriodFmt && gstServiceId && validStatusIds.length) {
+          const res = await gql(QUERY_FETCH_GST_TASK, {
+            client_id: Number(fClient),
+            period: taskPeriodFmt,
+            serviceId: gstServiceId,
+            statusIds: validStatusIds,
+          });
+          const rows: { task_id: number }[] = res?.task_task_t ?? [];
+          if (rows.length > 0) taskId = rows[0].task_id;
+        }
+      }
+
+      if (!taskId) {
+        showToast("error", "Could not find the related task. Please update manually.");
+        setShowTaskSubmitModal(false);
+        return;
+      }
+
+      const userId = (session?.user as any)?.userId ?? null;
+      // processtype: fProcessed "0" → "NP" (first validation); "1" → "V" (second validation)
+      const processtype = fProcessed === "0" ? "NP" : "V";
+
+      const fnRes = await gql(MUTATION_APPROVE, {
+        object: {
+          user_id:  userId,
+          obj_name: "task.complete_first_level_validation",
+          request: {
+            client_id:   Number(fClient),
+            period:      fPeriod,
+            processtype,
+            bill_type:   fBillType || null,
+            gst_reg_id:  fGstn ? Number(fGstn) : null,
+            task_id:     taskId,
+            u_sub:       taskSubmitSub  || null,
+            u_desc:      taskSubmitDesc || null,
+            time_spent:  Number(taskSubmitTimeSpent) || 0,
+          },
+        },
+      });
+      const resp = fnRes?.action?.returning?.[0]?.response;
+      if (resp?.status === "error") {
+        showToast("error", resp.message || "Task update failed.");
+        return;
+      }
+      showToast("success", "Task status updated successfully.");
+      setShowTaskSubmitModal(false);
+    } catch (e: any) {
+      showToast("error", e.message || "Failed to update task status.");
+    } finally {
+      setTaskSubmitting(false);
+    }
   }
 
   // ── Approve All ───────────────────────────────────────────────
@@ -1032,6 +1256,17 @@ function GstVerificationPage() {
                       )}
                     </button>
                   )}
+                  {allProcessed && (fProcessed === "0" || fProcessed === "1") && (
+                    <button
+                      onClick={() => setShowTaskSubmitModal(true)}
+                      className="flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold text-white
+                        bg-blue-600 hover:bg-blue-700 rounded-lg transition">
+                      <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+                      </svg>
+                      Update Task Status
+                    </button>
+                  )}
                 </div>
               </div>
               <div className="flex-1 overflow-y-auto">
@@ -1563,6 +1798,52 @@ function GstVerificationPage() {
         </div>
 
       </div>
+
+      {/* ── Task Status Update Confirmation Modal ─────────────────── */}
+      {showTaskSubmitModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-white rounded-2xl shadow-xl p-6 w-full max-w-sm mx-4">
+            <h3 className="text-sm font-bold text-slate-800 mb-2">Update Task Status</h3>
+            <p className="text-xs text-slate-600 mb-4">{taskSubmitMsg}</p>
+            <div className="space-y-2 mb-4">
+              <input
+                value={taskSubmitSub}
+                onChange={(e) => setTaskSubmitSub(e.target.value)}
+                placeholder="Subject (optional)"
+                className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400"
+              />
+              <textarea
+                value={taskSubmitDesc}
+                onChange={(e) => setTaskSubmitDesc(e.target.value)}
+                placeholder="Description (optional)"
+                rows={3}
+                className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400"
+              />
+              <input
+                type="number"
+                value={taskSubmitTimeSpent}
+                onChange={(e) => setTaskSubmitTimeSpent(e.target.value)}
+                placeholder="Time Spent (minutes)"
+                className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setShowTaskSubmitModal(false)}
+                disabled={taskSubmitting}
+                className="px-4 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition">
+                Cancel
+              </button>
+              <button
+                onClick={handleTaskStatusUpdate}
+                disabled={taskSubmitting}
+                className="flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 rounded-lg transition">
+                {taskSubmitting ? <><SmallSpinner /><span>Updating…</span></> : "Confirm"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
