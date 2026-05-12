@@ -73,8 +73,10 @@ query GetLOV {
       } catch (err) {
         const errorMessage = err instanceof Error ? err.message : "Unknown error";
         setError(errorMessage);
-        console.error("LOV fetch failed:", err);
-        // Don't use fallback values - let the error bubble up
+        // Suppress expected auth-race noise (fires before session resolves then retries)
+        if (errorMessage !== "Unauthorised" && errorMessage !== "Forbidden: no access to this form") {
+          console.error("LOV fetch failed:", err);
+        }
       } finally {
         setLoading(false);
       }

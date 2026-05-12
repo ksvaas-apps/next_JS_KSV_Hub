@@ -99,6 +99,7 @@ const navigationItems: NavItem[] = [
     href: '/admin',
     icon: '⚙️',
     children: [
+      { label: 'Admin Dashboard', href: '/admin/dashboard' },
       { label: 'Signup Approvals', href: '/admin/signup-approvals' },
       { label: 'Employee Deactivation', href: '/admin/employee-deactivation' },
       { label: 'Role Assignment', href: '/admin/role-assignment' },

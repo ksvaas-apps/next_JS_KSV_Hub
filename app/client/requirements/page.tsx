@@ -44,7 +44,7 @@ const Q_CLIENTS = `
     party_client_t(
       where: { group_id: { _eq: $group }, active_flag: { _eq: true }, is_register: { _eq: true } }
       order_by: [{ legal_name: asc }]
-    ) { client_id legal_name }
+    ) { client_id legal_name lov_t { value } }
   }
 `;
 
@@ -69,7 +69,7 @@ const Q_DOC_REQS = `
     party_doc_business_t(
       where: { b_id: { _in: $b_lov_ids }, active_flag: { _eq: true } }
       distinct_on: doc_id
-    ) { id doc_id lov_t { lov_id value } }
+    ) { id doc_id lov_t { lov_id value addl_value1 } }
   }
 `;
 
@@ -284,6 +284,12 @@ const M_INSERT_ATTACHMENT = `
   }
 `;
 
+const M_REMOVE_ATTACHMENT = `
+  mutation remove_attach($attachment_id: Int!) {
+    update_common_attachment_t_by_pk(pk_columns: { attachment_id: $attachment_id }, _set: { removed_flag: true }) { attachment_id }
+  }
+`;
+
 const M_INSERT_OTHER_DOC = `
   mutation ins_other_doc($object: party_other_document_t_insert_input = {}) {
     insert_party_other_document_t_one(object: $object) { od_id doc_type_id client_id }
@@ -392,19 +398,37 @@ const Q_ATTACHMENTS_FOR_REFS = `
   }
 `;
 
-const Q_EXISTING_WARNINGS = `
-  query existing_warnings($ref_table: String!, $collide_ids: [String!]!) {
-    sysadmin_warninglog(
-      where: { ref_table: { _eq: $ref_table }, collide_id: { _in: $collide_ids }, active_flag: { _eq: true }, approve_flag: { _eq: false } }
-    ) { collide_id }
+const Q_OTHER_DOC_BY_CLIENT = `
+  query other_doc_by_client($client_id: Int!, $type_label: String!) {
+    party_other_document_t(
+      where: {
+        client_id: { _eq: $client_id },
+        lov_t: { value: { _ilike: $type_label } },
+        active_flag: { _eq: true }
+      }
+    ) { od_id }
   }
 `;
 
-const M_RESOLVE_DOC_WARNINGS = `
-  mutation resolve_doc_warnings($ref_table: String!, $collide_id: String!) {
-    update_sysadmin_warninglog(
-      where: { ref_table: { _eq: $ref_table }, collide_id: { _eq: $collide_id }, active_flag: { _eq: true }, approve_flag: { _eq: false } }
-      _set: { approve_flag: true }
+const Q_EXISTING_WARNINGS = `
+  query existing_warnings($client_id: Int!, $ref_table: String!, $ref_ids: [bigint!]!) {
+    common_missing_attachment_t(
+      where: { client_id: { _eq: $client_id }, ref_table: { _eq: $ref_table }, ref_id: { _in: $ref_ids }, active_flag: { _eq: true } }
+    ) { missing_id ref_id }
+  }
+`;
+
+const M_INSERT_MISSING_ATTACH = `
+  mutation ins_missing_attach($objects: [common_missing_attachment_t_insert_input!]!) {
+    insert_common_missing_attachment_t(objects: $objects) { returning { missing_id } }
+  }
+`;
+
+const M_RESOLVE_MISSING_ATTACH = `
+  mutation resolve_missing_attach($client_id: Int!, $ref_table: String!, $ref_id: bigint!) {
+    update_common_missing_attachment_t(
+      where: { client_id: { _eq: $client_id }, ref_table: { _eq: $ref_table }, ref_id: { _eq: $ref_id }, active_flag: { _eq: true } }
+      _set: { active_flag: false }
     ) { affected_rows }
   }
 `;
@@ -491,9 +515,9 @@ const Q_CLIENT_LOAN_ACCOUNTS = `
 // --- Types --------------------------------------------------------------------
 
 interface LovItem { lov_id: number; value: string; field_name?: string; addl_value1?: string | null; }
-interface ClientRow { client_id: number; legal_name: string; }
+interface ClientRow { client_id: number; legal_name: string; lov_t?: { value: string } | null; }
 interface BizType { busisness_id: number; lov_t: { value: string; lov_id: number }; active_flag: boolean; }
-interface DocReq { id: number; doc_id: number; lov_t: { lov_id: number; value: string }; }
+interface DocReq { id: number; doc_id: number; lov_t: { lov_id: number; value: string; addl_value1?: string | null }; }
 interface AssetRow { asset_id: number; asset_name: string; asset_type_id: number; purchase_date: string | null; sold_date: string | null; active_flag: boolean; lov_asset_type?: { value: string } | null; purchase_from?: string | null; gstn?: string | null; }
 interface AccountRow { account_id: number; account_number: string; acct_email: string | null; stmt_pwd: string | null; active_flag: boolean; ins_id: number; ins_branch_id: number | null; account_type_id: number; od_cc_limit: string | null; stmt_mail_sub: string | null; cv_loan_typ: number | null; vehicle_id: string | null; fin_ins_t?: { ins_name: string; lov_t?: { value: string } | null } | null; fin_ins_branch_t?: { branch_name: string } | null; lov_t?: { value: string } | null; }
 interface LedgerRow { balance_id: number; party_id: number; detail_id: number; balance_date: string; amount: number; client_party_t?: { name: string; pan_no: string | null; gst_no: string | null; start_date: string | null; end_date: string | null; active_flag: boolean } | null; lov_t?: { value: string } | null; }
@@ -550,6 +574,7 @@ const ACCOUNT_MODE_MAP: Record<string, string> = {
 const LEDGER_MODE_MAP: Record<string, string> = {
   "List of loans & Advances": "L&A",
   "List of Creditor & Debtors": "CD",
+  "List of Creditor & Debitors": "CD",  // DB legacy spelling (Appsmith)
 };
 
 const INVEST_MODE_MAP: Record<string, string> = {
@@ -602,10 +627,7 @@ const INVEST_TYPE_LABELS: Record<string, string[]> = {
   FD: ["FD", "Fixed Deposit"],
 };
 
-// Doc requirement tab display name overrides (DB value → display label)
-const DOC_REQ_DISPLAY_NAMES: Record<string, string> = {
-  "List of Loans /OD/CC": "List of Secured Loans",
-};
+// Tab display label: use addl_value1 from LOV if set, otherwise fall back to value
 
 // Mandatory attachment type per panel mode (for on-tab-leave check)
 const MANDATORY_ATTACH_TYPE: Record<string, string> = {
@@ -614,6 +636,8 @@ const MANDATORY_ATTACH_TYPE: Record<string, string> = {
   investments:    "Investment Proof",
   ledger_loan:    "Loan Report",
   ledger_cd:      "Ledger Report",
+  accounts_loan:  "Repayment Schedule",
+  direct_part:    "Partnership Deed",
 };
 
 interface MissingDocItem { ref_table: string; ref_id: number; record_name: string; missing_type: string; }
@@ -840,6 +864,7 @@ export default function RequirementsPage() {
   const [attachTypeId, setAttachTypeId] = useState<number | null>(null);
   const [uploadingAttach, setUploadingAttach] = useState(false);
   const [attachFileKey, setAttachFileKey] = useState(0);
+  const [replacingAttachId, setReplacingAttachId] = useState<number | null>(null); // attachment_id being replaced
 
   // -- Asset modal --
   const [assetModal, setAssetModal] = useState(false);
@@ -889,12 +914,14 @@ export default function RequirementsPage() {
   const [ledgerPartyType, setLedgerPartyType] = useState<number | null>(null);
   const [ledgerPartyStart, setLedgerPartyStart] = useState("");
   const [ledgerPartyEnd, setLedgerPartyEnd] = useState("");
+  const [ledgerPartyActiveFlag, setLedgerPartyActiveFlag] = useState(true);
   const [savingLedger, setSavingLedger] = useState(false);
 
   // -- Direct upload modal --
   const [directUploadModal, setDirectUploadModal] = useState(false);
   const [directDocType, setDirectDocType] = useState("");
   const [directFile, setDirectFile] = useState<File | null>(null);
+  const [directDocName, setDirectDocName] = useState("");
   const [directDocTypeId, setDirectDocTypeId] = useState<number | null>(null);
   const [uploadingDirect, setUploadingDirect] = useState(false);
 
@@ -927,10 +954,11 @@ export default function RequirementsPage() {
   // -- Missing doc warning modal --
   const [missingDocModal, setMissingDocModal] = useState(false);
   const [missingDocItems, setMissingDocItems] = useState<MissingDocItem[]>([]);
-  const [missingDocReason, setMissingDocReason] = useState("");
+  const [missingDocReasonId, setMissingDocReasonId] = useState<number | null>(null);
   const [missingDocPendingDocId, setMissingDocPendingDocId] = useState<number | null>(null);
   const [missingDocPendingLabel, setMissingDocPendingLabel] = useState("");
   const [savingMissingWarning, setSavingMissingWarning] = useState(false);
+  const [checkingMissingDocs, setCheckingMissingDocs] = useState(false);
 
   // -- Branch add modal (IFSC) --
   const [showBranchModal, setShowBranchModal] = useState(false);
@@ -1322,6 +1350,7 @@ export default function RequirementsPage() {
     setAttachModal({ open: true, refTable, refId, attachMode });
     setAttachFile(null);
     setAttachTypeId(defaultId);
+    setReplacingAttachId(null);
     setLoadingAttach(true);
     try {
       const d = await gql(Q_ATTACHMENTS, { ref_table: refTable, ref_id: refId });
@@ -1371,8 +1400,8 @@ export default function RequirementsPage() {
       setAttachTypeId(null);
       setAttachFileKey(k => k + 1);
       toast("Attachment uploaded", "success");
-      // Resolve any pending missing-doc warnings for this record
-      gql(M_RESOLVE_DOC_WARNINGS, { ref_table: attachModal.refTable, collide_id: String(attachModal.refId) }).catch(() => null);
+      // Resolve any pending missing-doc records for this record
+      gql(M_RESOLVE_MISSING_ATTACH, { client_id: selectedClient, ref_table: attachModal.refTable, ref_id: attachModal.refId }).catch(() => null);
     } catch (e: any) {
       toast(e.message || "Upload failed", "error");
     } finally {
@@ -1946,7 +1975,7 @@ export default function RequirementsPage() {
             gst_no: ledgerPartyGst.trim().toUpperCase() || null,
             start_date: ledgerPartyStart || null,
             end_date: ledgerPartyEnd || null,
-            active_flag: true,
+            active_flag: ledgerPartyActiveFlag,
             created_by: session?.user?.userId ?? null, updated_by: session?.user?.userId ?? null,
           },
         });
@@ -1977,7 +2006,7 @@ export default function RequirementsPage() {
     setLedgerModal(false); setLedgerEditId(null); setLedgerPartyId(null);
     setLedgerDetailId(null); setLedgerDate(""); setLedgerAmount("");
     setLedgerPartyName(""); setLedgerPartyPan(""); setLedgerPartyGst("");
-    setLedgerPartyType(null); setLedgerPartyStart(""); setLedgerPartyEnd("");
+    setLedgerPartyType(null); setLedgerPartyStart(""); setLedgerPartyEnd(""); setLedgerPartyActiveFlag(true);
   }
 
   function openEditLedger(row: LedgerRow) {
@@ -2035,6 +2064,7 @@ export default function RequirementsPage() {
         object: {
           client_id: selectedClient,
           doc_type_id: directDocTypeId ?? docTypeId,
+          doc_name: directDocName.trim() || null,
           created_by: session?.user?.userId ?? null,
         },
       });
@@ -2057,6 +2087,7 @@ export default function RequirementsPage() {
 
       toast("Document uploaded successfully", "success");
       setDirectFile(null);
+      setDirectDocName("");
       setDirectUploadModal(false);
     } catch (e: any) {
       toast(e.message || "Upload failed", "error");
@@ -2108,6 +2139,23 @@ export default function RequirementsPage() {
         name: l.client_party_t?.name ?? `Entry #${l.balance_id}`,
         ledgerMode: panelMode,
       }));
+    } else if (activePanel === "accounts" && panelMode === "All") {
+      // Repayment Schedule mandatory for Loans/OD/CC accounts
+      refTable = "fins_account_t";
+      records = accounts.map(a => ({
+        id: a.account_id,
+        name: `${a.fin_ins_t?.ins_name ?? "Account"} · ${a.account_number}`,
+      }));
+    } else if (activePanel === "direct-upload" && panelMode === "Part") {
+      // Partnership Deed — only mandatory if the client is a Partnership firm
+      const selectedClientRow = clients.find(c => c.client_id === selectedClient);
+      const orgType = selectedClientRow?.lov_t?.value?.toLowerCase() ?? "";
+      if (!orgType.includes("partner")) return []; // not a partnership firm — skip
+      const odRes = await gql(Q_OTHER_DOC_BY_CLIENT, { client_id: selectedClient, type_label: "%Partnership%" });
+      const exists = (odRes.party_other_document_t ?? []).length > 0;
+      return exists
+        ? []
+        : [{ ref_table: "party_other_document_t", ref_id: selectedClient, record_name: "Partnership Deed", missing_type: MANDATORY_ATTACH_TYPE.direct_part }];
     } else {
       return [];
     }
@@ -2126,6 +2174,8 @@ export default function RequirementsPage() {
           missingType = rec.isVehicle ? MANDATORY_ATTACH_TYPE.assets_vehicle : MANDATORY_ATTACH_TYPE.assets_other;
         } else if (activePanel === "investments") {
           missingType = MANDATORY_ATTACH_TYPE.investments;
+        } else if (activePanel === "accounts") {
+          missingType = MANDATORY_ATTACH_TYPE.accounts_loan;
         } else {
           missingType = (rec.ledgerMode === "L&A") ? MANDATORY_ATTACH_TYPE.ledger_loan : MANDATORY_ATTACH_TYPE.ledger_cd;
         }
@@ -2137,23 +2187,31 @@ export default function RequirementsPage() {
 
   async function handleTabClick(docId: number, docLabel: string) {
     if (docId === selectedDocReq) return;
-    // Check for missing mandatory attachments before leaving asset / investment / ledger panels
-    if (activePanel === "assets" || activePanel === "investments" || activePanel === "ledger") {
+    // Check for missing mandatory attachments before leaving relevant panels
+    const needsMissingCheck =
+      activePanel === "assets" ||
+      activePanel === "investments" ||
+      activePanel === "ledger" ||
+      (activePanel === "accounts" && panelMode === "All") ||
+      (activePanel === "direct-upload" && panelMode === "Part");
+    if (needsMissingCheck) {
       try {
+        setCheckingMissingDocs(true);
         const missing = await checkMissingDocs();
         if (missing.length > 0) {
-          // Filter out records that already have an active unresolved warning logged
+          // Filter out records that already have an active unresolved missing-attach record
           const refTable = missing[0].ref_table;
-          const collideIds = missing.map(m => String(m.ref_id));
-          let alreadyWarned = new Set<string>();
+          const refIds = missing.map(m => m.ref_id);
+          let alreadyWarned = new Set<number>();
           try {
-            const warnRes = await gql(Q_EXISTING_WARNINGS, { ref_table: refTable, collide_ids: collideIds });
-            alreadyWarned = new Set<string>((warnRes.sysadmin_warninglog ?? []).map((w: { collide_id: string }) => w.collide_id));
+            const warnRes = await gql(Q_EXISTING_WARNINGS, { client_id: selectedClient, ref_table: refTable, ref_ids: refIds });
+            alreadyWarned = new Set<number>((warnRes.common_missing_attachment_t ?? []).map((w: { ref_id: number }) => w.ref_id));
           } catch { /* ignore */ }
-          const newMissing = missing.filter(m => !alreadyWarned.has(String(m.ref_id)));
+          const newMissing = missing.filter(m => !alreadyWarned.has(m.ref_id));
           if (newMissing.length > 0) {
+            setCheckingMissingDocs(false);
             setMissingDocItems(newMissing);
-            setMissingDocReason("");
+            setMissingDocReasonId(null);
             setMissingDocPendingDocId(docId);
             setMissingDocPendingLabel(docLabel);
             setMissingDocModal(true);
@@ -2161,6 +2219,7 @@ export default function RequirementsPage() {
           }
         }
       } catch { /* ignore check errors — don't block navigation */ }
+      finally { setCheckingMissingDocs(false); }
     }
     setSelectedDocReq(docId);
     loadPanel(docLabel);
@@ -2171,7 +2230,7 @@ export default function RequirementsPage() {
     const pendingLabel = missingDocPendingLabel;
     setMissingDocModal(false);
     setMissingDocItems([]);
-    setMissingDocReason("");
+    setMissingDocReasonId(null);
     setMissingDocPendingDocId(null);
     setMissingDocPendingLabel("");
     setSavingMissingWarning(false);
@@ -2179,34 +2238,34 @@ export default function RequirementsPage() {
   }
 
   async function saveMissingDocWarnings() {
-    if (!missingDocReason.trim()) { toast("Please provide a reason", "warning"); return; }
+    if (!missingDocReasonId) { toast("Please select a reason", "warning"); return; }
     setSavingMissingWarning(true);
     try {
       const userId = session?.user?.userId ?? -1;
-      // Re-check which items already have a warning to avoid duplicates
+      // Re-check which items already have an active record to avoid duplicates
       const refTable = missingDocItems[0]?.ref_table ?? "";
-      const collideIds = missingDocItems.map(m => String(m.ref_id));
-      let alreadyWarned = new Set<string>();
-      if (refTable && collideIds.length) {
+      const refIds = missingDocItems.map(m => m.ref_id);
+      let alreadyWarned = new Set<number>();
+      if (refTable && refIds.length) {
         try {
-          const warnRes = await gql(Q_EXISTING_WARNINGS, { ref_table: refTable, collide_ids: collideIds });
-          alreadyWarned = new Set<string>((warnRes.sysadmin_warninglog ?? []).map((w: { collide_id: string }) => w.collide_id));
+          const warnRes = await gql(Q_EXISTING_WARNINGS, { client_id: selectedClient, ref_table: refTable, ref_ids: refIds });
+          alreadyWarned = new Set<number>((warnRes.common_missing_attachment_t ?? []).map((w: { ref_id: number }) => w.ref_id));
         } catch { /* ignore */ }
       }
       const objects = missingDocItems
-        .filter(item => !alreadyWarned.has(String(item.ref_id)))
+        .filter(item => !alreadyWarned.has(item.ref_id))
         .map(item => ({
+          client_id: selectedClient,
           ref_table: item.ref_table,
-          collide_id: String(item.ref_id),
-          description: `Missing ${item.missing_type} for ${item.record_name}`,
-          collide_with: missingDocReason,
-          approve_flag: false,
+          ref_id: item.ref_id,
+          doc_typ_id: allLov.find(l => l.field_name === "Attachment Type" && l.value.toLowerCase().includes(item.missing_type.toLowerCase()))?.lov_id ?? null,
+          reason_id: missingDocReasonId,
           active_flag: true,
           created_by: userId,
         }));
       if (objects.length) {
-        await gql(M_WARNING_LOG, { objects });
-        toast(`Logged ${objects.length} missing-document warning${objects.length > 1 ? "s" : ""}`, "info");
+        await gql(M_INSERT_MISSING_ATTACH, { objects });
+        toast(`Logged ${objects.length} missing-document record${objects.length > 1 ? "s" : ""}`, "info");
       }
     } catch { /* non-blocking */ }
     proceedTabSwitch();
@@ -2509,17 +2568,19 @@ export default function RequirementsPage() {
                 <div className="flex items-end gap-0 overflow-x-auto flex-1">
                   {docReqs.map(d => {
                     const isActive = selectedDocReq === d.doc_id;
-                    const label = DOC_REQ_DISPLAY_NAMES[d.lov_t.value] ?? d.lov_t.value;
+                    const label = d.lov_t.addl_value1 || d.lov_t.value;
                     return (
                       <div key={d.doc_id} className={`group relative shrink-0 flex items-center border-b-2 transition-colors
                         ${isActive ? "border-indigo-600 bg-indigo-50/60" : "border-transparent hover:border-indigo-300"}`}>
                         <button
                           onClick={() => handleTabClick(d.doc_id, d.lov_t.value)}
-                          disabled={loadingPanel}
+                          disabled={loadingPanel || checkingMissingDocs}
                           className={`px-4 py-2.5 text-xs font-semibold whitespace-nowrap
                             ${isActive ? "text-indigo-700" : "text-slate-500 hover:text-indigo-600"}`}
                         >
-                          {isActive && loadingPanel
+                          {checkingMissingDocs
+                            ? <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded-full border-2 border-amber-400 border-t-transparent animate-spin inline-block" />{label}</span>
+                            : isActive && loadingPanel
                             ? <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded-full border-2 border-indigo-400 border-t-transparent animate-spin inline-block" />{label}</span>
                             : label
                           }
@@ -2555,16 +2616,16 @@ export default function RequirementsPage() {
         {selectedClient && (
           <>
             {/* -- Business Types Card -- */}
-            {bizEditMode && <div className="bg-gradient-to-br from-indigo-900 to-indigo-700 rounded-2xl shadow-lg p-5 text-white">
+            {bizEditMode && <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
               <div className="flex items-center justify-between mb-4">
                 <div>
-                  <h2 className="font-semibold text-sm">Business Types</h2>
-                  <p className="text-indigo-300 text-xs mt-0.5">Select all applicable types then click Save</p>
+                  <h2 className="font-semibold text-sm text-slate-800">Business Types</h2>
+                  <p className="text-slate-400 text-xs mt-0.5">Select all applicable types then click Save</p>
                 </div>
                 <button
                   onClick={saveBizTypes}
                   disabled={savingBiz}
-                  className="bg-white text-indigo-700 text-xs font-semibold px-4 py-1.5 rounded-lg hover:bg-indigo-50 transition-colors disabled:opacity-60"
+                  className="bg-indigo-600 text-white text-xs font-semibold px-4 py-1.5 rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-60"
                 >
                   {savingBiz ? "Saving..." : "Save"}
                 </button>
@@ -2573,7 +2634,7 @@ export default function RequirementsPage() {
                 {bizLovOptions.map(opt => {
                   const checked = selectedBizIds.includes(Number(opt.value));
                   return (
-                    <label key={opt.value} className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${checked ? "bg-white text-indigo-900" : "bg-indigo-800/50 text-indigo-200 hover:bg-indigo-800"}`}>
+                    <label key={opt.value} className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors border ${checked ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-slate-600 border-slate-200 hover:border-indigo-400 hover:text-indigo-700"}`}>
                       <input
                         type="checkbox" checked={checked}
                         onChange={e => setSelectedBizIds(prev => e.target.checked ? [...prev, Number(opt.value)] : prev.filter(id => id !== Number(opt.value)))}
@@ -2865,7 +2926,7 @@ export default function RequirementsPage() {
       ---------------------------------------------------------------------- */}
 
       {/* -- Attachment Modal -- */}
-      <Modal open={attachModal.open} onClose={() => setAttachModal(p => ({ ...p, open: false }))} title="Attachments" size="lg">
+      <Modal open={attachModal.open} onClose={() => { setAttachModal(p => ({ ...p, open: false })); setReplacingAttachId(null); }} title="Attachments" size="lg">
         {loadingAttach ? (
           <div className="text-center py-8 text-gray-400 animate-pulse">Loading...</div>
         ) : (
@@ -2875,15 +2936,84 @@ export default function RequirementsPage() {
               <div className="space-y-2">
                 <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Uploaded Files</p>
                 {attachments.map(att => (
-                  <div key={att.attachment_id} className="flex items-center justify-between p-3 bg-gray-50 rounded-xl">
-                    <div className="flex items-center gap-3">
-                      <span className="text-2xl">ðŸ“Ž</span>
-                      <div>
-                        <p className="text-sm font-medium text-gray-700">{getLovLabel("Attachment Type", att.attachment_type_id)}</p>
-                        <p className="text-xs text-gray-400 truncate max-w-xs">{att.attach_path}</p>
+                  <div key={att.attachment_id} className="space-y-2">
+                    <div className="flex items-center justify-between p-3 bg-gray-50 rounded-xl">
+                      <div className="flex items-center gap-3">
+                        <span className="text-2xl">📎</span>
+                        <div>
+                          <p className="text-sm font-medium text-gray-700">{getLovLabel("Attachment Type", att.attachment_type_id)}</p>
+                          <p className="text-xs text-gray-400 truncate max-w-xs">{att.attach_path}</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button onClick={() => viewAttachment(att)} className="text-xs text-indigo-600 hover:underline">View</button>
+                        <button
+                          onClick={() => setReplacingAttachId(att.attachment_id === replacingAttachId ? null : att.attachment_id)}
+                          className="text-xs text-amber-600 hover:underline"
+                        >
+                          {replacingAttachId === att.attachment_id ? "Cancel" : "Replace"}
+                        </button>
                       </div>
                     </div>
-                    <button onClick={() => viewAttachment(att)} className="text-xs text-indigo-600 hover:underline">View</button>
+                    {replacingAttachId === att.attachment_id && (
+                      <div className="pl-3 space-y-2 pb-2 border-l-2 border-amber-300">
+                        <p className="text-xs text-amber-700 font-medium">Select replacement file — the old file will be marked removed.</p>
+                        <input
+                          key={`replace-${att.attachment_id}-${attachFileKey}`}
+                          type="file"
+                          onChange={e => setAttachFile(e.target.files?.[0] ?? null)}
+                          className="border border-gray-200 rounded-lg px-3 py-2 text-sm w-full text-gray-900"
+                        />
+                        <button
+                          onClick={async () => {
+                            if (!attachFile) { toast("Select a file", "warning"); return; }
+                            setUploadingAttach(true);
+                            try {
+                              const ext = attachFile.name.split(".").pop() ?? "pdf";
+                              const bucket = "master-docs";
+                              const _dnow = new Date();
+                              const _dpad = (n: number) => String(n).padStart(2, "0");
+                              const _dts = `${_dnow.getFullYear()}${_dpad(_dnow.getMonth()+1)}${_dpad(_dnow.getDate())}_${_dpad(_dnow.getHours())}${_dpad(_dnow.getMinutes())}${_dpad(_dnow.getSeconds())}`;
+                              const filePath = `${attachModal.refTable}/${attachModal.refId}/replaced_${_dts}.${ext}`;
+                              const fd = new FormData();
+                              fd.append("file", attachFile);
+                              fd.append("fileName", filePath);
+                              fd.append("bucket", bucket);
+                              const uploadRes = await fetch("/api/files/upload", { method: "POST", body: fd });
+                              const uploadJ = JSON.parse(await decrypt(await uploadRes.text()));
+                              if (!uploadRes.ok || !uploadJ.success) throw new Error(uploadJ.error || "Upload failed");
+                              await gql(M_INSERT_ATTACHMENT, {
+                                object: {
+                                  attachment_type_id: att.attachment_type_id,
+                                  attach_path: filePath,
+                                  attach_url: uploadJ.url,
+                                  ref_table: attachModal.refTable,
+                                  ref_id: attachModal.refId,
+                                  attach_bkt: bucket,
+                                  removed_flag: false,
+                                  created_by: session?.user?.userId ?? null,
+                                },
+                              });
+                              await gql(M_REMOVE_ATTACHMENT, { attachment_id: att.attachment_id });
+                              const refreshed = await gql(Q_ATTACHMENTS, { ref_table: attachModal.refTable, ref_id: attachModal.refId });
+                              setAttachments(refreshed.common_attachment_t ?? []);
+                              setReplacingAttachId(null);
+                              setAttachFile(null);
+                              setAttachFileKey(k => k + 1);
+                              toast("Attachment replaced", "success");
+                            } catch (e) {
+                              toast((e as any).message || "Replace failed", "error");
+                            } finally {
+                              setUploadingAttach(false);
+                            }
+                          }}
+                          disabled={uploadingAttach || !attachFile}
+                          className="w-full py-1.5 bg-amber-600 text-white text-xs font-semibold rounded-lg hover:bg-amber-700 disabled:opacity-50"
+                        >
+                          {uploadingAttach ? "Replacing..." : "Confirm Replace"}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -3033,8 +3163,8 @@ export default function RequirementsPage() {
       {/* -- Ledger Modal -- */}
       <Modal open={ledgerModal} onClose={closeLedgerModal} title={ledgerEditId ? "Edit Ledger Entry" : "Add Ledger Entry"} size="lg">
         <div className="space-y-4">
-          <div className="bg-indigo-50 rounded-xl p-4 space-y-3">
-            <p className="text-xs font-semibold text-indigo-700 uppercase tracking-wide">
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
               {ledgerEditId ? "Party Details" : "Select or Add Party"}
             </p>
             {!ledgerEditId && (
@@ -3057,6 +3187,16 @@ export default function RequirementsPage() {
                 <div className="grid grid-cols-2 gap-3">
                   <FInput label="Start Date" value={ledgerPartyStart} onChange={setLedgerPartyStart} type="date" />
                   <FInput label="End Date" value={ledgerPartyEnd} onChange={setLedgerPartyEnd} type="date" />
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="checkbox"
+                    id="ledger-party-active"
+                    checked={ledgerPartyActiveFlag}
+                    onChange={e => setLedgerPartyActiveFlag(e.target.checked)}
+                    className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <label htmlFor="ledger-party-active" className="text-xs text-gray-600 select-none">Active</label>
                 </div>
               </div>
             )}
@@ -3086,6 +3226,12 @@ export default function RequirementsPage() {
           <p className="text-sm text-gray-600">
             Upload <strong>{directFile?.name}</strong> as <em>{directDocType}</em> for this client?
           </p>
+          <FInput
+            label="Document Name (optional)"
+            value={directDocName}
+            onChange={setDirectDocName}
+            placeholder="e.g. Partnership Agreement 2024"
+          />
           <div className="flex gap-3">
             <button onClick={() => setDirectUploadModal(false)} className="flex-1 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50">Cancel</button>
             <button onClick={saveDirectUpload} disabled={uploadingDirect} className="flex-1 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 disabled:opacity-50">
@@ -3548,17 +3694,18 @@ export default function RequirementsPage() {
               </div>
             ))}
           </div>
-          <FInput
+          <FSelect
             label="Reason for missing document(s)"
-            value={missingDocReason}
-            onChange={setMissingDocReason}
-            placeholder="e.g. Document not yet received from client"
+            value={missingDocReasonId}
+            onChange={v => setMissingDocReasonId(v as number | null)}
+            options={getLov("Reasons")}
+            placeholder="Select a reason"
             required
           />
           <div className="flex gap-3 pt-2">
             <button
               onClick={saveMissingDocWarnings}
-              disabled={savingMissingWarning || !missingDocReason.trim()}
+              disabled={savingMissingWarning || !missingDocReasonId}
               className="w-full py-2 bg-amber-600 text-white text-sm font-semibold rounded-lg hover:bg-amber-700 transition-colors disabled:opacity-50"
             >
               {savingMissingWarning ? "Logging..." : "Log Warning & Continue"}
