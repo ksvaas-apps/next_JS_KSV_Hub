@@ -2292,3 +2292,25 @@ $$;
 -- ORDER BY ff.form_section, ff.display_order;
 
 COMMIT;
+
+SELECT
+   ff.field_reg_id,
+   ft.form_name,
+   ft.form_route,
+   ff.form_section,
+   ff.display_order,
+   ff.field_id,
+   ff.field_name,
+   ff.field_type,
+   ff.is_required,
+   ff.state_variable,
+   COALESCE(ff.db_schema || '.' || ff.table_name || '.' || ff.column_name, '— UI only —') AS db_target,
+   ff.insert_logic,
+   ff.update_logic,
+   ff.validation_notes,
+   ff.dependencies,
+   ff.remarks
+ FROM  sysadmin.form_field_t ff
+ JOIN  sysadmin.form_t        ft ON ft.form_id = ff.form_id
+ --WHERE ft.form_route = '/gst/invoices'
+ ORDER BY ff.form_section, ff.display_order;
