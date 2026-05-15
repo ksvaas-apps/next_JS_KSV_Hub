@@ -351,7 +351,10 @@ export default function PendingDocumentsPage() {
   const finYear = useMemo(() => getFinYear(), []);
 
   const fetchTasks = useCallback(async () => {
-    if (pendingStatusId === null || gstServiceId === null || rmRoleId === null) return;
+    if (pendingStatusId === null || gstServiceId === null || rmRoleId === null) {
+      if (!lovLoading) setError("Required LOV values not found (Task Status / Services / Role). Please check LOV configuration.");
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -368,7 +371,7 @@ export default function PendingDocumentsPage() {
     } finally {
       setLoading(false);
     }
-  }, [period, finYear, pendingStatusId, gstServiceId, rmRoleId]);
+  }, [period, finYear, pendingStatusId, gstServiceId, rmRoleId, lovLoading]);
 
   useEffect(() => {
     if (sessionStatus === "authenticated") fetchTasks();
@@ -814,10 +817,10 @@ export default function PendingDocumentsPage() {
 
         {/* ── Table ───────────────────────────────────────────────────────── */}
         <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
-          {loading && !displayTasks.length ? (
+          {(lovLoading || loading) && !displayTasks.length ? (
             <div className="flex items-center justify-center py-16">
               <SmallSpinner />
-              <span className="ml-3 text-sm text-slate-500">Loading tasks…</span>
+              <span className="ml-3 text-sm text-slate-500">{lovLoading ? "Initialising…" : "Loading tasks…"}</span>
             </div>
           ) : displayTasks.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 gap-2">

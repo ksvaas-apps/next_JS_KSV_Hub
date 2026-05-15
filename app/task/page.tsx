@@ -2,8 +2,8 @@
 "use client";
 
 
-import { useState, useEffect, useRef, useMemo, useCallback } from "react";
-import { useRouter } from "next/navigation";
+import { useState, useEffect, useRef, useMemo, useCallback, Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { decrypt } from "@/app/lib/crypto";
@@ -163,9 +163,10 @@ function resolveRegTypId(
 }
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
-export default function TaskPage() {
+function TaskPage() {
   const { data: session } = useSession();
   const router = useRouter();
+  const searchParams = useSearchParams();
 
   // LOV data
   const { data: lovData } = useLOV(["Task Status", "Services", "Attachment Type", "Group"]);
@@ -344,6 +345,25 @@ export default function TaskPage() {
   }, [filterGroup, filterClient, filterStatus, filterAssignedTo, searchText, viewMode]);
 
   useEffect(() => { fetchTasks(); }, [fetchTasks]);
+
+  // ── Auto-open task from URL ?id= param ──────────────────────────────────────
+  useEffect(() => {
+    const idParam = searchParams?.get("id");
+    if (!idParam) return;
+    const taskId = parseInt(idParam);
+    if (isNaN(taskId)) return;
+    // Wait until tasks are loaded, then open the matching one
+    const match = tasks.find((t: any) => t.task_id === taskId);
+    if (match) {
+      openTaskDetail(match);
+    } else if (!tasksLoading) {
+      // Task not in current list — fetch it directly
+      gql(`query($id: Int!) { task_task_t(where: {task_id: {_eq: $id}}) { task_id subject status_id service_id assigned_to_id reviewer_id target_date fin_year period parent_task_id client_id client_t { legal_name group_id } } }`, { id: taskId })
+        .then((d: any) => { const t = d?.task_task_t?.[0]; if (t) openTaskDetail(t); })
+        .catch(console.error);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, tasks, tasksLoading]);
 
   // ── Fetch clients for a group ────────────────────────────────────────────────
   const fetchClients = useCallback(async (groupId: string, setter: (c: any[]) => void) => {
@@ -1638,5 +1658,13 @@ export default function TaskPage() {
         © {new Date().getFullYear()} KSV Associates. All Rights Reserved.
       </footer>
     </div>
+  );
+}
+
+export default function TaskPageWrapper() {
+  return (
+    <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600" /></div>}>
+      <TaskPage />
+    </Suspense>
   );
 }

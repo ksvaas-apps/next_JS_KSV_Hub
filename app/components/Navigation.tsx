@@ -57,6 +57,8 @@ const navigationItems: NavItem[] = [
       { label: 'Stmt Validation', href: '/finance/stmt-validation' },
       { label: 'Loan Repayment Error Mgmt', href: '/finance/rpmt-errors' },
       { label: 'Loan Repayment Validation', href: '/finance/rpmt-validation' },
+      { label: 'Processing Status', href: '/finance/processing-status' },
+      { label: 'Billing & Fees', href: '/finance/billing' },
     ],
   },
   {
@@ -69,12 +71,17 @@ const navigationItems: NavItem[] = [
       { label: 'Reconciliation', href: '/gst/reconciliation' },
       { label: 'Credit Ledger', href: '/gst/credit-ledger' },
       { label: 'Pending Documents', href: '/gst/pending-documents' },
+      { label: 'Filing Tracker', href: '/gst/filing-tracker' },
     ],
   },
   {
     label: 'Task',
     href: '/task',
     icon: '✓',
+    children: [
+      { label: 'Task Management', href: '/task' },
+      { label: 'Deadlines', href: '/task/deadlines' },
+    ],
   },
   {
     label: 'Client',
@@ -84,6 +91,8 @@ const navigationItems: NavItem[] = [
       { label: 'Client Management', href: '/client/client-management' },
       { label: 'Client Assignment', href: '/client/client-assignment' },
       { label: 'Requirements', href: '/client/requirements' },
+      { label: 'Communication Log', href: '/client/communication-log' },
+      { label: 'Document Checklist', href: '/client/document-checklist' },
     ],
   },
   {
@@ -92,6 +101,7 @@ const navigationItems: NavItem[] = [
     icon: '👤',
     children: [
       { label: 'Employee Profile', href: '/hr/employee-profile' },
+      { label: 'Attendance & Leave', href: '/hr/attendance' },
     ],
   },
   {
@@ -99,12 +109,17 @@ const navigationItems: NavItem[] = [
     href: '/admin',
     icon: '⚙️',
     children: [
+      { label: 'Admin Dashboard', href: '/admin/dashboard' },
       { label: 'Signup Approvals', href: '/admin/signup-approvals' },
       { label: 'Employee Deactivation', href: '/admin/employee-deactivation' },
       { label: 'Role Assignment', href: '/admin/role-assignment' },
       { label: 'Form Access', href: '/admin/form-access' },
       { label: 'LOV Management', href: '/admin/lov-management' },
       { label: 'View Report', href: '/admin/view-report' },
+      { label: 'Permission Matrix', href: '/admin/permission-matrix' },
+      { label: 'Audit Log', href: '/admin/audit-log' },
+      { label: 'Workload Report', href: '/admin/workload' },
+      { label: 'Proc Audit Config', href: '/admin/proc-audit-config' },
     ],
   },
   {

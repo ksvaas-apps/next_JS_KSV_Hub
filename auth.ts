@@ -60,12 +60,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   ],
 
   callbacks: {
-    // ── Validate user exists in sysadmin.user_t before allowing sign-in ─────
+    // ── Validate user exists and is active in sysadmin.user_t ───────────────
     async signIn({ user }) {
       if (!user.email) return false;
       try {
         const result = await cbPool.query(
-          `SELECT user_id FROM sysadmin.user_t WHERE LOWER(user_name) = LOWER($1)`,
+          `SELECT user_id FROM sysadmin.user_t
+           WHERE LOWER(user_name) = LOWER($1)
+             AND active_flag = true
+             AND (end_date IS NULL OR end_date >= CURRENT_DATE)`,
           [user.email]
         );
         if (result.rows.length === 0) {

@@ -51,6 +51,7 @@ export default function EmployeeDeactivationPage() {
   const [userRecords, setUserRecords] = useState<UserRecord[]>([]);
   const [roleMapRecords, setRoleMapRecords] = useState<RoleMapRecord[]>([]);
   const [detailsLoading, setDetailsLoading] = useState(false);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
 
   // Deactivation form
   const [endDate, setEndDate] = useState("");
@@ -109,13 +110,15 @@ export default function EmployeeDeactivationPage() {
   const fetchEmployeeDetails = async (empId: number) => {
     try {
       setDetailsLoading(true);
+      setDetailsError(null);
       setSelectedEmployee(null);
       setUserRecords([]);
       setRoleMapRecords([]);
       setEndDate("");
       setMsLoginDeactivated(false);
 
-      const query = `
+      // ── Query 1: employee + role map + LOV (no sysadmin tables) ─────────────
+      const mainQuery = `
         query GetEmployeeDetails($empId: Int!) {
           hr_employee_t_by_pk(employee_id: $empId) {
             employee_id
@@ -129,13 +132,6 @@ export default function EmployeeDeactivationPage() {
             ct_email
             pan
             emp_number
-          }
-          sysadmin_user_t(where: {employee_id: {_eq: $empId}, active_flag: {_eq: true}}) {
-            user_id
-            user_name
-            start_date
-            end_date
-            active_flag
           }
           hr_emp_role_map_t(where: {emp_id: {_eq: $empId}, active_flag: {_eq: true}}) {
             role_map_id
@@ -151,14 +147,13 @@ export default function EmployeeDeactivationPage() {
         }
       `;
 
-      const result = await gql(query, { empId });
+      const result = await gql(mainQuery, { empId });
 
-      if (result?.hr_employee_t_by_pk) {
-        setSelectedEmployee(result.hr_employee_t_by_pk);
-      } else {
-        alert("Could not load employee details.");
+      if (!result?.hr_employee_t_by_pk) {
+        setDetailsError("Could not load employee details.");
+        return;
       }
-      setUserRecords(result?.sysadmin_user_t || []);
+      setSelectedEmployee(result.hr_employee_t_by_pk);
       const roleLov: any[] = result?.common_lov_t || [];
       setRoleMapRecords(
         (result?.hr_emp_role_map_t || []).map((r: any) => ({
@@ -166,9 +161,30 @@ export default function EmployeeDeactivationPage() {
           role_name: roleLov.find((l) => l.lov_id === r.role_id)?.value ?? `Role ID ${r.role_id}`,
         }))
       );
+
+      // ── Query 2: sysadmin user account (separate — requires admin Hasura role) ──
+      try {
+        const userQuery = `
+          query GetEmployeeUsers($empId: Int!) {
+            sysadmin_user_t(where: {employee_id: {_eq: $empId}, active_flag: {_eq: true}}) {
+              user_id
+              user_name
+              start_date
+              end_date
+              active_flag
+            }
+          }
+        `;
+        const userResult = await gql(userQuery, { empId });
+        setUserRecords(userResult?.sysadmin_user_t || []);
+      } catch (userErr) {
+        // Non-blocking: user account info is informational only.
+        // If the Hasura role doesn't have access to sysadmin_user_t, ignore.
+        console.warn("Could not load user account records:", userErr);
+      }
     } catch (err) {
       console.error("Failed to fetch employee details:", err);
-      alert("Error loading employee details.");
+      setDetailsError("Error loading employee details. Please try again.");
     } finally {
       setDetailsLoading(false);
     }
@@ -357,9 +373,18 @@ export default function EmployeeDeactivationPage() {
 
           {/* Deactivation Detail Panel */}
           <div className="lg:col-span-2 space-y-6">
-            {!selectedEmployee && !detailsLoading && (
+            {!selectedEmployee && !detailsLoading && !detailsError && (
               <div className="bg-white rounded-2xl shadow-lg p-10 border border-gray-100 flex items-center justify-center min-h-[300px]">
                 <p className="text-gray-400 text-sm">Select an employee to begin deactivation.</p>
+              </div>
+            )}
+
+            {!selectedEmployee && !detailsLoading && detailsError && (
+              <div className="bg-white rounded-2xl shadow-lg p-10 border border-red-100 flex items-center justify-center min-h-[300px]">
+                <div className="text-center">
+                  <p className="text-red-600 text-sm font-semibold">{detailsError}</p>
+                  <p className="text-gray-400 text-xs mt-1">Please select the employee again to retry.</p>
+                </div>
               </div>
             )}
 
