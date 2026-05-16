@@ -170,8 +170,8 @@ export default function CommunicationLogPage() {
           <div className="max-w-sm">
             <SearchSelect
               options={clients}
-              value={selectedClient}
-              onChange={(v) => setSelectedClient(v as number | null)}
+              value={selectedClient != null ? String(selectedClient) : ""}
+              onChange={(v) => setSelectedClient(v ? Number(v) : null)}
               placeholder="Choose a client…"
             />
           </div>
