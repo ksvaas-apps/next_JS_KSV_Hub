@@ -55,12 +55,16 @@ function getRegNoRule(typeLabel: string): { placeholder: string; hint: string; p
 async function checkDuplicateFileHash(
   file: File,
   refTable: string,
+  useSimple = false,
 ): Promise<{ ok: boolean; err?: string; hash: string | null }> {
   try {
     const fd = new FormData();
     fd.append("file", file);
-    fd.append("ref_table", refTable);
-    const res = await fetch("/api/client/check-attachment-hash-with-ref", { method: "POST", body: fd });
+    const apiUrl = useSimple
+      ? "/api/client/check-attachment-hash"
+      : "/api/client/check-attachment-hash-with-ref";
+    if (!useSimple) fd.append("ref_table", refTable);
+    const res = await fetch(apiUrl, { method: "POST", body: fd });
     const raw = await res.text();
     const data = JSON.parse(await decrypt(raw)) as {
       status?: boolean;
@@ -193,13 +197,15 @@ function nameMatchesMask(entered: string, masked: string): boolean {
 }
 
 // Returns the logical type ("Photo" | "PAN" | "Aadhar" | "AddressProof" | "Document")
-// Primary: parse the filename from attach_path (files are saved as {type}.{ext} by the upload API)
+// Primary: parse the filename from attach_path (files are saved as {type}_{YYYYMMDD}_{HHmmss}.{ext} by the upload API)
 // Fallback: fk_key_per_doc_typ relationship value if relationship is configured in Hasura
 function kpAttType(att: KpAttachment): string {
   if (att.attach_path) {
     const filename = att.attach_path.split('/').pop() ?? '';
     const base = filename.split('.')[0];
-    if (base) return base;
+    // Strip the timestamp suffix _YYYYMMDD_HHmmss to recover the original attachment_type
+    const typePrefix = base.replace(/_\d{8}_\d{6}$/, '');
+    if (typePrefix) return typePrefix;
   }
   return att.fk_key_per_doc_typ?.value ?? "Document";
 }
@@ -1124,6 +1130,23 @@ export default function ClientManagementPage() {
       if (!kpSameAdrs && !kpAddrProofFile) fileErrs.push("Address Proof file is required (or enable \"Address as per Aadhaar\")");
       if (fileErrs.length > 0) { setKpSaveErr(fileErrs.join("; ")); return; }
     }
+
+    // Block save if any uploaded file is a duplicate or check is still in progress
+    const _kpFileCheckList: [File | null, FileCheckState, string][] = [
+      [kpPhotoFile,      kpPhotoCheck,   "Photo"],
+      [kpPanDocFile,     kpPanCheck,     "PAN document"],
+      [kpAadhaarDocFile, kpAadhaarCheck, "Aadhaar document"],
+      [kpAddrProofFile,  kpAddrCheck,    "Address Proof"],
+    ];
+    for (const [_f, _chk, _lbl] of _kpFileCheckList) {
+      if (!_f) continue;
+      if (_chk === 'checking') { setKpSaveErr(`${_lbl}: Duplicate check in progress — please wait.`); return; }
+      if (typeof _chk === 'object' && _chk !== null && !_chk.ok) {
+        setKpSaveErr(_chk.err ?? `${_lbl}: Duplicate file detected. Please select a different file.`);
+        return;
+      }
+    }
+
     setKpSaving(true); setKpSaveErr(null); setKpUploadMsg("");
     try {
       // ── Shared personal data (kp_master_t) ─────────────────────────────────
@@ -1297,6 +1320,61 @@ export default function ClientManagementPage() {
       }
 
       await loadKeyPersons(clientId);
+
+      // ── Auto-add PAN registration for Individual clients ──────────────────
+      if (isIndividual) {
+        const autoRegNow = nowTimestamp();
+        const autoRegDate = new Date().toISOString().split('T')[0];
+        const cleanPanReg = String(masterObj.pan ?? "").trim().toUpperCase();
+        const panLov = lovRegType.find(x => x.label?.toLowerCase().includes("pan"));
+        if (cleanPanReg && panLov) {
+          const existing = await gql(`
+            query($cid: Int!, $lovId: Int!, $regNo: String!) {
+              party_reg_typ_t(where: { client_id: { _eq: $cid }, reg_type_lov_id: { _eq: $lovId }, reg_no: { _ilike: $regNo } }, limit: 1) { reg_typ_id }
+            }
+          `, { cid: clientId, lovId: parseInt(panLov.value), regNo: cleanPanReg });
+          if (!(existing.party_reg_typ_t ?? []).length) {
+            const panRegResult = await gql(`
+              mutation($objects: [party_reg_typ_t_insert_input!]!) {
+                insert_party_reg_typ_t(objects: $objects) { returning { reg_typ_id } }
+              }
+            `, { objects: [{ client_id: clientId, reg_type_lov_id: parseInt(panLov.value), reg_no: cleanPanReg, reg_date: autoRegDate, active_flag: true, created_by: userId, creation_date: autoRegNow, last_updated_by: userId, last_updated_date: autoRegNow }] }).catch(() => null);
+            // Link the KP PAN attachment to the new PAN registration.
+            // The file was already uploaded to kp_master_t above (uploadKpFile),
+            // so we always copy the existing attachment record — no second upload.
+            const newPanRegId: number | null = panRegResult?.insert_party_reg_typ_t?.returning?.[0]?.reg_typ_id ?? null;
+            if (newPanRegId) {
+              // Try local state first (faster), then fall back to a DB query
+              let panAtt: { attach_bkt: string; attach_path: string; attach_url?: string; attachment_type_id?: number | null } | null =
+                (kpExistingAttachments.find(a => kpAttType(a) === "PAN") as typeof panAtt) ?? null;
+              if (!panAtt) {
+                const attData = await gql(`
+                  query($mid: Int!) {
+                    common_attachment_t(
+                      where: { ref_table: { _eq: "kp_master_t" }, ref_id: { _eq: $mid } }
+                      order_by: { attachment_id: desc }
+                    ) { attachment_id attach_bkt attach_path attach_url attachment_type_id }
+                  }
+                `, { mid: resolvedMasterId }).catch(() => null);
+                const atts: any[] = attData?.common_attachment_t ?? [];
+                panAtt = atts.find((a: any) => {
+                  const fn = (a.attach_path ?? '').split('/').pop() ?? '';
+                  return fn.split('.')[0].replace(/_\d{8}_\d{6}$/, '') === "PAN";
+                }) ?? null;
+              }
+              if (panAtt) {
+                await gql(`
+                  mutation($obj: common_attachment_t_insert_input!) {
+                    insert_common_attachment_t(objects: [$obj]) { returning { attachment_id } }
+                  }
+                `, { obj: { ref_table: "reg_typ_t", ref_id: newPanRegId, attach_bkt: panAtt.attach_bkt, attach_path: panAtt.attach_path, attach_url: panAtt.attach_url ?? null, attachment_type_id: panAtt.attachment_type_id ?? null, added_by: userId, added_at: autoRegNow } }).catch(() => {});
+              }
+            }
+          }
+        }
+        await loadRegistrations(clientId);
+      }
+
       setKpDialog(false);
       setKpMissingFields([]); setKpForceFullForm(false);
       setKpSaved(true);
@@ -2002,10 +2080,11 @@ export default function ClientManagementPage() {
     file: File | null,
     refTable: string,
     setter: (s: FileCheckState) => void,
+    useSimple = false,
   ) => {
     if (!file) { setter(null); return; }
     setter('checking');
-    const result = await checkDuplicateFileHash(file, refTable);
+    const result = await checkDuplicateFileHash(file, refTable, useSimple);
     setter(result);
   };
 
@@ -3557,7 +3636,7 @@ export default function ClientManagementPage() {
             </FField>
             <FField label={editingRegId ? "Replace Proof" : "Proof Document *"} span={2}>
                 <input type="file" accept=".pdf,.jpg,.jpeg,.png"
-                  onChange={e => { const f = e.target.files?.[0] ?? null; setRegProofFile(f); runFileCheck(f, "reg_typ_t", setRegFileCheck); }}
+                  onChange={e => { const f = e.target.files?.[0] ?? null; setRegProofFile(f); runFileCheck(f, "reg_typ_t", setRegFileCheck, true); }}
                   className="w-full text-xs text-slate-800 file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold
                     file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer" />
                 {regFileCheck === 'checking' && (
@@ -3643,7 +3722,7 @@ export default function ClientManagementPage() {
             </FField>
             <FField label={editingNoticeId ? "Replace Document" : "Attach Document"} span={2}>
               <input type="file" accept=".pdf,.jpg,.jpeg,.png"
-                onChange={e => { const f = e.target.files?.[0] ?? null; setNoticeFile(f); runFileCheck(f, "notice_t", setNoticeFileCheck); }}
+                onChange={e => { const f = e.target.files?.[0] ?? null; setNoticeFile(f); runFileCheck(f, "notice_t", setNoticeFileCheck, true); }}
                 className="w-full text-xs text-slate-800 file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold
                   file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer" />
               {noticeFileCheck === 'checking' && (
@@ -4144,7 +4223,7 @@ export default function ClientManagementPage() {
                             <div className="mt-2">
                               <KpFileInput label="Upload Aadhaar" hint="Scanned copy of Aadhaar"
                                 file={kpAadhaarDocFile} checkState={kpAadhaarCheck}
-                                onChange={f => { setKpAadhaarDocFile(f); runFileCheck(f, "kp_master_t", setKpAadhaarCheck); }} />
+                                onChange={f => { setKpAadhaarDocFile(f); runFileCheck(f, "kp_master_t", setKpAadhaarCheck, true); }} />
                             </div>
                             {(() => {
                               const att = kpExistingAttachments.find(a => kpAttType(a) === "Aadhar");
@@ -4182,7 +4261,7 @@ export default function ClientManagementPage() {
                                 const fl = e.target.files?.[0] ?? null;
                                 setKpPhotoFile(fl);
                                 setKpPhotoPreview(fl ? URL.createObjectURL(fl) : "");
-                                runFileCheck(fl, "kp_master_t", setKpPhotoCheck);
+                                runFileCheck(fl, "kp_master_t", setKpPhotoCheck, true);
                               }} />
                           </label>
                           {kpPhotoFile && (
@@ -4238,7 +4317,7 @@ export default function ClientManagementPage() {
                           <div className="flex flex-col justify-end gap-1">
                             <KpFileInput label="Upload PAN copy" hint="Scanned PAN card"
                               file={kpPanDocFile} checkState={kpPanCheck}
-                              onChange={f => { setKpPanDocFile(f); runFileCheck(f, "kp_master_t", setKpPanCheck); }} />
+                              onChange={f => { setKpPanDocFile(f); runFileCheck(f, "kp_master_t", setKpPanCheck, true); }} />
                             {(() => {
                               const att = kpExistingAttachments.find(a => kpAttType(a) === "PAN");
                               if (!att) return null;
