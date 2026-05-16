@@ -89,7 +89,7 @@ export default function AuditLogPage() {
         objName: objFilter ? `%${objFilter}%` : "%",
       };
       if (userFilter) vars.userId = userFilter;
-      const d = await gql(Q_LOGS, vars, "/admin/audit-log");
+      const d = await gql(Q_LOGS, vars);
       setLogs(d.sysadmin_hasura_obj_exe_t ?? []);
       setTotal(d.sysadmin_hasura_obj_exe_t_aggregate?.aggregate?.count ?? 0);
     } catch (e: unknown) {
