@@ -162,6 +162,7 @@ export default function ClientAssignmentPage() {
   const [assignGst, setAssignGst] = useState("");
   const [assignIt, setAssignIt] = useState("");
   const [complexVal, setComplexVal] = useState("");
+  const [preloaded, setPreloaded] = useState(false); // true when form is populated from a table row
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -377,6 +378,7 @@ export default function ClientAssignmentPage() {
       setAssignIt("");
       setComplexVal("");
       setEditingId(null);
+      setPreloaded(false);
 
       await Promise.all([loadClients(), loadAssigned()]);
     } catch (err: unknown) {
@@ -399,6 +401,7 @@ export default function ClientAssignmentPage() {
     setComplexVal(row.complexity_id ? String(row.complexity_id) : "");
     setFormError(null);
     setEditingId(row.allocation_id);
+    setPreloaded(true);
 
     formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -413,6 +416,7 @@ export default function ClientAssignmentPage() {
     setComplexVal("");
     setFormError(null);
     setEditingId(null);
+    setPreloaded(true);
     formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
@@ -458,13 +462,23 @@ export default function ClientAssignmentPage() {
                     : "Select clients by group and assign them to an employee for a service."}
                 </p>
               </div>
-              {editingId && (
-                <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-700 border border-indigo-200">
-                  {groupOptions.find((g) => String(g.value) === group)?.label ?? ""}
-                  {selectedClient && (
-                    <> &rsaquo; {clientOptions.find((c) => String(c.value) === selectedClient)?.label ?? ""}</>
-                  )}
-                </span>
+              {preloaded && (
+                <div className="flex flex-col items-end gap-0.5">
+                  <span className="text-[10px] font-medium text-gray-400 uppercase tracking-wide">{editingId ? "Editing" : "Assigning"}</span>
+                  <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-50 border border-indigo-200">
+                    <span className="text-xs font-semibold text-indigo-700">
+                      {groupOptions.find((g) => String(g.value) === group)?.label ?? ""}
+                    </span>
+                    {selectedClient && (
+                      <>
+                        <svg className="h-3 w-3 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" /></svg>
+                        <span className="text-xs font-semibold text-indigo-900">
+                          {clientOptions.find((c) => String(c.value) === selectedClient)?.label ?? ""}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
               )}
             </div>
           </div>
@@ -472,23 +486,27 @@ export default function ClientAssignmentPage() {
           <form onSubmit={handleSubmit} className="px-6 py-5 space-y-5">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
               {/* Group */}
-              <LabelledSearchSelect
-                label="Group"
-                value={group}
-                onChange={(v) => { setGroup(v); setSelectedClient(""); }}
-                options={groupOptions}
-                placeholder="— Select group —"
-              />
+              {!preloaded && (
+                <LabelledSearchSelect
+                  label="Group"
+                  value={group}
+                  onChange={(v) => { setGroup(v); setSelectedClient(""); }}
+                  options={groupOptions}
+                  placeholder="— Select group —"
+                />
+              )}
 
               {/* Client single select */}
-              <LabelledSearchSelect
-                label="Client"
-                value={selectedClient}
-                onChange={handleClientChange}
-                options={clientOptions}
-                placeholder={!group ? "Select a group first" : "— All clients in group —"}
-                disabled={!group}
-              />
+              {!preloaded && (
+                <LabelledSearchSelect
+                  label="Client"
+                  value={selectedClient}
+                  onChange={handleClientChange}
+                  options={clientOptions}
+                  placeholder={!group ? "Select a group first" : "— All clients in group —"}
+                  disabled={!group}
+                />
+              )}
 
               {/* Service — restrict to IT-only when client has no GST registration */}
               <div className="flex flex-col gap-1.5">
@@ -562,7 +580,7 @@ export default function ClientAssignmentPage() {
                 type="button"
                 disabled={submitting}
                 onClick={() => {
-                  setGroup(""); setSelectedClient(""); setService(""); setAssignGst(""); setAssignIt(""); setComplexVal(""); setFormError(null); setEditingId(null);
+                  setGroup(""); setSelectedClient(""); setService(""); setAssignGst(""); setAssignIt(""); setComplexVal(""); setFormError(null); setEditingId(null); setPreloaded(false);
                 }}
                 className="px-4 py-2 text-sm rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 disabled:opacity-40 transition-colors"
               >
