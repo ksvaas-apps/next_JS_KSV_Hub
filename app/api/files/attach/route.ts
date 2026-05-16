@@ -128,41 +128,46 @@ export async function POST(request: NextRequest) {
     const body = Buffer.from(await file.arrayBuffer());
 
     // ── Step 3: Hash + duplicate check via Python API ───────────────────────
-    if (!PY_API_URL) {
-      console.error('[Attach] PY_API_URL is not set in environment');
-      return encRes({ success: false, error: 'Server configuration error: PY_API_URL is not configured.' }, 500);
+    // If the caller already ran a ref-scoped hash check and supplied doc_hash,
+    // skip the global Python duplicate check (the encrypted meta prevents tampering).
+    let effectiveHash: string | null = doc_hash;
+    if (!doc_hash) {
+      if (!PY_API_URL) {
+        console.error('[Attach] PY_API_URL is not set in environment');
+        return encRes({ success: false, error: 'Server configuration error: PY_API_URL is not configured.' }, 500);
+      }
+      const pyFd = new FormData();
+      pyFd.append('file', new Blob([body], { type: file.type }), file.name);
+      const pyUrl = `${PY_API_URL.replace(/\/$/, '')}/api/check-attachment-upload-hash`;
+      let pyRes: Response;
+      try {
+        pyRes = await fetch(pyUrl, {
+          method: 'POST',
+          headers: { Authorization: buildAuthHeader() },
+          body: pyFd,
+        });
+      } catch (fetchErr) {
+        console.error('[Attach] Network error reaching Python API:', fetchErr);
+        return encRes({ success: false, error: 'Could not connect to the duplicate-check service. Please try again.' }, 503);
+      }
+      if (!pyRes.ok) {
+        const pyBody = await pyRes.text().catch(() => '');
+        console.error(`[Attach] Hash check failed: HTTP ${pyRes.status} — URL: ${pyUrl} — Response: ${pyBody}`);
+        return encRes({ success: false, error: `Duplicate-check service error (HTTP ${pyRes.status}). Please try again.` }, 503);
+      }
+      const pyData = await pyRes.json() as {
+        status: boolean;
+        message?: string;
+        sha256_hash?: string;
+        attachments?: { attachment_id: number; ref_table?: string; ref_id?: number }[];
+      };
+      if (pyData.status === false) {
+        const first = pyData.attachments?.[0];
+        const detail = first ? ` (Attachment #${first.attachment_id}, record: ${first.ref_table} #${first.ref_id})` : '';
+        return encRes({ success: false, error: `${pyData.message ?? 'Duplicate file'}${detail}` }, 409);
+      }
+      effectiveHash = pyData.sha256_hash ?? null;
     }
-    const pyFd = new FormData();
-    pyFd.append('file', new Blob([body], { type: file.type }), file.name);
-    const pyUrl = `${PY_API_URL.replace(/\/$/, '')}/api/check-attachment-upload-hash`;
-    let pyRes: Response;
-    try {
-      pyRes = await fetch(pyUrl, {
-        method: 'POST',
-        headers: { Authorization: buildAuthHeader() },
-        body: pyFd,
-      });
-    } catch (fetchErr) {
-      console.error('[Attach] Network error reaching Python API:', fetchErr);
-      return encRes({ success: false, error: 'Could not connect to the duplicate-check service. Please try again.' }, 503);
-    }
-    if (!pyRes.ok) {
-      const pyBody = await pyRes.text().catch(() => '');
-      console.error(`[Attach] Hash check failed: HTTP ${pyRes.status} — URL: ${pyUrl} — Response: ${pyBody}`);
-      return encRes({ success: false, error: `Duplicate-check service error (HTTP ${pyRes.status}). Please try again.` }, 503);
-    }
-    const pyData = await pyRes.json() as {
-      status: boolean;
-      message?: string;
-      sha256_hash?: string;
-      attachments?: { attachment_id: number; ref_table?: string; ref_id?: number }[];
-    };
-    if (pyData.status === false) {
-      const first = pyData.attachments?.[0];
-      const detail = first ? ` (Attachment #${first.attachment_id}, record: ${first.ref_table} #${first.ref_id})` : '';
-      return encRes({ success: false, error: `${pyData.message ?? 'Duplicate file'}${detail}` }, 409);
-    }
-    const effectiveHash = pyData.sha256_hash ?? null;
 
     // ── Step 4: Resolve attachment_type_id from LOV (direct Hasura GQL) ────
     const gqlUrl     = process.env.GQL_URL!;
