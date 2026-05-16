@@ -72,7 +72,7 @@ export default function AuditLogPage() {
 
   useEffect(() => {
     if (sessionStatus !== "authenticated") return;
-    gql(Q_USERS, {}, "/admin/audit-log")
+    gql(Q_USERS, {})
       .then((d: { sysadmin_user_t: { user_id: number; user_name: string }[] }) =>
         setUsers(d.sysadmin_user_t)
       )
