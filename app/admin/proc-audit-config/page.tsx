@@ -336,8 +336,7 @@ export default function ProcAuditConfigPage() {
               created_by: userId ?? -1,
               created_date: nowTimestamp(),
             },
-          },
-          "/admin/proc-audit-config"
+          }
         ) as { insert_sysadmin_proc_audit_field_config_t_one: FieldConfig };
         const saved = res.insert_sysadmin_proc_audit_field_config_t_one;
         setConfigs((prev) => prev.map((c) => (c.field_config_id === tempId ? saved : c)));
@@ -360,8 +359,7 @@ export default function ProcAuditConfigPage() {
     try {
       await gql(
         M_UPDATE_CONFIG,
-        { id: configId, set: { display_label: draft, last_updated_by: userId ?? -1, last_updated_date: nowTimestamp() } },
-        "/admin/proc-audit-config"
+        { id: configId, set: { display_label: draft, last_updated_by: userId ?? -1, last_updated_date: nowTimestamp() } }
       );
       setConfigs((prev) => prev.map((c) => (c.field_config_id === configId ? { ...c, display_label: draft } : c)));
     } catch {
@@ -381,8 +379,7 @@ export default function ProcAuditConfigPage() {
     try {
       await gql(
         M_UPDATE_CONFIG,
-        { id: configId, set: { sort_order: draft, last_updated_by: userId ?? -1, last_updated_date: nowTimestamp() } },
-        "/admin/proc-audit-config"
+        { id: configId, set: { sort_order: draft, last_updated_by: userId ?? -1, last_updated_date: nowTimestamp() } }
       );
       setConfigs((prev) => prev.map((c) => (c.field_config_id === configId ? { ...c, sort_order: draft } : c)));
     } catch {
@@ -400,8 +397,7 @@ export default function ProcAuditConfigPage() {
     try {
       await gql(
         M_UPDATE_CONFIG,
-        { id: config.field_config_id, set: { active_flag: newVal, last_updated_by: userId ?? -1, last_updated_date: nowTimestamp() } },
-        "/admin/proc-audit-config"
+        { id: config.field_config_id, set: { active_flag: newVal, last_updated_by: userId ?? -1, last_updated_date: nowTimestamp() } }
       );
     } catch {
       setConfigs((prev) => prev.map((c) => (c.field_config_id === config.field_config_id ? { ...c, active_flag: !newVal } : c)));
