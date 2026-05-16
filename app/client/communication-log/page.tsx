@@ -289,7 +289,7 @@ export default function CommunicationLogPage() {
                             </span>
                           </td>
                         </tr>
-                      ))}}
+                      ))}
                     </tbody>
                   </table>
                 )}
