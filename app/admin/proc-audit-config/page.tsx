@@ -189,12 +189,12 @@ export default function ProcAuditConfigPage() {
   const loadAll = useCallback(() => {
     if (sessionStatus !== "authenticated") return;
     setLoading(true);
-    const formsReq = gql(Q_FORMS, {}, "/admin/proc-audit-config")
+    const formsReq = gql(Q_FORMS, {})
       .then((fd: { sysadmin_form_t: AppForm[] }) => setForms(fd.sysadmin_form_t ?? []))
       .catch((e: unknown) =>
         setBanner({ type: "error", msg: `Failed to load forms: ${e instanceof Error ? e.message : String(e)}` })
       );
-    const configsReq = gql(Q_ALL_CONFIGS, {}, "/admin/proc-audit-config")
+    const configsReq = gql(Q_ALL_CONFIGS, {})
       .then((cd: { sysadmin_proc_audit_field_config_t: FieldConfig[] }) =>
         setConfigs(cd.sysadmin_proc_audit_field_config_t ?? [])
       )
@@ -273,7 +273,7 @@ export default function ProcAuditConfigPage() {
     setOrderDrafts(new Map());
     setBanner(null);
     setLoadingFormFields(true);
-    gql(Q_FORM_FIELDS, { formId }, "/admin/proc-audit-config")
+    gql(Q_FORM_FIELDS, { formId })
       .then((d: { sysadmin_form_field_t: FormField[] }) => setFormFields(d.sysadmin_form_field_t ?? []))
       .catch((e: unknown) => {
         setFormFields([]);
@@ -305,7 +305,7 @@ export default function ProcAuditConfigPage() {
       // Uncheck → DELETE
       setConfigs((prev) => prev.filter((c) => c.field_config_id !== existing.field_config_id));
       try {
-        await gql(M_DELETE_CONFIG, { id: existing.field_config_id }, "/admin/proc-audit-config");
+        await gql(M_DELETE_CONFIG, { id: existing.field_config_id });
       } catch {
         setConfigs((prev) => [...prev, existing]);
         setBanner({ type: "error", msg: "Failed to remove field from tracking." });

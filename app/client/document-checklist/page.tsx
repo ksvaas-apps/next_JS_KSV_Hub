@@ -93,7 +93,7 @@ export default function DocumentChecklistPage() {
 
   useEffect(() => {
     if (sessionStatus !== "authenticated") return;
-    gql(Q_CLIENTS, {}, "/client/document-checklist")
+    gql(Q_CLIENTS, {})
       .then((d: { party_client_t: { client_id: number; trade_name: string }[] }) =>
         setClients(d.party_client_t.map((c) => ({ label: c.trade_name, value: c.client_id })))
       )
@@ -105,7 +105,7 @@ export default function DocumentChecklistPage() {
     setLoading(true);
     setError(null);
     try {
-      const d = await gql(Q_CLIENT_DOCS, { clientId: selectedClient }, "/client/document-checklist");
+      const d = await gql(Q_CLIENT_DOCS, { clientId: selectedClient });
       setClientDetail(d.party_client_t_by_pk ?? null);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Failed to load client documents");

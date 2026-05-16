@@ -109,12 +109,12 @@ export default function BillingFeePage() {
 
   useEffect(() => {
     if (sessionStatus !== "authenticated") return;
-    gql(Q_CLIENTS, {}, "/finance/billing")
+    gql(Q_CLIENTS, {})
       .then((d: { party_client_t: { client_id: number; trade_name: string }[] }) =>
         setClients(d.party_client_t.map((c) => ({ label: c.trade_name, value: c.client_id })))
       )
       .catch(() => {});
-    gql(Q_SERVICES, {}, "/finance/billing")
+    gql(Q_SERVICES, {})
       .then((d: { common_lov_t: { lov_id: number; value: string }[] }) => {
         const m = new Map<number, string>();
         d.common_lov_t.forEach((l) => m.set(l.lov_id, l.value));
@@ -130,7 +130,7 @@ export default function BillingFeePage() {
     try {
       const vars: Record<string, unknown> = { clientId: selectedClient };
       if (selectedFY) vars.finYear = selectedFY;
-      const d = await gql(Q_TASKS, vars, "/finance/billing");
+      const d = await gql(Q_TASKS, vars);
       setTasks(d.task_task_t ?? []);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Failed to load billing data");

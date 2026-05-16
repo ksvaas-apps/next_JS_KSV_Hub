@@ -112,7 +112,7 @@ export default function GSTFilingTrackerPage() {
 
   useEffect(() => {
     if (sessionStatus !== "authenticated") return;
-    gql(Q_CLIENTS, {}, "/gst/filing-tracker")
+    gql(Q_CLIENTS, {})
       .then((d: { party_client_t: { client_id: number; trade_name: string }[] }) =>
         setClients(d.party_client_t.map((c) => ({ label: c.trade_name, value: c.client_id })))
       )
@@ -126,7 +126,7 @@ export default function GSTFilingTrackerPage() {
     try {
       const vars: Record<string, unknown> = { clientId: selectedClient };
       if (selectedFY) vars.fy = selectedFY;
-      const d = await gql(Q_RECONS, vars, "/gst/filing-tracker");
+      const d = await gql(Q_RECONS, vars);
       setRecons(d.inv_processing_gst_reconciliation_t ?? []);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Failed to load data");

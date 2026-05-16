@@ -97,7 +97,7 @@ export default function AttendanceLeavePage() {
 
   useEffect(() => {
     if (sessionStatus !== "authenticated") return;
-    gql(Q_EMPLOYEES, {}, "/hr/attendance")
+    gql(Q_EMPLOYEES, {})
       .then((d: { hr_employee_t: { employee_id: number; first_name: string; last_name: string | null; emp_number: string | null }[] }) =>
         setEmployees(
           d.hr_employee_t.map((e) => ({
@@ -114,7 +114,7 @@ export default function AttendanceLeavePage() {
     setError(null);
     try {
       const where = buildWhere(selectedEmp, statusFilter);
-      const d = await gql(Q_LEAVES, { where }, "/hr/attendance");
+      const d = await gql(Q_LEAVES, { where });
       setLeaves(d.hr_emp_leave_req_t ?? []);
       setTotalDays(d.hr_emp_leave_req_t_aggregate?.aggregate?.sum?.no_of_days ?? 0);
     } catch (e: unknown) {

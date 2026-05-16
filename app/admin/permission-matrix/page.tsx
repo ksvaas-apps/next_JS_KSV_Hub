@@ -62,7 +62,7 @@ export default function PermissionMatrixPage() {
 
   useEffect(() => {
     if (sessionStatus !== "authenticated") return;
-    gql(Q_DATA, {}, "/admin/permission-matrix")
+    gql(Q_DATA, {})
       .then((d: { common_lov_t: RoleItem[]; sysadmin_form_t: FormItem[]; sysadmin_access_ctrl_mtrx_t: AccessEntry[] }) => {
         setRoles(d.common_lov_t);
         setForms(d.sysadmin_form_t);

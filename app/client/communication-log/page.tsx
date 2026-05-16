@@ -121,7 +121,7 @@ export default function CommunicationLogPage() {
 
   useEffect(() => {
     if (sessionStatus !== "authenticated") return;
-    gql(Q_CLIENTS, {}, "/client/communication-log")
+    gql(Q_CLIENTS, {})
       .then((d: { party_client_t: { client_id: number; trade_name: string }[] }) =>
         setClients(d.party_client_t.map((c) => ({ label: c.trade_name, value: c.client_id })))
       )
@@ -135,9 +135,9 @@ export default function CommunicationLogPage() {
     try {
       const vars = { clientId: selectedClient };
       const [eData, cData, wData] = await Promise.all([
-        gql(Q_EMAILS, {}, "/client/communication-log"),
-        gql(Q_CALLS, {}, "/client/communication-log"),
-        gql(Q_WHATSAPP, vars, "/client/communication-log"),
+        gql(Q_EMAILS, {}),
+        gql(Q_CALLS, {}),
+        gql(Q_WHATSAPP, vars),
       ]);
       setEmails(eData.comms_emails_t ?? []);
       setCalls(cData.comms_call_logs_t ?? []);

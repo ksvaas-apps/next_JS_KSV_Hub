@@ -190,9 +190,9 @@ export default function EmployeeWorkloadPage() {
       const vars: Record<string, unknown> = {};
       if (selectedFY) vars.finYear = selectedFY;
       const [empData, taskData, taskViewData] = await Promise.all([
-        gql(Q_EMPLOYEES, {}, "/admin/workload"),
-        gql(Q_TASKS, vars, "/admin/workload"),
-        gql(Q_TASK_VIEW, vars, "/admin/workload"),
+        gql(Q_EMPLOYEES, {}),
+        gql(Q_TASKS, vars),
+        gql(Q_TASK_VIEW, vars),
       ]);
       setRawEmps(empData.hr_employee_t ?? []);
       setRawTasks(taskData.task_task_t ?? []);

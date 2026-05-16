@@ -118,7 +118,7 @@ export default function DeadlineTrackerPage() {
 
   useEffect(() => {
     if (sessionStatus !== "authenticated") return;
-    gql(Q_EMPLOYEES, {}, "/task/deadlines")
+    gql(Q_EMPLOYEES, {})
       .then((d: { hr_employee_t: { employee_id: number; first_name: string; last_name: string | null; user_ts: { user_id: number }[] }[] }) => {
         const opts: EmployeeOption[] = [];
         const nameMap = new Map<number, string>();
@@ -134,7 +134,7 @@ export default function DeadlineTrackerPage() {
         setUserNameMap(nameMap);
       })
       .catch(() => {});
-    gql(Q_SERVICES, {}, "/task/deadlines")
+    gql(Q_SERVICES, {})
       .then((d: { common_lov_t: { lov_id: number; value: string }[] }) => {
         const m = new Map<number, string>();
         d.common_lov_t.forEach((l) => m.set(l.lov_id, l.value));
@@ -148,7 +148,7 @@ export default function DeadlineTrackerPage() {
     setError(null);
     try {
       const where = buildWhere(selectedEmp, statusFilter);
-      const d = await gql(Q_TASKS, { where }, "/task/deadlines");
+      const d = await gql(Q_TASKS, { where });
       const CLOSED = ["Completed", "Closed", "Cancelled"];
       setTasks((d.task_task_v ?? []).filter(
         (t: { lovTByStatusId: { value: string } | null }) =>

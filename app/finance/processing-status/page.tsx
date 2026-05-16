@@ -113,12 +113,12 @@ export default function ProcessingStatusPage() {
   // Load clients
   useEffect(() => {
     if (sessionStatus !== "authenticated") return;
-    gql(Q_CLIENTS, {}, "/finance/processing-status")
+    gql(Q_CLIENTS, {})
       .then((d: { party_client_t: { client_id: number; trade_name: string }[] }) =>
         setClients(d.party_client_t.map((c) => ({ label: c.trade_name, value: c.client_id })))
       )
       .catch(() => {});
-    gql(Q_USERS, {}, "/finance/processing-status")
+    gql(Q_USERS, {})
       .then((d: { sysadmin_user_t: { user_id: number; user_name: string }[] }) => {
         const m = new Map<number, string>();
         d.sysadmin_user_t.forEach((u) => m.set(u.user_id, u.user_name));
@@ -134,7 +134,7 @@ export default function ProcessingStatusPage() {
     try {
       const vars: Record<string, unknown> = { clientId: selectedClient };
       if (selectedFY) vars.finYear = selectedFY;
-      const d = await gql(Q_UPLOADS, vars, "/finance/processing-status");
+      const d = await gql(Q_UPLOADS, vars);
       setUploads(d.file_file_upload_t ?? []);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Failed to load data");
