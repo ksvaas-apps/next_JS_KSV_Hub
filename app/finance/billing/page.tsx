@@ -193,8 +193,8 @@ export default function BillingFeePage() {
             <label className="block text-xs font-medium text-gray-500 mb-1">Client</label>
             <SearchSelect
               options={clients}
-              value={selectedClient}
-              onChange={(v) => setSelectedClient(v as number | null)}
+              value={selectedClient != null ? String(selectedClient) : ""}
+              onChange={(v) => setSelectedClient(v ? Number(v) : null)}
               placeholder="Select client…"
             />
           </div>

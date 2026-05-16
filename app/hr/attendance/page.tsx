@@ -147,8 +147,8 @@ export default function AttendanceLeavePage() {
             <label className="block text-xs font-medium text-gray-500 mb-1">Employee</label>
             <SearchSelect
               options={employees}
-              value={selectedEmp}
-              onChange={(v) => setSelectedEmp(v as number | null)}
+              value={selectedEmp != null ? String(selectedEmp) : ""}
+              onChange={(v) => setSelectedEmp(v ? Number(v) : null)}
               placeholder="All employees…"
             />
           </div>
