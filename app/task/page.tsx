@@ -82,6 +82,24 @@ const PERIOD_OPTIONS = [
 const SERVICES_REQUIRING_FIN_YEAR = ["GST Filing","IT Filing","Tax Audit","Book Keeping"];
 const SERVICES_REQUIRING_PERIOD = ["GST Filing"];
 
+// Statuses that cannot be selected manually in the task edit form (system-driven)
+const MANUAL_BLOCKED_STATUSES = [
+  "Payment Received","Payment Pending",
+  "Review Submitted","Review Completed","Review Return",
+  "First Validation","Second Validation","Count Mismatch",
+  "Reopen First Level Validation","Reopen Second Level Validation",
+  "Nil Return","No Purchase Bill","Filing",
+];
+
+// Statuses that lock the entire edit form (no manual changes allowed)
+const NON_EDITABLE_STATUSES = [
+  "Task Completed",
+  "Payment Received","Payment Pending",
+  "Review Submitted","Review Completed","Review Return",
+  "First Validation","Second Validation","Count Mismatch",
+  "Reopen First Level Validation","Reopen Second Level Validation",
+];
+
 // ─── Attachment row type ──────────────────────────────────────────────────────
 interface AttachRow { id: string; file: File; type: string; desc: string; }
 
@@ -171,6 +189,12 @@ function TaskPage() {
   // LOV data
   const { data: lovData } = useLOV(["Task Status", "Services", "Attachment Type", "Group"]);
 
+  // Role check — data-entry users only see their own tasks
+  const isDataEntry = useMemo(
+    () => (session?.user?.permissions ?? []).find((p: any) => p.form_route === "/task")?.perm_level === "view",
+    [session]
+  );
+
   // Reference data
   const [employees, setEmployees] = useState<any[]>([]);
   const [reviewers, setReviewers] = useState<any[]>([]);
@@ -180,6 +204,9 @@ function TaskPage() {
   // View mode
   const [viewMode, setViewMode] = useState<"my-tasks" | "all-tasks">("my-tasks");
 
+  // Open/Closed toggle for status filter
+  const [openClosedFilter, setOpenClosedFilter] = useState<"open" | "closed">("open");
+
   // Filter state
   const [filterGroup, setFilterGroup] = useState("");
   const [filterClient, setFilterClient] = useState("");
@@ -188,6 +215,7 @@ function TaskPage() {
   const [searchText, setSearchText] = useState("");
   const [statusDropdownOpen, setStatusDropdownOpen] = useState(false);
   const statusDropdownRef = useRef<HTMLDivElement>(null);
+  const statusFilterInitialized = useRef(false);
 
   // Tasks list
   const [tasks, setTasks] = useState<any[]>([]);
@@ -199,6 +227,7 @@ function TaskPage() {
   const [selectedTask, setSelectedTask] = useState<any>(null);
   const [taskDetail, setTaskDetail] = useState<any>(null);
   const [taskDetailLoading, setTaskDetailLoading] = useState(false);
+  const [taskEditMode, setTaskEditMode] = useState(false);
 
   // Editable fields in detail
   const [editGroup, setEditGroup] = useState("");
@@ -268,6 +297,39 @@ function TaskPage() {
       .then((d) => setEmployees(d?.hr_employee_t || []))
       .catch(console.error);
   }, []);
+
+  // ── Derive logged-in user's employee_id; default Assigned To filter ─────────
+  const [myEmpId, setMyEmpId] = useState("");
+  useEffect(() => {
+    if (!employees.length || !session?.user) return;
+    const uid = (session.user as any).userId;
+    const myEmp = employees.find((e: any) => (e.user_ts || []).some((u: any) => Number(u.user_id) === Number(uid)));
+    if (!myEmp) return;
+    const empId = String(myEmp.employee_id);
+    setMyEmpId(empId);
+    // Default Assigned To to the logged-in user (My Tasks mode)
+    setFilterAssignedTo(empId);
+  }, [employees, session]);
+
+  // ── Init filterStatus to all "Open" statuses when LOV first loads ───────────
+  useEffect(() => {
+    const statuses = lovData["Task Status"];
+    if (!statuses?.length || statusFilterInitialized.current) return;
+    const openIds = statuses.filter((s: any) => s.addl_value1 === "Open").map((s: any) => String(s.value));
+    if (openIds.length) {
+      setFilterStatus(openIds);
+      statusFilterInitialized.current = true;
+    }
+  }, [lovData]);
+
+  // ── Sync filterStatus when Open/Closed toggle changes ───────────────────────
+  useEffect(() => {
+    const statuses = lovData["Task Status"];
+    if (!statuses?.length) return;
+    const label = openClosedFilter === "open" ? "Open" : "Closed";
+    const ids = statuses.filter((s: any) => s.addl_value1 === label).map((s: any) => String(s.value));
+    setFilterStatus(ids);
+  }, [openClosedFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Build user_id → employee name map ───────────────────────────────────────
   useEffect(() => {
@@ -430,6 +492,7 @@ function TaskPage() {
   const openTaskDetail = useCallback(async (task: any) => {
     setSelectedTask(task);
     setIsDetailOpen(true);
+    setTaskEditMode(false);
     setTaskDetailLoading(true);
     setTaskUpdates([]);
     setTaskAttachments([]);
@@ -570,13 +633,34 @@ function TaskPage() {
       await reloadUpdates(taskDetail.task_id);
       // Refresh detail
       const updated = await gql(`query($id: Int!) { task_task_t(where: {task_id: {_eq: $id}}) { task_id subject status_id service_id assigned_to_id reviewer_id target_date fin_year period parent_task_id client_id gst_reg_id bill_type client_t { legal_name group_id reg_typ_ts { reg_typ_id reg_no } } } }`, { id: taskDetail.task_id });
-      if (updated?.task_task_t?.[0]) setSelectedTask(updated.task_task_t[0]);
+      if (updated?.task_task_t?.[0]) {
+        setSelectedTask(updated.task_task_t[0]);
+        setTaskDetail(updated.task_task_t[0]);
+      }
+      setTaskEditMode(false);
     } catch (e: any) {
       alert("Save failed: " + e.message);
     } finally {
       setTaskSaving(false);
     }
   }, [taskDetail, editClient, editClients, editService, editStatus, editAssignedTo, editReviewer, editTargetDate, editFinYear, editPeriod, editSubject, editDescription, editIsSubTask, editParentTask, lovData, employees, fetchTasks, reloadUpdates, session]);
+
+  const cancelTaskEdit = useCallback(() => {
+    if (taskDetail) {
+      setEditGroup(String(taskDetail.client_t?.group_id || ""));
+      setEditClient(String(taskDetail.client_id || ""));
+      setEditService(String(taskDetail.service_id || ""));
+      setEditStatus(String(taskDetail.status_id || ""));
+      setEditAssignedTo(String(taskDetail.assigned_to_id || ""));
+      setEditReviewer(String(taskDetail.reviewer_id || ""));
+      setEditTargetDate(taskDetail.target_date ? taskDetail.target_date.slice(0, 10) : "");
+      setEditFinYear(taskDetail.fin_year || "");
+      setEditPeriod(taskDetail.period || "");
+      setEditSubject(taskDetail.subject || "");
+      setEditDescription(taskDetail.description || "");
+    }
+    setTaskEditMode(false);
+  }, [taskDetail]);
 
   // ── Upload attachments helper ───────────────────────────────────────────────
   const uploadAttachments = useCallback(async (attachments: AttachRow[], refId: number, refTable: string) => {
@@ -758,6 +842,15 @@ function TaskPage() {
       setShowReviewSubmitModal(false); setShowCompleteReviewModal(false); setShowCorrectionModal(false);
       setReviewNote(""); setReviewRemarks(""); setCorrectionNotes(""); setReviewTimeSpent(""); setCorrectionTimeSpent(""); setReviewReviewerId("");
 
+      // After "Submit for Review", close the detail and return to task list
+      if (type === "S") {
+        await fetchTasks();
+        setIsDetailOpen(false);
+        setSelectedTask(null);
+        setTaskDetail(null);
+        return;
+      }
+
       await fetchTasks();
       // Reload updates + detail status
       const [, detRes] = await Promise.all([
@@ -813,6 +906,7 @@ function TaskPage() {
   const currentStatusLabel = getLovLabel("Task Status", editStatus);
   const isReviewSubmitted = currentStatusLabel === "Review Submitted";
   const isReviewCompleted = currentStatusLabel === "Review Completed" || currentStatusLabel === "Closed";
+  const isTaskLocked = NON_EDITABLE_STATUSES.includes(currentStatusLabel);
 
   // ── GST-specific state derivations ───────────────────────────────────────────
   const isGstFiling      = editServiceLabel.toLowerCase().includes("gst");
@@ -840,13 +934,14 @@ function TaskPage() {
               {/* ── View toggle + New Task ── */}
               <div className="bg-white rounded-2xl shadow-sm border border-slate-200 px-4 py-3 flex items-center justify-between">
                 <div className="flex gap-1">
-                  {(["my-tasks", "all-tasks"] as const).map((mode) => (
-                    <button key={mode} onClick={() => setViewMode(mode)}
-                      className={`px-4 py-1.5 rounded-lg text-xs font-bold transition ${viewMode === mode ? "bg-indigo-700 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}
-                    >
-                      {mode === "my-tasks" ? "My Tasks" : "All Tasks"}
-                    </button>
-                  ))}
+                  <button onClick={() => { setViewMode("my-tasks"); setFilterAssignedTo(myEmpId); }}
+                    className={`px-4 py-1.5 rounded-lg text-xs font-bold transition ${viewMode === "my-tasks" ? "bg-indigo-700 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}
+                  >My Tasks</button>
+                  {!isDataEntry && (
+                    <button onClick={() => { setViewMode("all-tasks"); setFilterAssignedTo(""); }}
+                      className={`px-4 py-1.5 rounded-lg text-xs font-bold transition ${viewMode === "all-tasks" ? "bg-indigo-700 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}
+                    >All Tasks</button>
+                  )}
                 </div>
                 <button onClick={() => setShowCreateModal(true)}
                   className="px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 flex items-center gap-1.5"
@@ -876,50 +971,71 @@ function TaskPage() {
                   className="min-w-32"
                 />
 
-                {/* Status multi-select */}
+                {/* Open / Closed toggle */}
+                <div className="flex rounded-lg border border-slate-200 overflow-hidden text-xs font-bold">
+                  {(["open", "closed"] as const).map((v) => (
+                    <button key={v} onClick={() => setOpenClosedFilter(v)}
+                      className={`px-3 py-1.5 transition capitalize ${openClosedFilter === v ? "bg-indigo-700 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}
+                    >{v}</button>
+                  ))}
+                </div>
+
+                {/* Status multi-select (filtered by open/closed) */}
                 <div className="relative" ref={statusDropdownRef}>
                   <button onClick={() => setStatusDropdownOpen(!statusDropdownOpen)}
                     className="px-3 py-1.5 text-xs font-bold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 min-w-28"
                   >
                     Status {filterStatus.length > 0 && `(${filterStatus.length})`}
                     <svg className={`w-3.5 h-3.5 ml-auto transition-transform ${statusDropdownOpen ? "rotate-180" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 14l-7 7m0 0l-7-7m7 7V3" />
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
                     </svg>
                   </button>
-                  {statusDropdownOpen && (
-                    <div className="absolute left-0 mt-1 w-52 bg-white border border-slate-200 rounded-xl shadow-lg z-10">
-                      <div className="p-3 space-y-1 max-h-56 overflow-y-auto">
-                        {(lovData["Task Status"] || []).map((s: any) => (
-                          <label key={s.value} className="flex items-center cursor-pointer hover:bg-slate-50 p-1.5 rounded">
-                            <input type="checkbox"
-                              checked={filterStatus.includes(String(s.value))}
-                              onChange={(e) => {
-                                if (e.target.checked) setFilterStatus([...filterStatus, String(s.value)]);
-                                else setFilterStatus(filterStatus.filter((x) => x !== String(s.value)));
-                              }}
-                              className="w-3.5 h-3.5 text-indigo-700 cursor-pointer"
-                            />
-                            <span className="ml-2 text-xs text-slate-700">{s.label}</span>
-                          </label>
-                        ))}
-                      </div>
-                      {filterStatus.length > 0 && (
-                        <div className="border-t border-slate-100 p-2 flex justify-end">
-                          <button onClick={() => setFilterStatus([])} className="px-2.5 py-1 text-xs rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200">Clear</button>
+                  {statusDropdownOpen && (() => {
+                    const ocLabel = openClosedFilter === "open" ? "Open" : "Closed";
+                    const visibleStatuses = (lovData["Task Status"] || []).filter((s: any) => s.addl_value1 === ocLabel);
+                    const allSelected = visibleStatuses.every((s: any) => filterStatus.includes(String(s.value)));
+                    return (
+                      <div className="absolute left-0 mt-1 w-56 bg-white border border-slate-200 rounded-xl shadow-lg z-10">
+                        <div className="flex items-center justify-between px-3 py-2 border-b border-slate-100">
+                          <span className="text-[10px] font-semibold text-slate-400 uppercase">{ocLabel} Statuses</span>
+                          <button
+                            onClick={() => allSelected
+                              ? setFilterStatus(filterStatus.filter(x => !visibleStatuses.some((s: any) => String(s.value) === x)))
+                              : setFilterStatus([...new Set([...filterStatus, ...visibleStatuses.map((s: any) => String(s.value))])])
+                            }
+                            className="text-[10px] font-semibold text-indigo-600 hover:text-indigo-800"
+                          >{allSelected ? "Unselect All" : "Select All"}</button>
                         </div>
-                      )}
-                    </div>
-                  )}
+                        <div className="p-2 space-y-0.5 max-h-56 overflow-y-auto">
+                          {visibleStatuses.map((s: any) => (
+                            <label key={s.value} className="flex items-center cursor-pointer hover:bg-slate-50 px-2 py-1.5 rounded">
+                              <input type="checkbox"
+                                checked={filterStatus.includes(String(s.value))}
+                                onChange={(e) => {
+                                  if (e.target.checked) setFilterStatus([...filterStatus, String(s.value)]);
+                                  else setFilterStatus(filterStatus.filter((x) => x !== String(s.value)));
+                                }}
+                                className="w-3.5 h-3.5 text-indigo-700 cursor-pointer"
+                              />
+                              <span className="ml-2 text-xs text-slate-700">{s.label}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
-                {/* Assigned To */}
-                <SearchSelect
-                  value={filterAssignedTo}
-                  options={[{ label: "All Assignees", value: "" }, ...employees.map((e) => ({ label: `${e.first_name} ${e.last_name || ""}`.trim(), value: String(e.employee_id) }))]}
-                  onChange={setFilterAssignedTo}
-                  placeholder="All Assignees"
-                  className="min-w-36"
-                />
+                {/* Assigned To — only shown in All Tasks mode */}
+                {viewMode === "all-tasks" && !isDataEntry && (
+                  <SearchSelect
+                    value={filterAssignedTo}
+                    options={[{ label: "All Assignees", value: "" }, ...employees.map((e) => ({ label: `${e.first_name} ${e.last_name || ""}`.trim(), value: String(e.employee_id) }))]}
+                    onChange={setFilterAssignedTo}
+                    placeholder="All Assignees"
+                    className="min-w-36"
+                  />
+                )}
 
                 {/* Search */}
                 <input type="text" placeholder="Search by subject..."
@@ -927,8 +1043,13 @@ function TaskPage() {
                   className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 min-w-48"
                 />
 
-                {(filterGroup || filterClient || filterStatus.length > 0 || filterAssignedTo || searchText) && (
-                  <button onClick={() => { setFilterGroup(""); setFilterClient(""); setFilterStatus([]); setFilterAssignedTo(""); setSearchText(""); }}
+                {(filterGroup || filterClient || (viewMode === "all-tasks" && filterAssignedTo) || searchText) && (
+                  <button onClick={() => {
+                    setFilterGroup(""); setFilterClient("");
+                    if (viewMode === "all-tasks") setFilterAssignedTo("");
+                    setSearchText("");
+                    setOpenClosedFilter("open");
+                  }}
                     className="px-2.5 py-1 text-xs rounded-lg bg-slate-100 text-slate-500 hover:bg-slate-200"
                   >✕ Clear All</button>
                 )}
@@ -1104,116 +1225,204 @@ function TaskPage() {
                       <h2 className="text-xs font-bold text-slate-700 uppercase tracking-wide">
                         Task #{selectedTask?.task_id} — Details
                       </h2>
-                      <StatusBadge label={getLovLabel("Task Status", editStatus)} />
+                      <div className="flex items-center gap-2">
+                        <StatusBadge label={getLovLabel("Task Status", editStatus)} />
+                        {!taskEditMode && (
+                          <button onClick={() => setTaskEditMode(true)}
+                            className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-indigo-600 text-white hover:bg-indigo-700"
+                          >✏ Edit</button>
+                        )}
+                      </div>
                     </div>
-                    <div className="p-4 space-y-3">
-                      {/* Group + Client */}
-                      <div className="grid grid-cols-2 gap-3">
-                        <SearchSelect label="Group" value={editGroup}
-                          options={(lovData["Group"] || []).map((g: any) => ({ label: g.label, value: String(g.value) }))}
-                          onChange={(v) => { setEditGroup(v); setEditClient(""); }}
-                        />
-                        <SearchSelect label="Client *" value={editClient}
-                          options={editClients.map((c) => ({ label: c.legal_name, value: String(c.client_id) }))}
-                          onChange={setEditClient} disabled={!editGroup}
-                        />
-                      </div>
-                      {/* Service + Status */}
-                      <div className="grid grid-cols-2 gap-3">
-                        <SearchSelect label="Service *" value={editService}
-                          options={(lovData["Services"] || []).map((s: any) => ({ label: s.label, value: String(s.value) }))}
-                          onChange={setEditService}
-                        />
-                        <SearchSelect label="Status *" value={editStatus}
-                          options={(lovData["Task Status"] || []).map((s: any) => ({ label: s.label, value: String(s.value) }))}
-                          onChange={setEditStatus}
-                        />
-                      </div>
-                      {/* Assigned To + Reviewer */}
-                      <div className="grid grid-cols-2 gap-3">
-                        <SearchSelect label="Assigned To *" value={editAssignedTo}
-                          options={employees.map((e) => ({ label: `${e.first_name} ${e.last_name || ""}`.trim(), value: String(e.employee_id) }))}
-                          onChange={setEditAssignedTo}
-                        />
-                        <SearchSelect label="Reviewer" value={editReviewer}
-                          options={reviewers.map((e) => ({ label: `${e.first_name} ${e.last_name || ""}`.trim(), value: String(e.employee_id) }))}
-                          onChange={setEditReviewer}
-                        />
-                      </div>
-                      {/* Target Date */}
-                      <FloatingInput label="Target Date *" value={editTargetDate} onChange={setEditTargetDate} type="date" />
-                      {/* Fin Year + Period (conditional) */}
-                      {(editNeedsFY || editNeedsPeriod) && (
-                        <div className="grid grid-cols-2 gap-3">
+
+                    {/* ── VIEW MODE ── */}
+                    {!taskEditMode && (
+                      <div className="p-4 space-y-3">
+                        <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+                          <div>
+                            <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">Group</p>
+                            <p className="text-xs font-medium text-slate-800 mt-0.5">{getLovLabel("Group", editGroup) || "—"}</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">Client</p>
+                            <p className="text-xs font-medium text-slate-800 mt-0.5">{editClients.find((c: any) => String(c.client_id) === editClient)?.legal_name || "—"}</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">Service</p>
+                            <p className="text-xs font-medium text-slate-800 mt-0.5">{getLovLabel("Services", editService) || "—"}</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">Assigned To</p>
+                            <p className="text-xs font-medium text-slate-800 mt-0.5">{(() => { const e = employees.find((e: any) => String(e.employee_id) === editAssignedTo); return e ? `${e.first_name} ${e.last_name || ""}`.trim() : "—"; })()}</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">Reviewer</p>
+                            <p className="text-xs font-medium text-slate-800 mt-0.5">{(() => { const e = reviewers.find((e: any) => String(e.employee_id) === editReviewer); return e ? `${e.first_name} ${e.last_name || ""}`.trim() : "—"; })()}</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">Target Date</p>
+                            <p className="text-xs font-medium text-slate-800 mt-0.5">{editTargetDate || "—"}</p>
+                          </div>
                           {editNeedsFY && (
-                            <SearchSelect label="Financial Year *" value={editFinYear}
-                              options={FIN_YEAR_OPTIONS} onChange={setEditFinYear}
-                            />
+                            <div>
+                              <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">Financial Year</p>
+                              <p className="text-xs font-medium text-slate-800 mt-0.5">{editFinYear || "—"}</p>
+                            </div>
                           )}
                           {editNeedsPeriod && (
-                            <SearchSelect label="Period *" value={editPeriod}
-                              options={PERIOD_OPTIONS} onChange={setEditPeriod}
-                            />
+                            <div>
+                              <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">Period</p>
+                              <p className="text-xs font-medium text-slate-800 mt-0.5">{editPeriod || "—"}</p>
+                            </div>
+                          )}
+                          {editIsSubTask && (
+                            <div className="col-span-2">
+                              <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide">Parent Task</p>
+                              <p className="text-xs font-medium text-slate-800 mt-0.5">{parentTaskOptions.find((t: any) => String(t.task_id) === editParentTask)?.subject || `#${editParentTask}` || "—"}</p>
+                            </div>
                           )}
                         </div>
-                      )}
-                      {/* Sub Task */}
-                      <label className="flex items-center gap-2 cursor-not-allowed opacity-60">
-                        <input type="checkbox" checked={editIsSubTask}
-                          disabled
-                          className="w-4 h-4 cursor-not-allowed"
-                        />
-                        <span className="text-xs font-semibold text-slate-600">Sub Task</span>
-                      </label>
-                      {editIsSubTask && (
-                        <SearchSelect label="Parent Task *" value={editParentTask}
-                          options={parentTaskOptions.map((t) => ({ label: `[${t.task_id}] ${t.subject}`, value: String(t.task_id) }))}
-                          onChange={setEditParentTask}
-                          disabled
-                        />
-                      )}
-                      {/* Subject */}
-                      <FloatingInput label="Subject *" value={editSubject} onChange={setEditSubject} placeholder="Task subject" />
-                      {/* Description */}
-                      <div className="flex flex-col gap-1">
-                        <label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Description</label>
-                        <textarea value={editDescription} onChange={(e) => setEditDescription(e.target.value)}
-                          rows={4} placeholder="Task description..."
-                          className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-400 bg-white resize-none"
-                        />
-                      </div>
-                      {/* Save */}
-                      <div className="flex justify-end pt-1">
-                        <button onClick={saveTaskEdits} disabled={taskSaving}
-                          className="px-5 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
-                        >
-                          {taskSaving ? (<><div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white"></div>Saving...</>) : "✓ Save Changes"}
-                        </button>
-                      </div>
-                      {/* Task-level attachments */}
-                      {taskAttachments.length > 0 && (
                         <div className="border-t border-slate-100 pt-3">
-                          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">Task Documents</p>
-                          <div className="space-y-1">
-                            {taskAttachments.map((att: any) => (
-                              <a key={att.attachment_id}
-                                href={getDownloadUrl(att)}
-                                target="_blank" rel="noreferrer"
-                                className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 transition group"
-                              >
-                                <svg className="w-3.5 h-3.5 text-indigo-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
-                                </svg>
-                                <span className="text-xs text-slate-700 group-hover:text-indigo-700 truncate">{getFileName(att)}</span>
-                                {att.attachment_type_id && (
-                                  <span className="ml-auto text-[10px] bg-indigo-100 text-indigo-600 px-1.5 py-0.5 rounded flex-shrink-0">{getLovLabel("Attachment Type", att.attachment_type_id)}</span>
-                                )}
-                              </a>
-                            ))}
-                          </div>
+                          <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide mb-1">Subject</p>
+                          <p className="text-xs font-medium text-slate-800">{editSubject || "—"}</p>
                         </div>
-                      )}
-                    </div>
+                        {editDescription && (
+                          <div>
+                            <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide mb-1">Description</p>
+                            <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">{editDescription}</p>
+                          </div>
+                        )}
+                        {taskAttachments.length > 0 && (
+                          <div className="border-t border-slate-100 pt-3">
+                            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">Task Documents</p>
+                            <div className="space-y-1">
+                              {taskAttachments.map((att: any) => (
+                                <a key={att.attachment_id} href={getDownloadUrl(att)} target="_blank" rel="noreferrer"
+                                  className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 transition group"
+                                >
+                                  <svg className="w-3.5 h-3.5 text-indigo-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                                  </svg>
+                                  <span className="text-xs text-slate-700 group-hover:text-indigo-700 truncate">{getFileName(att)}</span>
+                                  {att.attachment_type_id && (
+                                    <span className="ml-auto text-[10px] bg-indigo-100 text-indigo-600 px-1.5 py-0.5 rounded flex-shrink-0">{getLovLabel("Attachment Type", att.attachment_type_id)}</span>
+                                  )}
+                                </a>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* ── EDIT MODE ── */}
+                    {taskEditMode && (
+                      <div className="p-4 space-y-3">
+                        {/* Group + Client */}
+                        <div className="grid grid-cols-2 gap-3">
+                          <SearchSelect label="Group" value={editGroup}
+                            options={(lovData["Group"] || []).map((g: any) => ({ label: g.label, value: String(g.value) }))}
+                            onChange={(v) => { setEditGroup(v); setEditClient(""); }}
+                          />
+                          <SearchSelect label="Client *" value={editClient}
+                            options={editClients.map((c) => ({ label: c.legal_name, value: String(c.client_id) }))}
+                            onChange={setEditClient} disabled={!editGroup}
+                          />
+                        </div>
+                        {/* Service + Status */}
+                        <div className="grid grid-cols-2 gap-3">
+                          <SearchSelect label="Service *" value={editService}
+                            options={(lovData["Services"] || []).map((s: any) => ({ label: s.label, value: String(s.value) }))}
+                            onChange={setEditService}
+                          />
+                          <SearchSelect label="Status *" value={editStatus}
+                            options={(lovData["Task Status"] || [])
+                              .filter((s: any) => !MANUAL_BLOCKED_STATUSES.includes(s.label) || String(s.value) === editStatus)
+                              .map((s: any) => ({ label: s.label, value: String(s.value) }))}
+                            onChange={setEditStatus}
+                            disabled={isTaskLocked}
+                          />
+                        </div>
+                        {/* Assigned To + Reviewer */}
+                        <div className="grid grid-cols-2 gap-3">
+                          <SearchSelect label="Assigned To *" value={editAssignedTo}
+                            options={employees.map((e) => ({ label: `${e.first_name} ${e.last_name || ""}`.trim(), value: String(e.employee_id) }))}
+                            onChange={setEditAssignedTo}
+                          />
+                          <SearchSelect label="Reviewer" value={editReviewer}
+                            options={reviewers.map((e) => ({ label: `${e.first_name} ${e.last_name || ""}`.trim(), value: String(e.employee_id) }))}
+                            onChange={setEditReviewer}
+                          />
+                        </div>
+                        {/* Target Date */}
+                        <FloatingInput label="Target Date *" value={editTargetDate} onChange={setEditTargetDate} type="date" />
+                        {/* Fin Year + Period (conditional) */}
+                        {(editNeedsFY || editNeedsPeriod) && (
+                          <div className="grid grid-cols-2 gap-3">
+                            {editNeedsFY && (
+                              <SearchSelect label="Financial Year *" value={editFinYear}
+                                options={FIN_YEAR_OPTIONS} onChange={setEditFinYear}
+                              />
+                            )}
+                            {editNeedsPeriod && (
+                              <SearchSelect label="Period *" value={editPeriod}
+                                options={PERIOD_OPTIONS} onChange={setEditPeriod}
+                              />
+                            )}
+                          </div>
+                        )}
+                        {/* Sub Task (read-only) */}
+                        {editIsSubTask && (
+                          <SearchSelect label="Parent Task" value={editParentTask}
+                            options={parentTaskOptions.map((t) => ({ label: `[${t.task_id}] ${t.subject}`, value: String(t.task_id) }))}
+                            onChange={setEditParentTask}
+                            disabled
+                          />
+                        )}
+                        {/* Subject */}
+                        <FloatingInput label="Subject *" value={editSubject} onChange={setEditSubject} placeholder="Task subject" />
+                        {/* Description */}
+                        <div className="flex flex-col gap-1">
+                          <label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Description</label>
+                          <textarea value={editDescription} onChange={(e) => setEditDescription(e.target.value)}
+                            rows={4} placeholder="Task description..."
+                            className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-400 bg-white resize-none"
+                          />
+                        </div>
+                        {/* Save + Cancel */}
+                        <div className="flex items-center justify-end gap-2 pt-1">
+                          <button onClick={cancelTaskEdit}
+                            className="px-4 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 text-slate-600 hover:bg-slate-50"
+                          >Cancel</button>
+                          <button onClick={saveTaskEdits} disabled={taskSaving}
+                            className="px-5 py-1.5 rounded-lg text-xs font-bold bg-indigo-700 text-white hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
+                          >
+                            {taskSaving ? (<><div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-white"></div>Saving...</>) : "✓ Save Changes"}
+                          </button>
+                        </div>
+                        {/* Task Documents */}
+                        {taskAttachments.length > 0 && (
+                          <div className="border-t border-slate-100 pt-3">
+                            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">Task Documents</p>
+                            <div className="space-y-1">
+                              {taskAttachments.map((att: any) => (
+                                <a key={att.attachment_id} href={getDownloadUrl(att)} target="_blank" rel="noreferrer"
+                                  className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 transition group"
+                                >
+                                  <svg className="w-3.5 h-3.5 text-indigo-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                                  </svg>
+                                  <span className="text-xs text-slate-700 group-hover:text-indigo-700 truncate">{getFileName(att)}</span>
+                                  {att.attachment_type_id && (
+                                    <span className="ml-auto text-[10px] bg-indigo-100 text-indigo-600 px-1.5 py-0.5 rounded flex-shrink-0">{getLovLabel("Attachment Type", att.attachment_type_id)}</span>
+                                  )}
+                                </a>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* ── Right: Task Updates ── */}
@@ -1328,7 +1537,7 @@ function TaskPage() {
                   onChange={setNewService}
                 />
                 <SearchSelect label="Status *" value={newStatus}
-                  options={(lovData["Task Status"] || []).map((s: any) => ({ label: s.label, value: String(s.value) }))}
+                  options={(lovData["Task Status"] || []).filter((s: any) => !MANUAL_BLOCKED_STATUSES.includes(s.label)).map((s: any) => ({ label: s.label, value: String(s.value) }))}
                   onChange={setNewStatus}
                 />
               </div>
