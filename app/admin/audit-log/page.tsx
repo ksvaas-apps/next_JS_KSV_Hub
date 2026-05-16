@@ -107,7 +107,7 @@ export default function AuditLogPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <PageHeader title="Audit Log Viewer" subtitle="View system activity and API call history" />
+      <PageHeader category="Admin" title="Audit Log Viewer" />
 
       <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
         {/* Filters */}
