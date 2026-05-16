@@ -226,7 +226,7 @@ export default function EmployeeWorkloadPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <PageHeader title="Employee Workload Report" subtitle="Open tasks, overdue items and time spent per employee" />
+      <PageHeader category="Admin" title="Employee Workload Report" />
 
       <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
         {/* Controls */}

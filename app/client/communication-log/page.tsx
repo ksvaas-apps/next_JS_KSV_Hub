@@ -161,7 +161,7 @@ export default function CommunicationLogPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <PageHeader title="Client Communication Log" subtitle="View emails, calls and WhatsApp messages per client" />
+      <PageHeader category="Client" title="Client Communication Log" />
 
       <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
         {/* Client selector */}

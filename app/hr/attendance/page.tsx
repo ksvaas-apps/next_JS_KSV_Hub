@@ -138,7 +138,7 @@ export default function AttendanceLeavePage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <PageHeader title="Attendance & Leave Register" subtitle="View and track employee leave requests" />
+      <PageHeader category="HR" title="Attendance & Leave Register" />
 
       <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
         {/* Filters */}

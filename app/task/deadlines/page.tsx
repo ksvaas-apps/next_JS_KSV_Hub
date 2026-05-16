@@ -174,7 +174,7 @@ export default function DeadlineTrackerPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <PageHeader title="Deadline & Due Date Tracker" subtitle="Monitor upcoming and overdue task deadlines" />
+      <PageHeader category="Tasks" title="Deadline & Due Date Tracker" />
 
       <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
         {/* Filters */}

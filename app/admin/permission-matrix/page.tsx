@@ -108,7 +108,7 @@ export default function PermissionMatrixPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <PageHeader title="Role & Permission Matrix" subtitle="View which roles have access to which forms" />
+      <PageHeader category="Admin" title="Role & Permission Matrix" />
 
       <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
         {error && (

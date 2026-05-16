@@ -166,7 +166,7 @@ export default function GSTFilingTrackerPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <PageHeader title="GST Return Filing Tracker" subtitle="Monitor GSTR-1, 2A, 2B and 3B filing status per period" />
+      <PageHeader category="GST" title="GST Return Filing Tracker" />
 
       <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
         {/* Filters */}

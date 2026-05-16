@@ -159,7 +159,7 @@ export default function ProcessingStatusPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <PageHeader title="Statement Processing Status" subtitle="Track bank statement upload and processing pipeline" />
+      <PageHeader category="Finance" title="Statement Processing Status" />
 
       <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
         {/* Filters */}

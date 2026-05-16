@@ -149,7 +149,7 @@ export default function DocumentChecklistPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <PageHeader title="Client Document Checklist" subtitle="View registrations, documents and services per client" />
+      <PageHeader category="Client" title="Client Document Checklist" />
 
       <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
         {/* Client selector */}
