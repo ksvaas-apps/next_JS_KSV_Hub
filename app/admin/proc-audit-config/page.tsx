@@ -411,7 +411,7 @@ export default function ProcAuditConfigPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <PageHeader title="Proc Audit Field Configuration" />
+      <PageHeader category="Admin" title="Proc Audit Field Configuration" />
 
       <div className="max-w-7xl mx-auto px-4 py-6">
 
