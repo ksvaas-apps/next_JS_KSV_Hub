@@ -6,6 +6,9 @@ import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { decrypt } from "@/app/lib/crypto";
 import { useLOV } from "@/app/hooks/useLOV";
+import { useGstClients } from "@/app/gst/lib/gstClients";
+import type { GstClient } from "@/app/gst/lib/gstClients";
+import GstClientSelect from "@/app/gst/components/GstClientSelect";
 import LoadingCard from "@/app/components/LoadingCard";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
@@ -13,7 +16,7 @@ import { nowTimestamp } from "@/app/lib/utils";
 import SmallSpinner from "@/app/components/SmallSpinner";
 
 
-// â”€â”€â”€ Constants â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Constants ────────────────────────────────────────────────────────────────
 
 const UPLOAD_BUCKET = "inv-processing";
 
@@ -24,7 +27,7 @@ const SPLIT_PAGES_OPTIONS = [
   { name: "3 Pages Per Invoice",  code: 3 },
   { name: "4 Pages Per Invoice",  code: 4 },
   { name: "5 Pages Per Invoice",  code: 5 },
-  { name: "Customâ€¦",             code: -1 },
+  { name: "Custom…",             code: -1 },
 ];
 
 const BILL_TYPES = [
@@ -46,34 +49,7 @@ function generateMonthOptions() {
 const MONTH_OPTIONS = generateMonthOptions();
 
 
-// â”€â”€â”€ Queries & Mutations â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-const QUERY_GST_CLIENTS = `
-  query gst_clients {
-    party_client_t(where: {
-      _and: [
-        { active_flag: { _eq: true } }
-        { start_date: { _lte: "now()" } }
-        { _or: [{ end_date: { _gte: "now()" } }, { end_date: { _is_null: true } }] }
-        { sub_services_ts: { _and: [
-          { active_flag: { _eq: true } }
-          { start_date: { _lte: "now()" } }
-          { _or: [{ end_date: { _gte: "now()" } }, { end_date: { _is_null: true } }] }
-          { lov_t: { value: { _eq: "GST Filing" }, active_flag: { _eq: true } } }
-        ] } }
-      ]
-      is_register: { _eq: true }
-    }) {
-      client_id
-      trade_name
-      group_id
-      reg_typ_ts(where: { lov_t: { value: { _eq: "GST" } } }) {
-        reg_typ_id
-        reg_no
-      }
-    }
-  }
-`;
+// ─── Queries & Mutations ──────────────────────────────────────────────────────
 
 const QUERY_FULL_DOC_CHECK = `
   query full_doc_check($gstn_reg_id: Int!, $period: String!, $bill_type: String!) {
@@ -88,15 +64,42 @@ const QUERY_FULL_DOC_CHECK = `
   }
 `;
 
-const QUERY_FETCH_GROUP_TASK = `
-  query fetch_group_task($gstn_reg_id: Int!, $period: String!, $bill_type: String!) {
-    inv_processing_inv_group_t(where: {
-      _and: {
+const MUTATION_INSERT_INV_GROUP = `
+  mutation insert_inv_group($object: inv_processing_inv_group_t_insert_input!) {
+    insert_inv_processing_inv_group_t_one(object: $object) {
+      id
+    }
+  }
+`;
+
+const MUTATION_UPDATE_INV_GROUP_COUNT = `
+  mutation update_inv_group_count($id: Int!, $expected_docs: Int!) {
+    update_inv_processing_inv_group_t_by_pk(
+      pk_columns: { id: $id }
+      _set: { expected_docs: $expected_docs }
+    ) { id }
+  }
+`;
+
+const QUERY_FETCH_INV_GROUP_STATE = `
+  query fetch_inv_group_state($gstn_reg_id: Int!, $period: String!, $bill_type: String!) {
+    inv_processing_inv_group_t(
+      where: {
         gstn_reg_id: { _eq: $gstn_reg_id }
-        period: { _eq: $period }
-        bill_type: { _eq: $bill_type }
+        period:      { _eq: $period }
+        bill_type:   { _eq: $bill_type }
       }
-    }, order_by: { id: desc }, limit: 1) { id task_id }
+      order_by: { id: desc }
+      limit: 1
+    ) { id state expected_docs actual_docs full_doc_up }
+  }
+`;
+
+const QUERY_FETCH_BROWSE_GROUP_STATES = `
+  query fetch_browse_group_states($where: inv_processing_inv_group_t_bool_exp = {}) {
+    inv_processing_inv_group_t(where: $where, order_by: { id: desc }) {
+      gstn_reg_id period bill_type state expected_docs actual_docs
+    }
   }
 `;
 
@@ -163,7 +166,15 @@ const QUERY_FETCH_TASK = `
         ] }
       ]
     }, order_by: { task_id: desc }, limit: 1) {
-      task_id subject description
+      task_id subject description status_id parent_task_id
+    }
+  }
+`;
+
+const QUERY_FETCH_PARENT_TASK_STATUS = `
+  query fetch_parent_task_status($task_id: Int!) {
+    task_task_t(where: { task_id: { _eq: $task_id } }, limit: 1) {
+      task_id subject status_id
     }
   }
 `;
@@ -184,6 +195,14 @@ const MUTATION_UPDATE_TASK = `
   }
 `;
 
+const MUTATION_INSERT_TASK = `
+  mutation insert_task($objects: [task_task_t_insert_input!]!) {
+    insert_task_task_t(objects: $objects) {
+      returning { task_id subject }
+    }
+  }
+`;
+
 const MUTATION_INSERT_WARNINGLOG = `
   mutation insert_warninglog($objects: [sysadmin_warninglog_insert_input!]!) {
     insert_sysadmin_warninglog(objects: $objects) {
@@ -194,14 +213,7 @@ const MUTATION_INSERT_WARNINGLOG = `
 
 const CHECK_HASH_API = "/api/finance/check-invoice-upload";
 
-// â”€â”€â”€ Types â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-interface GstClient {
-  client_id: number;
-  trade_name: string;
-  group_id: number;
-  reg_nos: { reg_typ_id: number; reg_no: string }[];
-}
+// ─── Types ────────────────────────────────────────────────────────────────────
 
 interface UploadRow {
   client_id: number;
@@ -213,6 +225,9 @@ interface UploadRow {
   inv_split_count: number | null;
   cancelled_bill_flag: boolean;
   full_doc_up: boolean;
+  group_state: string | null;
+  group_expected_docs: number | null;
+  group_actual_docs: number | null;
 }
 
 interface UploadFile {
@@ -230,7 +245,7 @@ interface StagedFile {
   originalInvoiceCount?: number;  // computed value before any manual edit
 }
 
-// â”€â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function sanitizeFilename(name: string): string {
   return name.replace(/[^a-zA-Z0-9._-]/g, "");
@@ -254,7 +269,7 @@ async function getPdfPageCount(file: File): Promise<number> {
   }
 }
 
-// â”€â”€â”€ Micro-components â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Micro-components ─────────────────────────────────────────────────────────
 
 
 
@@ -278,7 +293,7 @@ function StatusBadge({ processed }: { processed: boolean }) {
       </span>;
 }
 
-// â”€â”€â”€ Main Page â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Main Page ────────────────────────────────────────────────────────────────
 
 function GstInvoicePage() {
   const { data: session, status } = useSession();
@@ -294,6 +309,18 @@ function GstInvoicePage() {
     [lovData]
   );
 
+  const getLovLabel = useCallback(
+    (field: string, id: number | null | undefined): string | null => {
+      if (id == null) return null;
+      const found = (lovData[field] ?? []).find((l: any) => Number(l.value) === id);
+      return found ? String(found.label) : null;
+    },
+    [lovData]
+  );
+
+  const docReceivedStatusId = useMemo(() => getLovId("Task Status", "Document Received"), [getLovId]);
+  const docPendingStatusId   = useMemo(() => getLovId("Task Status", "Document Pending"),  [getLovId]);
+
   // Resolved LOV IDs — no hardcoding, survives migration
   // ── URL param prefill (from task page navigation) ──────────────────────────
   const paramTaskId   = searchParams.get("task_id");     // set when navigating from task page
@@ -302,6 +329,9 @@ function GstInvoicePage() {
   const paramFinYear  = searchParams.get("fin_year");    // "2024-25" format
   const paramGstRegId = searchParams.get("gst_reg_id");  // gstn reg_typ_id
   const paramBillType = searchParams.get("bill_type");   // "Purchase" / "Sales"
+
+  // ── Doc-pending → Document Received confirmation ──────────────────────────
+  const [docPendingConfirmOpen, setDocPendingConfirmOpen] = useState(false);
 
   // ── Full doc task close modal state ────────────────────────────────────────
   const [showFullDocModal, setShowFullDocModal] = useState(false);
@@ -317,10 +347,9 @@ function GstInvoicePage() {
   const [pendingTaskInfo, setPendingTaskInfo] = useState<{ subject: string | null; description: string | null } | null | undefined>(undefined);
 
   // Client master list
-  const [clients, setClients] = useState<GstClient[]>([]);
-  const [clientsLoading, setClientsLoading] = useState(false);
+  const { clients, clientsLoading, includeInactive, setIncludeInactive } = useGstClients(status);
 
-  // â”€â”€ Upload form state â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Upload form state ────────────────────────────────────────────
   const [upGroup, setUpGroup] = useState("");
   const [upClient, setUpClient] = useState("");
   const [upGstnText, setUpGstnText] = useState("");   // free-text GST number
@@ -329,6 +358,7 @@ function GstInvoicePage() {
   const [upBillType, setUpBillType] = useState("");
   const [upFullDoc, setUpFullDoc] = useState(false);
   const [upExpectedDocs, setUpExpectedDocs] = useState("");  // required when upFullDoc=true
+  const [upHsnFlag, setUpHsnFlag] = useState(false);           // user-confirmed HSN flag (default sourced from GSTN reg)
   const [upCancelBill, setUpCancelBill] = useState(false);
   // staging: files being selected before queuing
   const [stageSplit, setStageSplit] = useState("0");
@@ -336,16 +366,48 @@ function GstInvoicePage() {
   const [editingInvCount, setEditingInvCount] = useState<{ bi: number; fi: number; val: string } | null>(null);
   const [stageFiles, setStageFiles] = useState<File[]>([]);
   const [stageDragging, setStageDragging] = useState(false);
-  const stageFileInputRef = useRef<HTMLInputElement>(null);
+  const stageFileInputRef      = useRef<HTMLInputElement>(null);
+  const docPendingUpgradedRef  = useRef(false); // set after status-upgrade to skip second check
   // batches queued for final submit
   const [stagedBatches, setStagedBatches] = useState<{ splitPages: string; files: StagedFile[] }[]>([]);
+
+  // Task resolved for current upload params (undefined = not yet fetched, null = fetched / not found)
+  const [upTask, setUpTask] = useState<{
+    task_id: number;
+    subject: string | null;
+    status_id: number | null;
+    parent_task_id: number | null;
+    parent_task_id_ref: number | null;  // same as parent_task_id, carried for display
+    parent_status_id: number | null;
+    parent_subject: string | null;
+  } | null | undefined>(undefined);
+  const [upTaskLoading, setUpTaskLoading] = useState(false);
+
+  // Inline task creation form (shown when upTask === null)
+  const [showCreateTask,        setShowCreateTask]        = useState(false);
+  const [createTaskSubject,     setCreateTaskSubject]     = useState("");
+  const [createTaskDesc,        setCreateTaskDesc]        = useState("");
+  const [createTaskTargetDate,  setCreateTaskTargetDate]  = useState("");
+  const [createTaskLoading,     setCreateTaskLoading]     = useState(false);
+  const [createTaskErr,         setCreateTaskErr]         = useState<string | null>(null);
+  const [myEmployeeId,          setMyEmployeeId]          = useState<number | null>(null);
+
+  // inv_group_t record for current GSTN+period+bill_type (fetched when upFullDoc=true)
+  const [upGroupRecord, setUpGroupRecord] = useState<{
+    id: number;
+    state: string | null;
+    expected_docs: number;
+    actual_docs: number | null;
+    full_doc_up: boolean | null;
+  } | null | undefined>(undefined);
+  const [upGroupLoading, setUpGroupLoading] = useState(false);
 
   // Upload progress tracking
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{ file: string; status: "pending" | "uploading" | "done" | "error" }[]>([]);
   const [hashChecking, setHashChecking] = useState(false);
 
-  // â”€â”€ Search form state â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Search form state ─────────────────────────────────────────────
   const [srchGroup, setSrchGroup] = useState("");
   const [srchClient, setSrchClient] = useState("");
   const [srchGstn, setSrchGstn] = useState("");
@@ -355,7 +417,7 @@ function GstInvoicePage() {
   const [searching, setSearching] = useState(false);
   const [searched, setSearched] = useState(false);
 
-  // â”€â”€ Files modal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Files modal ───────────────────────────────────────────────────
   const [filesModalOpen, setFilesModalOpen] = useState(false);
   const [filesModalRow, setFilesModalRow] = useState<UploadRow | null>(null);
   const [filesModalData, setFilesModalData] = useState<UploadFile[]>([]);
@@ -371,12 +433,14 @@ function GstInvoicePage() {
     setTimeout(() => setToast(null), 5000);
   }, []);
 
-  // â”€â”€ Derived options â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Derived options ───────────────────────────────────────────────
 
-  const groupOptions = useMemo(
-    () => (lovData["Group"] ?? []).map((g) => ({ label: g.label, value: String(g.value) })),
-    [lovData]
-  );
+  const groupOptions = useMemo(() => {
+    const groupsInClients = new Set(clients.map((c) => String(c.group_id)));
+    return (lovData["Group"] ?? [])
+      .filter((g) => groupsInClients.has(String(g.value)))
+      .map((g) => ({ label: g.label, value: String(g.value) }));
+  }, [lovData, clients]);
 
   const clientsForGroup = useCallback((groupId: string) =>
     clients.filter((c) => !groupId || String(c.group_id) === groupId),
@@ -402,7 +466,7 @@ function GstInvoicePage() {
 
   // Look up GSTN string from reg_typ_id across all loaded clients
   const getRegNo = useCallback((regTypId: number | null): string => {
-    if (!regTypId) return "â€”";
+    if (!regTypId) return "—";
     for (const c of clients) {
       const r = c.reg_nos.find((x) => x.reg_typ_id === regTypId);
       if (r) return r.reg_no;
@@ -414,13 +478,43 @@ function GstInvoicePage() {
     clients.find((c) => String(c.client_id) === upClient) ?? null,
     [clients, upClient]);
 
-  // â”€â”€ Effects â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // HSN required flag for the currently selected GSTN registration
+  const upHsnRequiredFlag = useMemo(() => {
+    if (!upGstnRegId) return false;
+    for (const c of clients) {
+      const r = c.reg_nos.find((x) => x.reg_typ_id === upGstnRegId);
+      if (r) return r.hsn_required_flag ?? false;
+    }
+    return false;
+  }, [clients, upGstnRegId]);
+
+  // Sync the user-editable HSN flag whenever the selected GSTN changes
+  useEffect(() => {
+    setUpHsnFlag(upHsnRequiredFlag);
+  }, [upHsnRequiredFlag]);
+
+  // Fetch current user's employee_id (used for assigned_to_id on inline task creation)
   useEffect(() => {
     if (status !== "authenticated") return;
-    fetchClients();
+    const uid = (session?.user as any)?.userId;
+    if (!uid) return;
+    gql(`query { sysadmin_user_t(where: { user_id: { _eq: ${uid} } }) { employee_id } }`)
+      .then((d: any) => { setMyEmployeeId(d?.sysadmin_user_t?.[0]?.employee_id ?? null); })
+      .catch(() => {});
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status]);
 
+  // Reset the inline create-task form whenever key upload fields change
+  useEffect(() => {
+    setShowCreateTask(false);
+    setCreateTaskSubject("");
+    setCreateTaskDesc("");
+    setCreateTaskTargetDate("");
+    setCreateTaskErr(null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [upClient, upGstnRegId, upPeriod, upBillType]);
+
+  // ── Effects ───────────────────────────────────────────────────────
   // Prefill upload form from URL params (navigated from task page)
   const prefillAppliedRef = useRef(false);
   useEffect(() => {
@@ -467,6 +561,10 @@ function GstInvoicePage() {
   // When client changes via dropdown: auto-fill GSTN text if only one option
   useEffect(() => {
     if (!upClient) return;
+    // Clear staged queue and file picker when client changes
+    setStagedBatches([]);
+    setStageFiles([]);
+    if (stageFileInputRef.current) stageFileInputRef.current.value = "";
     const c = clients.find((x) => String(x.client_id) === upClient);
     if (!c) return;
     if (c.reg_nos.length === 1) {
@@ -494,26 +592,97 @@ function GstInvoicePage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [upGstnText, clients]);
 
-  async function fetchClients() {
-    setClientsLoading(true);
-    try {
-      const data = await gql(QUERY_GST_CLIENTS);
-      const raw: any[] = data?.party_client_t ?? [];
-      const mapped: GstClient[] = raw.map((r) => ({
-        client_id: r.client_id,
-        trade_name: r.trade_name ?? "â€”",
-        group_id: r.group_id ?? 0,
-        reg_nos: r.reg_typ_ts ?? [],
-      }));
-      setClients(mapped);
-    } catch (e: any) {
-      showToast("error", e.message || "Failed to load clients");
-    } finally {
-      setClientsLoading(false);
+  // Fetch inv_group_t state when full-doc flag is on + all key fields are filled
+  useEffect(() => {
+    if (!upFullDoc || !upGstnRegId || !upPeriod || !upBillType) {
+      setUpGroupRecord(undefined);
+      return;
     }
-  }
+    let cancelled = false;
+    setUpGroupLoading(true);
+    setUpGroupRecord(undefined);
+    (async () => {
+      try {
+        const data = await gql(QUERY_FETCH_INV_GROUP_STATE, {
+          gstn_reg_id: upGstnRegId,
+          period:      upPeriod,
+          bill_type:   upBillType,
+        });
+        if (cancelled) return;
+        const row = data?.inv_processing_inv_group_t?.[0] ?? null;
+        setUpGroupRecord(row ? {
+          id:            row.id,
+          state:         row.state ?? null,
+          expected_docs: row.expected_docs,
+          actual_docs:   row.actual_docs ?? null,
+          full_doc_up:   row.full_doc_up ?? null,
+        } : null);
+        // Pre-fill expected docs when there is a count mismatch
+        if (row?.state === 'count_not_match') {
+          setUpExpectedDocs(String(row.expected_docs ?? ''));
+        }
+      } catch {
+        if (!cancelled) setUpGroupRecord(null);
+      } finally {
+        if (!cancelled) setUpGroupLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [upFullDoc, upGstnRegId, upPeriod, upBillType]);
 
-  // â”€â”€ Upload handler â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // Fetch task when all upload fields are filled (group+client+gstn+period+billType)
+  useEffect(() => {
+    if (!upClient || !upGstnRegId || !upPeriod || !upBillType) {
+      setUpTask(undefined);
+      return;
+    }
+    let cancelled = false;
+    setUpTaskLoading(true);
+    setUpTask(undefined);
+    (async () => {
+      try {
+        const data = await gql(QUERY_FETCH_TASK, {
+          client_id:  Number(upClient),
+          period:     upPeriod,
+          gst_reg_id: upGstnRegId,
+          bill_type:  upBillType,
+        });
+        if (cancelled) return;
+        const row = data?.task_task_t?.[0] ?? null;
+        if (!row) { setUpTask(null); return; }
+        // If the task has a parent, also fetch parent status
+        let parentStatusId: number | null = null;
+        let parentSubject: string | null = null;
+        if (row.parent_task_id) {
+          try {
+            const pd = await gql(QUERY_FETCH_PARENT_TASK_STATUS, { task_id: row.parent_task_id });
+            const pr = pd?.task_task_t?.[0] ?? null;
+            parentStatusId = pr?.status_id ?? null;
+            parentSubject  = pr?.subject  ?? null;
+          } catch { /* non-critical */ }
+        }
+        if (cancelled) return;
+        setUpTask({
+          task_id:            row.task_id,
+          subject:            row.subject ?? null,
+          status_id:          row.status_id ?? null,
+          parent_task_id:     row.parent_task_id ?? null,
+          parent_task_id_ref: row.parent_task_id ?? null,
+          parent_status_id:   parentStatusId,
+          parent_subject:     parentSubject,
+        });
+      } catch {
+        if (!cancelled) setUpTask(null);
+      } finally {
+        if (!cancelled) setUpTaskLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [upClient, upGstnRegId, upPeriod, upBillType]);
+
+  // ── Upload handler ────────────────────────────────────────────────
 
   function addFilesToBatch(files: StagedFile[], splitPages: string) {
     if (files.length === 0) return;
@@ -589,7 +758,7 @@ function GstInvoicePage() {
             }
           }
         } catch {
-          // Hash check failed â€” treat as unique (non-blocking)
+          // Hash check failed — treat as unique (non-blocking)
           seenNamesThisBatch.add(cleanName);
           uniqueFiles.push({ file, hash: null });
         }
@@ -632,7 +801,7 @@ function GstInvoicePage() {
       const details = invalidFiles
         .map((f) => `"${f.name}" has ${f.pages} pages, which is not divisible by ${splitPages}`)
         .join("; ");
-      showToast("error", `Split mismatch â€” ${details}. Please fix the pages per invoice or re-upload the correct file.`);
+      showToast("error", `Split mismatch — ${details}. Please fix the pages per invoice or re-upload the correct file.`);
       return;
     }
 
@@ -645,6 +814,30 @@ function GstInvoicePage() {
     setStageFiles([]);
     if (stageFileInputRef.current) stageFileInputRef.current.value = "";
     setRightTab("queue");
+  }
+
+  // Confirm status upgrade: change both tasks Document Pending → Document Received, then continue upload
+  async function handleConfirmDocPendingUpgrade() {
+    setDocPendingConfirmOpen(false);
+    const userId = (session?.user as any)?.userId ?? null;
+    try {
+      if (upTask?.task_id) {
+        await gql(MUTATION_UPDATE_TASK, {
+          task_id: upTask.task_id,
+          _set: { status_id: docReceivedStatusId, last_updated_by: userId },
+        });
+      }
+      if (upTask?.parent_task_id) {
+        await gql(MUTATION_UPDATE_TASK, {
+          task_id: upTask.parent_task_id,
+          _set: { status_id: docReceivedStatusId, last_updated_by: userId },
+        });
+      }
+      docPendingUpgradedRef.current = true;
+      handleUpload();
+    } catch (e: any) {
+      showToast("error", "Failed to update task status: " + (e.message || "Unknown error"));
+    }
   }
 
   async function handleUpload() {
@@ -667,23 +860,25 @@ function GstInvoicePage() {
         showToast("error", "Please enter a valid Expected Documents count for Full Document upload.");
         return;
       }
-      try {
-        if (!upGstnRegId) throw new Error("GSTN not selected");
-        const checkData = await gql(QUERY_FULL_DOC_CHECK, {
-          gstn_reg_id: upGstnRegId,
-          period: upPeriod,
-          bill_type: upBillType,
-        });
-        if ((checkData?.inv_processing_inv_group_t?.length ?? 0) > 0) {
-          showToast("warning",
-            `Permission Denied! ${selectedUpClient?.trade_name} of ${upPeriod} already has a full document uploaded.`
-          );
-          return;
-        }
-      } catch (e: any) {
-        showToast("error", "Full document check failed: " + (e.message || "unknown"));
+      // Block if already fully uploaded — unless it's a count_not_match correction
+      if (upGroupRecord?.full_doc_up && upGroupRecord?.state !== 'count_not_match') {
+        showToast("warning",
+          `Permission Denied! ${selectedUpClient?.trade_name} of ${upPeriod} already has a full document uploaded.`
+        );
         return;
       }
+      // If any task is still Document Pending, ask user to confirm status upgrade
+      if (!docPendingUpgradedRef.current) {
+        const childLbl  = getLovLabel("Task Status", upTask?.status_id ?? null);
+        const parentLbl = getLovLabel("Task Status", upTask?.parent_status_id ?? null);
+        const anyPending = childLbl === "Document Pending" ||
+          (!!upTask?.parent_task_id && parentLbl === "Document Pending");
+        if (anyPending) {
+          setDocPendingConfirmOpen(true);
+          return;
+        }
+      }
+      docPendingUpgradedRef.current = false;
     }
 
     // Flatten all batches
@@ -700,7 +895,7 @@ function GstInvoicePage() {
 
     const userId = (session?.user as any)?.userId ?? null;
     const recordsToInsert: any[] = [];
-    const stagedSfs: StagedFile[] = [];   // parallel to recordsToInsert â€” for warninglog
+    const stagedSfs: StagedFile[] = [];   // parallel to recordsToInsert — for warninglog
     const skipped: string[] = [];
 
     try {
@@ -798,7 +993,7 @@ function GstInvoicePage() {
             collide_id: String(docId),
             description:
               `Invoice count manually edited for "${sf.file.name}": ` +
-              `computed ${sf.originalInvoiceCount} (${sf.pdfPageCount} pages) â†’ changed to ${sf.invoiceCount}`,
+              `computed ${sf.originalInvoiceCount} (${sf.pdfPageCount} pages) → changed to ${sf.invoiceCount}`,
             collide_with: String(sf.originalInvoiceCount),
             created_by: userId ?? -1,
             approve_flag: false,
@@ -811,56 +1006,59 @@ function GstInvoicePage() {
         } catch { /* warninglog failure is non-critical */ }
       }
 
-      // If full doc: call complete_gst_group backend function, then prompt for task close
+      // If full doc: insert inv_group_t record, then prompt for task close
       if (upFullDoc) {
         const fnUserId = (session?.user as any)?.userId ?? null;
+        const cgGroupTaskId: number | null = upTask?.task_id ?? null;
 
-        // Step 1: complete_gst_group — MUST succeed before we open task close modal
-        let cgGroupTaskId: number | null = null;
+        // Log HSN flag override if user changed it from the GSTN default
+        if (upHsnFlag !== upHsnRequiredFlag) {
+          try {
+            await gql(MUTATION_INSERT_WARNINGLOG, { objects: [{
+              ref_table:   "inv_group_t",
+              collide_id:  `${upGstnRegId}_${upPeriod}_${upBillType}`,
+              description: `HSN flag overridden at upload: default from reg_typ_t was ${
+                upHsnRequiredFlag ? "true" : "false"
+              }, user set to ${upHsnFlag ? "true" : "false"}`,
+              collide_with: String(upHsnRequiredFlag),
+              created_by:   fnUserId ?? -1,
+              approve_flag: false,
+            }] });
+          } catch { /* non-critical */ }
+        }
+
+        // Insert or update inv_group_t — only executed when full_doc_up is true
         try {
-          const cgReq = {
-            client_id:     Number(upClient),
-            bill_type:     upBillType,
-            gstn_reg_id:   upGstnRegId,
-            period:        upPeriod,
-            expected_docs: Number(upExpectedDocs) || 0,
-          };
-          console.log("[complete_gst_group] request:", cgReq);
-          const cgRes = await gql(MUTATION_CALL_FN, {
-            object: {
-              user_id: fnUserId,
-              obj_name: "inv_processing.complete_gst_group",
-              request: cgReq,
-            },
-          });
-          const cgResp = cgRes?.action?.returning?.[0]?.response;
-          console.log("[complete_gst_group] response:", cgResp);
-          if (cgResp?.status === "error") {
-            showToast("error", cgResp.message || "Failed to mark full document group.");
-            resetUploadForm();
-            return;  // abort — don't open task close modal
+          if (upGroupRecord?.state === 'count_not_match') {
+            // UPDATE existing record: correct the expected_docs
+            await gql(MUTATION_UPDATE_INV_GROUP_COUNT, {
+              id:            upGroupRecord.id,
+              expected_docs: Number(upExpectedDocs) || 0,
+            });
+          } else {
+            // INSERT new group record
+            await gql(MUTATION_INSERT_INV_GROUP, {
+              object: {
+                gstn_reg_id:        upGstnRegId,
+                period:             upPeriod,
+                bill_type:          upBillType,
+                expected_docs:      Number(upExpectedDocs) || 0,
+                actual_docs:        recordsToInsert.length,
+                full_doc_up:        true,
+                task_id:            cgGroupTaskId,
+                hsn_flag:           upHsnFlag,
+                created_by:         fnUserId,
+                created_at:         nowTimestamp(),
+              },
+            });
           }
         } catch (e: any) {
-          showToast("error", e.message || "Failed to mark full document group.");
+          showToast("error", e.message || "Failed to record full document group.");
           resetUploadForm();
-          return;  // abort
+          return;  // abort — don't open task close modal
         }
 
-        // Step 2: Verify inv_group_t has a task_id linked (set by complete_gst_group)
-        try {
-          const grpData = await gql(QUERY_FETCH_GROUP_TASK, {
-            gstn_reg_id: upGstnRegId!,
-            period:      upPeriod,
-            bill_type:   upBillType,
-          });
-          const grpRow = grpData?.inv_processing_inv_group_t?.[0] ?? null;
-          cgGroupTaskId = grpRow?.task_id ?? null;
-          console.log("[inv_group_t] row:", grpRow, "→ task_id:", cgGroupTaskId);
-        } catch (e) {
-          console.warn("[inv_group_t] fetch failed:", e);
-        }
-
-        // Step 3: Prepare modal state
+        // Prepare modal state
         const shortMonths = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
         const fullMonths  = ["January","February","March","April","May","June","July","August","September","October","November","December"];
         const [monPart, yrPart] = upPeriod.split("-");
@@ -931,12 +1129,101 @@ function GstInvoicePage() {
 
   function resetUploadForm() {
     setUpGroup(""); setUpClient(""); setUpGstnText(""); setUpGstnRegId(null);
-    setUpBillType(""); setUpPeriod(""); setUpFullDoc(false); setUpExpectedDocs(""); setUpCancelBill(false);
+    setUpBillType(""); setUpPeriod(""); setUpFullDoc(false); setUpExpectedDocs(""); setUpHsnFlag(upHsnRequiredFlag); setUpCancelBill(false);
     setStageSplit("0"); setStageCustomSplit(""); setStageFiles([]); setStagedBatches([]); setUploadProgress([]);
     setHashChecking(false);
     setEditingInvCount(null);
+    setUpTask(undefined); setUpTaskLoading(false);
+    setShowCreateTask(false); setCreateTaskSubject(""); setCreateTaskDesc(""); setCreateTaskTargetDate(""); setCreateTaskErr(null);
+    setUpGroupRecord(undefined); setUpGroupLoading(false);
     if (stageFileInputRef.current) stageFileInputRef.current.value = "";
     if (searchResults.length > 0) { setSearchResults([]); setSearched(false); }
+  }
+
+  // Create a new GST task inline when no task is found for the selected combination
+  async function handleCreateTask() {
+    if (!upClient || !upGstnRegId || !upPeriod || !upBillType) return;
+    if (!createTaskSubject.trim()) { setCreateTaskErr("Subject is required"); return; }
+    if (!createTaskTargetDate)    { setCreateTaskErr("Target Date is required"); return; }
+    setCreateTaskLoading(true); setCreateTaskErr(null);
+    try {
+      const userId = (session?.user as any)?.userId ?? null;
+      const now    = nowTimestamp();
+      // Derive financial year from period ("Jan-25" → "2024-25")
+      const shortMonths = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+      const [monPart, yrPart] = upPeriod.split("-");
+      const monIdx  = shortMonths.indexOf(monPart);
+      const yrNum   = 2000 + parseInt(yrPart, 10);
+      const finYear = monIdx >= 3
+        ? `${yrNum}-${String(yrNum + 1).slice(-2)}`
+        : `${yrNum - 1}-${String(yrNum).slice(-2)}`;
+
+      const gstFilingServiceId = getLovId("Services", "GST Filing");
+
+      // Insert task
+      const result = await gql(MUTATION_INSERT_TASK, {
+        objects: [{
+          client_id:         Number(upClient),
+          service_id:        gstFilingServiceId,
+          status_id:         docReceivedStatusId,
+          gst_reg_id:        upGstnRegId,
+          bill_type:         upBillType,
+          period:            upPeriod,
+          fin_year:          finYear,
+          subject:           createTaskSubject.trim(),
+          description:       createTaskDesc.trim() || null,
+          target_date:       createTaskTargetDate,
+          assigned_to_id:    myEmployeeId,
+          created_by:        userId,
+          creation_date:     now,
+          last_updated_by:   userId,
+          last_updated_date: now,
+        }]
+      });
+      const newTaskId: number | null = result?.insert_task_task_t?.returning?.[0]?.task_id ?? null;
+      if (!newTaskId) throw new Error("Task creation failed — no ID returned");
+
+      // Task activity log
+      await gql(MUTATION_INSERT_TASK_UPDATE, {
+        objects: [{
+          task_id:    newTaskId,
+          u_sub:      "Task Created",
+          u_desc:     `Created from Invoice Upload page. GSTN: ${upGstnText}, Period: ${upPeriod}, Bill Type: ${upBillType}.`,
+          time_spent: 0,
+          created_by: userId,
+        }]
+      });
+
+      // Warning log — record that a task was created inline (no prior task existed)
+      try {
+        await gql(MUTATION_INSERT_WARNINGLOG, { objects: [{
+          ref_table:    "task_t",
+          collide_id:   String(newTaskId),
+          description:  `Task #${newTaskId} created inline from Invoice Upload page — no prior task found. ` +
+                        `Client: ${selectedUpClient?.trade_name ?? upClient}, GSTN: ${upGstnText}, ` +
+                        `Period: ${upPeriod}, Bill Type: ${upBillType}.`,
+          collide_with: "no_prior_task",
+          created_by:   userId ?? -1,
+          approve_flag: false,
+        }] });
+      } catch { /* non-critical */ }
+
+      // Populate upTask immediately so the upload form becomes available
+      setUpTask({
+        task_id:            newTaskId,
+        subject:            createTaskSubject.trim(),
+        status_id:          docReceivedStatusId,
+        parent_task_id:     null,
+        parent_task_id_ref: null,
+        parent_status_id:   null,
+        parent_subject:     null,
+      });
+      setShowCreateTask(false);
+    } catch (e: any) {
+      setCreateTaskErr(e.message ?? "Failed to create task");
+    } finally {
+      setCreateTaskLoading(false);
+    }
   }
 
   // Submit full-doc task close (task.complete_gst_task)
@@ -980,7 +1267,7 @@ function GstInvoicePage() {
     }
   }
 
-  // â”€â”€ Search handler â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Search handler ────────────────────────────────────────────────
   function handleSearchClick() {
     if (!srchClient && !srchPeriod) {
       showToast("error", "Please select at least a Client or Period to search.");
@@ -1005,15 +1292,46 @@ function GstInvoicePage() {
       const raw: any[] = data?.inv_processing_inv_up_doc_t ?? [];
       const rows: UploadRow[] = raw.map((r) => ({
         client_id: r.client_id,
-        trade_name: r.client_t?.trade_name ?? "â€”",
+        trade_name: r.client_t?.trade_name ?? "—",
         gst_bill: r.gst_bill,
         period: r.period,
-        gstn_reg_id: r.gstn_reg_id ?? null,  // integer reg_typ_id
+        gstn_reg_id: r.gstn_reg_id ?? null,
         processed: r.processed ?? false,
         inv_split_count: r.inv_split_count ?? null,
         cancelled_bill_flag: r.cancelled_bill_flag ?? false,
         full_doc_up: r.full_doc_up ?? false,
+        group_state: null,
+        group_expected_docs: null,
+        group_actual_docs: null,
       }));
+
+      // Fetch inv_group_t state for full-doc rows (informational — non-blocking)
+      const fullDocRows = rows.filter((r) => r.full_doc_up && r.gstn_reg_id != null);
+      if (fullDocRows.length > 0) {
+        try {
+          const orClauses = fullDocRows.map((r) => ({
+            gstn_reg_id: { _eq: r.gstn_reg_id },
+            period:      { _eq: r.period },
+            bill_type:   { _eq: r.gst_bill },
+          }));
+          const grpData = await gql(QUERY_FETCH_BROWSE_GROUP_STATES, { where: { _or: orClauses } });
+          const grpRows: any[] = grpData?.inv_processing_inv_group_t ?? [];
+          // Build lookup (latest record per key wins — already ordered desc)
+          const grpMap = new Map<string, { state: string | null; expected_docs: number | null; actual_docs: number | null }>();
+          for (const g of grpRows) {
+            const key = `${g.gstn_reg_id}|${g.period}|${g.bill_type}`;
+            if (!grpMap.has(key)) grpMap.set(key, { state: g.state ?? null, expected_docs: g.expected_docs ?? null, actual_docs: g.actual_docs ?? null });
+          }
+          for (const row of rows) {
+            if (row.full_doc_up && row.gstn_reg_id != null) {
+              const key = `${row.gstn_reg_id}|${row.period}|${row.gst_bill}`;
+              const grp = grpMap.get(key);
+              if (grp) { row.group_state = grp.state; row.group_expected_docs = grp.expected_docs; row.group_actual_docs = grp.actual_docs; }
+            }
+          }
+        } catch { /* non-critical — group state is informational */ }
+      }
+
       setSearchResults(rows);
       setSearched(true);
       if (rows.length === 0) showToast("info", "No records found for the selected filters.");
@@ -1029,7 +1347,7 @@ function GstInvoicePage() {
     setSearchResults([]); setSearched(false);
   }
 
-  // â”€â”€ View files modal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── View files modal ──────────────────────────────────────────────
   async function openFilesModal(row: UploadRow) {
     setFilesModalRow(row);
     setFilesModalData([]);
@@ -1050,19 +1368,19 @@ function GstInvoicePage() {
     }
   }
 
-  // â”€â”€ Drag-drop â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Drag-drop ─────────────────────────────────────────────────────
   function handleDrop(e: React.DragEvent) {
     e.preventDefault(); setStageDragging(false);
     const newFiles = Array.from(e.dataTransfer.files);
     setStageFiles((prev) => [...prev, ...newFiles]);
   }
 
-  // â”€â”€â”€ Render â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─── Render ───────────────────────────────────────────────────────
 
   return (
     <div className="h-full flex flex-col overflow-hidden bg-slate-50">
 
-      {/* â”€â”€ Toast â”€â”€ */}
+      {/* ── Toast ── */}
       {toast && (
         <div className={`fixed top-4 right-4 z-50 flex items-center gap-2 px-4 py-3 rounded-xl shadow-lg text-sm font-medium max-w-md
           ${toast.type === "success" ? "bg-emerald-500 text-white"
@@ -1074,7 +1392,7 @@ function GstInvoicePage() {
         </div>
       )}
 
-      {/* â”€â”€ Files Modal â”€â”€ */}
+      {/* ── Files Modal ── */}
       {filesModalOpen && (
         <div className="fixed inset-0 z-40 bg-black/40 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[80vh]">
@@ -1132,13 +1450,13 @@ function GstInvoicePage() {
         </div>
       )}
 
-      {/* â”€â”€ Header â”€â”€ */}
+      {/* ── Header ── */}
       <PageHeader category="GST" title="Invoice Management" />
 
-      {/* â”€â”€ Body â”€â”€ */}
+      {/* ── Body ── */}
       <div className="flex-1 overflow-hidden p-4 flex gap-4">
 
-        {/* Ã¢â€¢ÂÃ¢â€¢Â LEFT: Upload Card Ã¢â€¢ÂÃ¢â€¢Â */}
+        {/* LEFT: Upload Card */}
         <div className="w-80 shrink-0 flex flex-col bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
 
           {/* Card header */}
@@ -1151,7 +1469,7 @@ function GstInvoicePage() {
             <h2 className="text-xs font-bold text-indigo-800 uppercase tracking-wide">Upload Invoices</h2>
             <button
               onClick={resetUploadForm}
-              title="New â€” clear form"
+              title="New — clear form"
               className="ml-auto flex items-center gap-1 text-[10px] font-semibold text-indigo-400 hover:text-indigo-700 transition">
               <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
@@ -1163,7 +1481,7 @@ function GstInvoicePage() {
           {/* Form fields */}
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
 
-            {/* GSTN â€” free text, auto-resolves group/client */}
+            {/* GSTN — free text, auto-resolves group/client */}
             <div>
               <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                 GSTN <span className="text-red-400">*</span>
@@ -1176,7 +1494,7 @@ function GstInvoicePage() {
                   setUpGstnText(v);
                   if (!v) { setUpGroup(""); setUpClient(""); setUpGstnRegId(null); }
                 }}
-                placeholder="Type GST number to searchâ€¦"
+                placeholder="Type GST number to search…"
                 maxLength={15}
                 spellCheck={false}
                 className={`w-full px-2.5 py-1.5 text-xs font-mono border rounded-lg bg-white
@@ -1198,12 +1516,12 @@ function GstInvoicePage() {
               )}
             </div>
 
-            {/* Group + Client â€” for manual selection or shown auto-filled */}
+            {/* Group + Client — for manual selection or shown auto-filled */}
             <div>
               <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                 Group <span className="text-red-400">*</span>
               </label>
-              <SearchSelect value={upGroup} options={groupOptions} loading={lovLoading}
+              <SearchSelect value={upGroup} options={groupOptions} loading={lovLoading || clientsLoading}
                 onChange={(v) => { setUpGroup(v); setUpClient(""); setUpGstnText(""); setUpGstnRegId(null); }}
                 placeholder="Select group" />
             </div>
@@ -1232,7 +1550,7 @@ function GstInvoicePage() {
               )}
             </div>
 
-            {/* Period + Bill Type â€” single row */}
+            {/* Period + Bill Type — single row */}
             <div className="flex gap-2">
               <div className="flex-1">
                 <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
@@ -1253,122 +1571,311 @@ function GstInvoicePage() {
               </div>
             </div>
 
-            {/* Toggles row */}
-            <div className="flex items-center gap-4 pt-1 pb-1">
-              <label className="flex items-center gap-2 cursor-pointer select-none">
-                <Toggle on={upFullDoc} onToggle={() => setUpFullDoc(!upFullDoc)} />
-                <span className="text-[11px] font-semibold text-slate-600">Full Document</span>
-              </label>
-              <label className="flex items-center gap-2 cursor-pointer select-none">
-                <Toggle on={upCancelBill} onToggle={() => setUpCancelBill(!upCancelBill)} />
-                <span className="text-[11px] font-semibold text-slate-600">Cancelled Bill</span>
-              </label>
-            </div>
-
-            {/* Expected Documents — shown only when Full Document is toggled on */}
-            {upFullDoc && (
+            {/* Task lookup status — shown after all 5 fields are filled */}
+            {upClient && upGstnRegId && upPeriod && upBillType && (
               <div>
-                <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                  Expected Documents <span className="text-red-400">*</span>
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  value={upExpectedDocs}
-                  onChange={(e) => setUpExpectedDocs(e.target.value)}
-                  placeholder="Enter expected document count"
-                  className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-400"
-                />
+                {upTaskLoading ? (
+                  <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200">
+                    <SmallSpinner />
+                    <span className="text-[11px] text-slate-500">Finding task…</span>
+                  </div>
+                ) : upTask ? (() => {
+                  const childStatusLabel  = getLovLabel("Task Status", upTask.status_id);
+                  const parentStatusLabel = getLovLabel("Task Status", upTask.parent_status_id);
+                  const childReceived  = childStatusLabel  === "Document Received";
+                  const parentReceived = !upTask.parent_task_id || parentStatusLabel === "Document Received";
+                  const childPending   = childStatusLabel  === "Document Pending";
+                  const parentPending  = !upTask.parent_task_id || parentStatusLabel === "Document Pending";
+                  // "OK" means Document Received or Document Pending (upload allowed)
+                  const childOk  = childReceived  || childPending;
+                  const parentOk = parentReceived || parentPending;
+                  const allOk    = childOk && parentOk;
+                  const allReady = childReceived && parentReceived; // fully ready (green)
+                  return (
+                    <div className={`rounded-lg border p-3 space-y-1.5 ${
+                      allReady ? "bg-emerald-50 border-emerald-200"
+                        : allOk ? "bg-amber-50 border-amber-200"
+                        : "bg-red-50 border-red-200"}`}>
+                      <p className={`text-[10px] font-bold uppercase tracking-wide ${
+                        allReady ? "text-emerald-700" : allOk ? "text-amber-700" : "text-red-700"}`}>
+                        {allReady ? "Task Ready" : allOk ? "Document Pending" : "Status Check Failed"}
+                      </p>
+                      {/* Accountant task row */}
+                      <div className="flex items-center gap-2">
+                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          childReceived ? "bg-emerald-500" : childPending ? "bg-amber-400" : "bg-red-400"}`} />
+                        <span className="text-[11px] font-semibold text-slate-700 flex-1 truncate">
+                          Accountant Task #{upTask.task_id}
+                          {upTask.subject ? ` — ${upTask.subject}` : ""}
+                        </span>
+                        <span className={`text-[10px] font-bold shrink-0 ${
+                          childReceived ? "text-emerald-600" : childPending ? "text-amber-600" : "text-red-500"}`}>
+                          {childStatusLabel ?? "—"}
+                        </span>
+                      </div>
+                      {/* Doc Collection task row (parent) */}
+                      {upTask.parent_task_id && (
+                        <div className="flex items-center gap-2">
+                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            parentReceived ? "bg-emerald-500" : parentPending ? "bg-amber-400" : "bg-red-400"}`} />
+                          <span className="text-[11px] font-semibold text-slate-700 flex-1 truncate">
+                            Doc Collection Task #{upTask.parent_task_id}
+                            {upTask.parent_subject ? ` — ${upTask.parent_subject}` : ""}
+                          </span>
+                          <span className={`text-[10px] font-bold shrink-0 ${
+                            parentReceived ? "text-emerald-600" : parentPending ? "text-amber-600" : "text-red-500"}`}>
+                            {parentStatusLabel ?? "—"}
+                          </span>
+                        </div>
+                      )}
+                      {!allOk && (
+                        <p className="text-[10px] text-red-600 mt-1 pt-1.5 border-t border-red-100">
+                          Change status to <span className="font-bold">Document Received</span> on the task(s) marked above before uploading.
+                        </p>
+                      )}
+                      {allOk && !allReady && (
+                        <p className="text-[10px] text-amber-600 mt-1 pt-1.5 border-t border-amber-100">
+                          Upload allowed. Checking <span className="font-bold">Full Document</span> will update both tasks to Document Received automatically.
+                        </p>
+                      )}
+                    </div>
+                  );
+                })() : upTask === null ? (
+                  <div className="space-y-2">
+                    {/* Banner */}
+                    <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-amber-50 border border-amber-200">
+                      <div className="flex items-center gap-2">
+                        <svg className="w-3.5 h-3.5 text-amber-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+                        </svg>
+                        <span className="text-[11px] text-amber-700 font-medium">No task found for this selection</span>
+                      </div>
+                      {!showCreateTask && (
+                        <button
+                          onClick={() => {
+                            const tradeName = selectedUpClient?.trade_name ?? "";
+                            // Derive financial year for description pre-fill
+                            const shortMons = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+                            const [mon, yr] = upPeriod.split("-");
+                            const mIdx = shortMons.indexOf(mon);
+                            const yNum = 2000 + parseInt(yr, 10);
+                            const fy   = mIdx >= 3 ? `${yNum}-${String(yNum+1).slice(-2)}` : `${yNum-1}-${String(yNum).slice(-2)}`;
+                            setCreateTaskSubject(
+                              `GST ${upBillType} Filing (${upPeriod}) for ${tradeName} | GSTIN: ${upGstnText}`
+                            );
+                            setCreateTaskDesc(
+                              `Prepare ${upBillType} GST filing for ${tradeName} (GSTIN: ${upGstnText}) for period ${upPeriod} FY ${fy}`
+                            );
+                            setCreateTaskTargetDate(new Date().toISOString().slice(0, 10));
+                            setCreateTaskErr(null);
+                            setShowCreateTask(true);
+                          }}
+                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-bold hover:bg-indigo-700 transition shrink-0">
+                          <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                          </svg>
+                          Create Task
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Inline create task form */}
+                    {showCreateTask && (
+                      <div className="border border-indigo-200 rounded-lg p-3 bg-indigo-50/40 space-y-2.5">
+                        <p className="text-[10px] font-bold text-indigo-600 uppercase tracking-wider">New Task</p>
+
+                        <div>
+                          <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                            Subject <span className="text-red-400">*</span>
+                          </label>
+                          <input
+                            value={createTaskSubject}
+                            onChange={e => setCreateTaskSubject(e.target.value)}
+                            placeholder="Task subject"
+                            className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-400 bg-white"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                            Target Date <span className="text-red-400">*</span>
+                          </label>
+                          <input
+                            type="date"
+                            value={createTaskTargetDate}
+                            onChange={e => setCreateTaskTargetDate(e.target.value)}
+                            className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-400 bg-white"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] font-semibold text-slate-500 mb-1">Description</label>
+                          <textarea
+                            value={createTaskDesc}
+                            onChange={e => setCreateTaskDesc(e.target.value)}
+                            rows={2}
+                            placeholder="Optional description…"
+                            className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-400 bg-white resize-none"
+                          />
+                        </div>
+
+                        {createTaskErr && (
+                          <p className="text-[11px] text-red-600 bg-red-50 border border-red-200 rounded px-2 py-1">{createTaskErr}</p>
+                        )}
+
+                        <div className="flex justify-end gap-2 pt-0.5">
+                          <button
+                            onClick={() => setShowCreateTask(false)}
+                            className="px-3 py-1.5 rounded-lg text-[11px] font-semibold text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 transition">
+                            Cancel
+                          </button>
+                          <button
+                            onClick={handleCreateTask}
+                            disabled={createTaskLoading}
+                            className="px-3 py-1.5 rounded-lg text-[11px] font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 transition">
+                            {createTaskLoading ? "Creating…" : "Create Task"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : null}
               </div>
             )}
 
-            {/* â”€â”€ Add batch â”€â”€ */}
-            <div className="space-y-2 rounded-xl border border-slate-200 p-3 bg-slate-50/60">
-              <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Add Files</p>
+            {/* File upload section — visible when task found AND all statuses are Document Received or Document Pending */}
+            {upTask && (() => {
+              const childLbl  = getLovLabel("Task Status", upTask.status_id);
+              const parentLbl = getLovLabel("Task Status", upTask.parent_status_id);
+              const childOk  = childLbl  === "Document Received" || childLbl  === "Document Pending";
+              const parentOk = !upTask.parent_task_id || parentLbl === "Document Received" || parentLbl === "Document Pending";
+              return childOk && parentOk;
+            })() && (
+              <>
+                {/* Toggles row */}
+                <div className="flex items-center gap-4 pt-1 pb-1">
+                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <Toggle on={upFullDoc} onToggle={() => setUpFullDoc(!upFullDoc)} />
+                    <span className="text-[11px] font-semibold text-slate-600">Full Document</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <Toggle on={upCancelBill} onToggle={() => setUpCancelBill(!upCancelBill)} />
+                    <span className="text-[11px] font-semibold text-slate-600">Cancelled Bill</span>
+                  </label>
+                </div>
 
-              <div>
-                <label className="block text-[10px] text-slate-400 mb-1">Split Pages <span className="text-slate-300">(PDF only)</span></label>
-                <SearchSelect
-                  value={stageSplit}
-                  options={SPLIT_PAGES_OPTIONS.map((o) => ({ label: o.name, value: String(o.code) }))}
-                  onChange={(v) => { setStageSplit(v); if (v !== "-1") setStageCustomSplit(""); }}
-                  placeholder="Selectâ€¦" />
-                {stageSplit === "-1" && (
-                  <div className="mt-1.5">
-                    <input
-                      type="number"
-                      min="1"
-                      value={stageCustomSplit}
-                      onChange={(e) => setStageCustomSplit(e.target.value)}
-                      placeholder="Pages per invoice"
-                      className="w-full px-2.5 py-1.5 text-xs text-slate-800 border border-indigo-300 rounded-lg bg-white
-                        focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition
-                        placeholder:text-slate-400" />
-                    {stageCustomSplit && Number(stageCustomSplit) > 0 && (
-                      <p className="text-[10px] text-indigo-500 mt-0.5">{Number(stageCustomSplit)} pages per invoice</p>
-                    )}
+                {/* Expected Documents + HSN Required — shown only when Full Document is toggled on */}
+                {upFullDoc && (
+                  <div className="flex items-end gap-3">
+                    <div className="flex-1">
+                      <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Expected Documents <span className="text-red-400">*</span>
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={upExpectedDocs}
+                        onChange={(e) => setUpExpectedDocs(e.target.value)}
+                        placeholder="Enter expected document count"
+                        className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-400"
+                      />
+                    </div>
+                    <label className="flex items-center gap-2 cursor-pointer select-none pb-1.5">
+                      <Toggle on={upHsnFlag} onToggle={() => setUpHsnFlag(!upHsnFlag)} />
+                      <span className="text-[11px] font-semibold text-slate-600">HSN Required</span>
+                    </label>
                   </div>
                 )}
-              </div>
 
-              <div
-                onDragOver={(e) => { e.preventDefault(); setStageDragging(true); }}
-                onDragLeave={() => setStageDragging(false)}
-                onDrop={handleDrop}
-                onClick={() => stageFileInputRef.current?.click()}
-                className={`border-2 border-dashed rounded-xl p-3 text-center cursor-pointer transition
-                  ${stageDragging ? "border-indigo-400 bg-indigo-50" : "border-slate-200 hover:border-indigo-300 hover:bg-white"}`}>
-                <p className="text-[11px] text-slate-400">
-                  {stageFiles.length > 0
-                    ? <span className="text-indigo-600 font-semibold">{stageFiles.length} file(s) selected</span>
-                    : <><span className="text-indigo-600 font-semibold">Click to select</span> or drag files</>
-                  }
-                </p>
-                <input ref={stageFileInputRef} type="file" multiple className="hidden"
-                  onChange={(e) => setStageFiles(Array.from(e.target.files ?? []))} />
-              </div>
+                {/* ── Add batch ── */}
+                <div className="space-y-2 rounded-xl border border-slate-200 p-3 bg-slate-50/60">
+                  <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Add Files</p>
 
-              {stageFiles.length > 0 && (
-                <div className="space-y-1">
-                  {stageFiles.map((f, i) => (
-                    <div key={i} className="flex items-center gap-2 px-2 py-1 bg-white rounded-lg border border-slate-100">
-                      <span className="w-1.5 h-1.5 rounded-full bg-slate-300 shrink-0" />
-                      <span className="text-[11px] text-slate-600 truncate flex-1">{f.name}</span>
-                      <span className="text-[10px] text-slate-400 shrink-0">{(f.size / 1024).toFixed(0)} KB</span>
-                      <button type="button" onClick={() => setStageFiles((p) => p.filter((_, j) => j !== i))}
-                        className="text-slate-300 hover:text-red-400 transition">
-                        <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                        </svg>
-                      </button>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Split Pages <span className="text-slate-300">(PDF only)</span></label>
+                    <SearchSelect
+                      value={stageSplit}
+                      options={SPLIT_PAGES_OPTIONS.map((o) => ({ label: o.name, value: String(o.code) }))}
+                      onChange={(v) => { setStageSplit(v); if (v !== "-1") setStageCustomSplit(""); }}
+                      placeholder="Select…" />
+                    {stageSplit === "-1" && (
+                      <div className="mt-1.5">
+                        <input
+                          type="number"
+                          min="1"
+                          value={stageCustomSplit}
+                          onChange={(e) => setStageCustomSplit(e.target.value)}
+                          placeholder="Pages per invoice"
+                          className="w-full px-2.5 py-1.5 text-xs text-slate-800 border border-indigo-300 rounded-lg bg-white
+                            focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition
+                            placeholder:text-slate-400" />
+                        {stageCustomSplit && Number(stageCustomSplit) > 0 && (
+                          <p className="text-[10px] text-indigo-500 mt-0.5">{Number(stageCustomSplit)} pages per invoice</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div
+                    onDragOver={(e) => { e.preventDefault(); setStageDragging(true); }}
+                    onDragLeave={() => setStageDragging(false)}
+                    onDrop={handleDrop}
+                    onClick={() => stageFileInputRef.current?.click()}
+                    className={`border-2 border-dashed rounded-xl p-3 text-center cursor-pointer transition
+                      ${stageDragging ? "border-indigo-400 bg-indigo-50" : "border-slate-200 hover:border-indigo-300 hover:bg-white"}`}>
+                    <p className="text-[11px] text-slate-400">
+                      {stageFiles.length > 0
+                        ? <span className="text-indigo-600 font-semibold">{stageFiles.length} file(s) selected</span>
+                        : <><span className="text-indigo-600 font-semibold">Click to select</span> or drag files</>
+                      }
+                    </p>
+                    <input ref={stageFileInputRef} type="file" multiple accept=".pdf" className="hidden"
+                      onChange={(e) => setStageFiles(Array.from(e.target.files ?? []))} />
+                  </div>
+
+                  {stageFiles.length > 0 && (
+                    <div className="space-y-1">
+                      {stageFiles.map((f, i) => (
+                        <div key={i} className="flex items-center gap-2 px-2 py-1 bg-white rounded-lg border border-slate-100">
+                          <span className="w-1.5 h-1.5 rounded-full bg-slate-300 shrink-0" />
+                          <span className="text-[11px] text-slate-600 truncate flex-1">{f.name}</span>
+                          <span className="text-[10px] text-slate-400 shrink-0">{(f.size / 1024).toFixed(0)} KB</span>
+                          <button type="button" onClick={() => setStageFiles((p) => p.filter((_, j) => j !== i))}
+                            className="text-slate-300 hover:text-red-400 transition">
+                            <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                            </svg>
+                          </button>
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                  )}
+
                 </div>
-              )}
 
-            </div>
-
-            {/* Add to Queue â€” full-width solid button outside the Add Files box */}
-            <button type="button" onClick={() => { handleAddBatch(); }}
-              disabled={stageFiles.length === 0 || hashChecking || (stageSplit === "-1" && (!stageCustomSplit || Number(stageCustomSplit) < 1))}
-              className="w-full flex items-center justify-center gap-2 py-2 px-4 text-xs font-bold text-white
-                         bg-indigo-500 hover:bg-indigo-600 disabled:bg-indigo-300 disabled:cursor-not-allowed
-                         rounded-xl transition shadow-sm shadow-indigo-200">
-              {hashChecking ? (
-                <><SmallSpinner /><span>Checkingâ€¦</span></>
-              ) : (
-                <>
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-                  </svg>
-                  Add to Upload Queue
-                </>
-              )}
-            </button>
+                {/* Add to Queue — full-width solid button outside the Add Files box */}
+                <button type="button" onClick={() => { handleAddBatch(); }}
+                  disabled={stageFiles.length === 0 || hashChecking || (stageSplit === "-1" && (!stageCustomSplit || Number(stageCustomSplit) < 1))}
+                  className="w-full flex items-center justify-center gap-2 py-2 px-4 text-xs font-bold text-white
+                             bg-indigo-500 hover:bg-indigo-600 disabled:bg-indigo-300 disabled:cursor-not-allowed
+                             rounded-xl transition shadow-sm shadow-indigo-200">
+                  {hashChecking ? (
+                    <><SmallSpinner /><span>Checking…</span></>
+                  ) : (
+                    <>
+                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                      </svg>
+                      Add to Upload Queue
+                    </>
+                  )}
+                </button>
+              </>
+            )}
           </div>
         </div>
 
-        {/* Ã¢â€¢ÂÃ¢â€¢Â RIGHT: Search & Browse Card Ã¢â€¢ÂÃ¢â€¢Â */}
+        {/* RIGHT: Search & Browse Card */}
         <div className="flex-1 flex flex-col bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden min-w-0">
 
           {/* Tab header + Submit All */}
@@ -1418,7 +1925,7 @@ function GstInvoicePage() {
               )}
             </button>
 
-            {/* Submit All â€” far right */}
+            {/* Submit All — far right */}
             <div className="ml-auto flex items-center gap-2">
               {stagedBatches.length > 0 && !uploading && (
                 <button onClick={() => setStagedBatches([])}
@@ -1432,7 +1939,7 @@ function GstInvoicePage() {
                 className="flex items-center gap-2 px-4 py-1.5 text-xs font-bold text-white bg-indigo-500 hover:bg-indigo-600
                            disabled:bg-indigo-300 disabled:cursor-not-allowed rounded-lg transition shadow-sm shadow-indigo-200">
                 {uploading ? (
-                  <><SmallSpinner /><span>Uploadingâ€¦</span></>
+                  <><SmallSpinner /><span>Uploading…</span></>
                 ) : (
                   <>
                     <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
@@ -1472,7 +1979,7 @@ function GstInvoicePage() {
                       : batch.files.reduce((sum, sf) => sum + (sf.invoiceCount ?? 0), 0);
                     const invoiceLabel = splitNum === 0
                       ? `${batchInvoiceTotal} invoice${batchInvoiceTotal !== 1 ? "s" : ""}`
-                      : `${splitNum}p/inv â†’ ${batchInvoiceTotal > 0 ? batchInvoiceTotal + " inv" : batch.files.length + " file(s)"}`;
+                      : `${splitNum}p/inv → ${batchInvoiceTotal > 0 ? batchInvoiceTotal + " inv" : batch.files.length + " file(s)"}`;
                     return (
                       <div key={bi} className="rounded-xl border border-indigo-100 overflow-hidden">
                         <div className="flex items-center gap-2 px-4 py-2.5 bg-indigo-50">
@@ -1506,13 +2013,13 @@ function GstInvoicePage() {
                                     <span className="text-[10px] text-slate-400">{(sf.file.size / 1024).toFixed(0)} KB</span>
                                     {sf.pdfPageCount !== undefined && sf.pdfPageCount > 0 && (
                                       <>
-                                        <span className="text-slate-300">Â·</span>
+                                        <span className="text-slate-300">·</span>
                                         <span className="text-[10px] text-slate-400">{sf.pdfPageCount} pages</span>
                                       </>
                                     )}
                                     {splitNum > 0 && (
                                       <>
-                                        <span className="text-slate-300">â†’</span>
+                                        <span className="text-slate-300">→</span>
                                         {isEditingThis ? (
                                           <input
                                             type="number"
@@ -1543,7 +2050,7 @@ function GstInvoicePage() {
                                         ) : (
                                           <button type="button"
                                             onClick={() => !uploading && setEditingInvCount({ bi, fi, val: sf.invoiceCount !== undefined ? String(sf.invoiceCount) : "" })}
-                                            title={sf.invoiceCount !== undefined ? "Click to edit invoice count" : "Page count unreadable â€” click to enter manually"}
+                                            title={sf.invoiceCount !== undefined ? "Click to edit invoice count" : "Page count unreadable — click to enter manually"}
                                             className={`flex items-center gap-0.5 text-[10px] font-bold transition group/inv
                                               ${sf.invoiceCount !== undefined
                                                 ? "text-indigo-600 hover:text-indigo-800"
@@ -1564,7 +2071,7 @@ function GstInvoicePage() {
                                 </div>
                                 {prog?.status === "done" && <span className="text-[10px] font-bold text-emerald-600">Done</span>}
                                 {prog?.status === "error" && <span className="text-[10px] font-bold text-red-500">Error</span>}
-                                {prog?.status === "uploading" && <span className="text-[10px] text-amber-500">Uploadingâ€¦</span>}
+                                {prog?.status === "uploading" && <span className="text-[10px] text-amber-500">Uploading…</span>}
                                 {!uploading && (
                                   <button type="button"
                                     onClick={() => setStagedBatches((p) =>
@@ -1589,7 +2096,7 @@ function GstInvoicePage() {
             </div>
           )}
 
-          {/* â”€â”€ Browse Uploads panel â”€â”€ */}
+          {/* ── Browse Uploads panel ── */}
           {rightTab === "browse" && (<>
 
           {/* Search filters */}
@@ -1597,16 +2104,20 @@ function GstInvoicePage() {
             <div className="flex flex-wrap items-end gap-3">
               <div className="w-36">
                 <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Group</label>
-                <SearchSelect value={srchGroup} options={groupOptions} loading={lovLoading}
+                <SearchSelect value={srchGroup} options={groupOptions} loading={lovLoading || clientsLoading}
                   onChange={(v) => { setSrchGroup(v); setSrchClient(""); setSrchGstn(""); }}
                   placeholder="All groups" />
               </div>
-              <div className="w-48">
-                <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Client</label>
-                <SearchSelect value={srchClient} options={srchClientOptions}
-                  onChange={(v) => { setSrchClient(v); setSrchGstn(""); }}
-                  placeholder="All clients" />
-              </div>
+              <GstClientSelect
+                className="w-48"
+                value={srchClient}
+                options={srchClientOptions}
+                onChange={(v) => { setSrchClient(v); setSrchGstn(""); }}
+                placeholder="All clients"
+                includeInactive={includeInactive}
+                onIncludeInactiveChange={setIncludeInactive}
+                loading={clientsLoading}
+              />
               <div className="w-40">
                 <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">GSTN</label>
                 <SearchSelect value={srchGstn} options={srchGstnOptions}
@@ -1683,6 +2194,7 @@ function GstInvoicePage() {
                     <th className="px-3 py-2.5 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">Bill Type</th>
                     <th className="px-3 py-2.5 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">GSTN</th>
                     <th className="px-3 py-2.5 text-center text-[10px] font-bold text-slate-500 uppercase tracking-wider">Full Doc</th>
+                    <th className="px-3 py-2.5 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">Group Status</th>
                     <th className="px-3 py-2.5 text-center text-[10px] font-bold text-slate-500 uppercase tracking-wider">Cancelled</th>
                     <th className="px-3 py-2.5 text-center text-[10px] font-bold text-slate-500 uppercase tracking-wider">Status</th>
                     <th className="px-3 py-2.5 text-center text-[10px] font-bold text-slate-500 uppercase tracking-wider w-16">Files</th>
@@ -1704,13 +2216,33 @@ function GstInvoicePage() {
                       <td className="px-3 py-2 text-slate-500 font-mono text-[10px]">{getRegNo(row.gstn_reg_id)}</td>
                       <td className="px-3 py-2 text-center">
                         {row.full_doc_up
-                          ? <span className="inline-block w-4 h-4 rounded-full bg-indigo-100 text-indigo-600 text-[9px] font-bold leading-4 text-center">âœ“</span>
-                          : <span className="text-slate-300">â€”</span>}
+                          ? <span className="inline-block w-4 h-4 rounded-full bg-indigo-100 text-indigo-600 text-[9px] font-bold leading-4 text-center">✓</span>
+                          : <span className="text-slate-300">—</span>}
+                      </td>
+                      <td className="px-3 py-2">
+                        {row.full_doc_up
+                          ? row.group_state === 'count_not_match'
+                            ? (
+                              <div className="flex flex-col gap-0.5">
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-100 text-amber-700 text-[9px] font-semibold border border-amber-200">Count Mismatch</span>
+                                {(row.group_expected_docs != null || row.group_actual_docs != null) && (
+                                  <span className="text-[9px] text-slate-400">
+                                    Exp: {row.group_expected_docs ?? '?'} / Act: {row.group_actual_docs ?? '?'}
+                                  </span>
+                                )}
+                              </div>
+                            )
+                            : row.group_state === 'verified'
+                            ? <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-700 text-[9px] font-semibold border border-emerald-200">Verified</span>
+                            : row.group_state
+                            ? <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[9px] font-semibold border border-slate-200">{row.group_state}</span>
+                            : <span className="text-slate-300 text-[10px]">—</span>
+                          : <span className="text-slate-300">—</span>}
                       </td>
                       <td className="px-3 py-2 text-center">
                         {row.cancelled_bill_flag
-                          ? <span className="inline-block w-4 h-4 rounded-full bg-red-100 text-red-500 text-[9px] font-bold leading-4 text-center">âœ“</span>
-                          : <span className="text-slate-300">â€”</span>}
+                          ? <span className="inline-block w-4 h-4 rounded-full bg-red-100 text-red-500 text-[9px] font-bold leading-4 text-center">✓</span>
+                          : <span className="text-slate-300">—</span>}
                       </td>
                       <td className="px-3 py-2 text-center">
                         <StatusBadge processed={row.processed} />
@@ -1735,6 +2267,33 @@ function GstInvoicePage() {
         </div>
 
       </div>
+
+      {/* ── Doc Pending → Document Received Confirmation ──────────────────── */}
+      {docPendingConfirmOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-white rounded-2xl shadow-xl p-6 w-full max-w-sm mx-4">
+            <h3 className="text-sm font-bold text-slate-800 mb-1">Update Task Status?</h3>
+            <p className="text-xs text-slate-500 mb-4">
+              Full Document upload requires <span className="font-bold text-slate-700">Document Received</span> status.
+              {upTask?.parent_task_id
+                ? " Both the Data Collection task and the Accountant task will be updated automatically."
+                : " The Accountant task will be updated automatically."}
+            </p>
+            <div className="flex gap-3 justify-end">
+              <button
+                onClick={() => setDocPendingConfirmOpen(false)}
+                className="px-4 py-1.5 text-xs rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">
+                Cancel
+              </button>
+              <button
+                onClick={handleConfirmDocPendingUpgrade}
+                className="px-4 py-1.5 text-xs rounded-lg bg-blue-600 text-white hover:bg-blue-700">
+                Confirm &amp; Upload
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Full Document Task Close Modal ─────────────────────────────────── */}
       {showFullDocModal && (
@@ -1836,7 +2395,7 @@ function GstInvoicePage() {
   );
 }
 
-// â”€â”€â”€ Wrapper â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Wrapper ──────────────────────────────────────────────────────────────────
 
 export default function GstInvoicePageWrapper() {
   return (

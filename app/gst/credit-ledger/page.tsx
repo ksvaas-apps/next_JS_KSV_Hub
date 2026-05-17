@@ -5,6 +5,9 @@ import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { encrypt, decrypt } from "@/app/lib/crypto";
 import { useLOV } from "@/app/hooks/useLOV";
+import { useGstClients } from "@/app/gst/lib/gstClients";
+import type { GstClient } from "@/app/gst/lib/gstClients";
+import GstClientSelect from "@/app/gst/components/GstClientSelect";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
 
@@ -62,36 +65,6 @@ function fmt(n: number | null | undefined): string {
 
 // ─── Queries & Mutations ──────────────────────────────────────────────────────
 
-const QUERY_GST_CLIENTS = `
-  query gst_clients_credit_ledger {
-    party_client_t(
-      where: {
-        _and: [
-          { active_flag: { _eq: true } }
-          { start_date: { _lte: "now()" } }
-          { _or: [{ end_date: { _gte: "now()" } }, { end_date: { _is_null: true } }] }
-          { sub_services_ts: { _and: [
-            { active_flag: { _eq: true } }
-            { start_date: { _lte: "now()" } }
-            { _or: [{ end_date: { _gte: "now()" } }, { end_date: { _is_null: true } }] }
-            { lov_t: { value: { _eq: "GST Filing" }, active_flag: { _eq: true } } }
-          ] } }
-        ]
-        is_register: { _eq: true }
-      }
-      order_by: [{ trade_name: asc }]
-    ) {
-      client_id
-      trade_name
-      group_id
-      reg_typ_ts(where: { lov_t: { value: { _eq: "GST" } } }) {
-        reg_typ_id
-        reg_no
-      }
-    }
-  }
-`;
-
 /** Step 1: get the gst_rec_id for the selected client/GSTN/period */
 const QUERY_GST_REC = `
   query fetch_gst_rec(
@@ -138,13 +111,6 @@ const MUTATION_SET_VALIDATED = `
 `;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-
-interface GstClient {
-  client_id: number;
-  trade_name: string;
-  group_id: number;
-  reg_nos: { reg_typ_id: number; reg_no: string }[];
-}
 
 interface TaxValues {
   igst: number;
@@ -336,8 +302,7 @@ export default function CreditLedgerPage() {
   const { data: lovData, loading: lovLoading } = useLOV(["Group"]);
 
   // ── Client list ────────────────────────────────────────────────────────────
-  const [clients, setClients] = useState<GstClient[]>([]);
-  const [clientsLoading, setClientsLoading] = useState(false);
+  const { clients, clientsLoading, includeInactive, setIncludeInactive } = useGstClients(status);
 
   // ── Filters ────────────────────────────────────────────────────────────────
   const [fGroup,  setFGroup]  = useState("");
@@ -404,12 +369,6 @@ export default function CreditLedgerPage() {
 
   // ── Effects ────────────────────────────────────────────────────────────────
   useEffect(() => {
-    if (status !== "authenticated") return;
-    fetchClients();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status]);
-
-  useEffect(() => {
     setFClient(""); setFGstn(""); resetState();
   }, [fGroup]);
 
@@ -432,25 +391,6 @@ export default function CreditLedgerPage() {
   }
 
   // ── Fetchers ───────────────────────────────────────────────────────────────
-  async function fetchClients() {
-    setClientsLoading(true);
-    try {
-      const data = await gql(QUERY_GST_CLIENTS);
-      setClients(
-        (data?.party_client_t ?? []).map((r: any) => ({
-          client_id:  r.client_id,
-          trade_name: r.trade_name ?? "—",
-          group_id:   r.group_id ?? 0,
-          reg_nos:    r.reg_typ_ts ?? [],
-        }))
-      );
-    } catch (e: any) {
-      showToast("error", e.message || "Failed to load clients");
-    } finally {
-      setClientsLoading(false);
-    }
-  }
-
   async function handleFetch() {
     if (!canFetch || !selectedGstnNo) {
       showToast("warning", "Please select Group, Client, GSTN and Period.");
@@ -579,10 +519,16 @@ export default function CreditLedgerPage() {
             <SearchSelect label="Group" value={fGroup} options={groupOptions}
               onChange={setFGroup} loading={lovLoading || clientsLoading} />
           </div>
-          <div className="w-44">
-            <SearchSelect label="Client" value={fClient} options={clientOptions}
-              onChange={setFClient} disabled={!fGroup} loading={clientsLoading} />
-          </div>
+          <GstClientSelect
+            className="w-44"
+            value={fClient}
+            options={clientOptions}
+            onChange={setFClient}
+            disabled={!fGroup}
+            loading={clientsLoading}
+            includeInactive={includeInactive}
+            onIncludeInactiveChange={setIncludeInactive}
+          />
           <div className="w-44">
             <SearchSelect label="GSTN" value={fGstn} options={gstnOptions}
               onChange={setFGstn} disabled={!fClient} placeholder="Select GSTN…" />

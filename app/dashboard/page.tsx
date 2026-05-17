@@ -431,6 +431,7 @@ export default function Dashboard() {
           comms_emails_t(
             where: { junk: { _neq: true } }
             order_by: { received_at: desc }
+            limit: 500
           ) {
             id subject received_at assigned_to status_id
           }
@@ -455,6 +456,7 @@ export default function Dashboard() {
           comms_call_logs_t(
             where: { junk: { _neq: true } }
             order_by: { time_stamp: desc }
+            limit: 500
           ) {
             call_id time_stamp assigned_to status_id ct_name
           }

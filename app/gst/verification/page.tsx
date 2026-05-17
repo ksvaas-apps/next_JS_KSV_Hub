@@ -6,6 +6,9 @@ import LoadingCard from "@/app/components/LoadingCard";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { useLOV } from "@/app/hooks/useLOV";
+import { useGstClients } from "@/app/gst/lib/gstClients";
+import type { GstClient } from "@/app/gst/lib/gstClients";
+import GstClientSelect from "@/app/gst/components/GstClientSelect";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
 import SmallSpinner from "@/app/components/SmallSpinner";
@@ -26,13 +29,65 @@ const PROCESSED_OPTIONS = [
 
 const REF_TABLE_INVOICE = "inv_processing.invoice_t";
 
+// ── Place of Supply (State / UT) options ──────────────────────
+const POS_CODE_OPTIONS: { label: string; value: string }[] = [
+  { label: "35 - Andaman and Nicobar Islands",                value: "35" },
+  { label: "37 - Andhra Pradesh",                             value: "37" },
+  { label: "12 - Arunachal Pradesh",                          value: "12" },
+  { label: "18 - Assam",                                      value: "18" },
+  { label: "10 - Bihar",                                      value: "10" },
+  { label: "99 - CBIC",                                       value: "99" },
+  { label: "04 - Chandigarh",                                 value: "04" },
+  { label: "22 - Chhattisgarh",                               value: "22" },
+  { label: "26 - Dadra and Nagar Haveli and Daman and Diu",   value: "26" },
+  { label: "25 - Daman and Diu",                              value: "25" },
+  { label: "07 - Delhi",                                      value: "07" },
+  { label: "30 - Goa",                                        value: "30" },
+  { label: "24 - Gujarat",                                    value: "24" },
+  { label: "06 - Haryana",                                    value: "06" },
+  { label: "02 - Himachal Pradesh",                           value: "02" },
+  { label: "01 - Jammu and Kashmir",                          value: "01" },
+  { label: "20 - Jharkhand",                                  value: "20" },
+  { label: "29 - Karnataka",                                  value: "29" },
+  { label: "32 - Kerala",                                     value: "32" },
+  { label: "38 - Ladakh",                                     value: "38" },
+  { label: "31 - Lakshadweep",                                value: "31" },
+  { label: "23 - Madhya Pradesh",                             value: "23" },
+  { label: "27 - Maharashtra",                                value: "27" },
+  { label: "14 - Manipur",                                    value: "14" },
+  { label: "17 - Meghalaya",                                  value: "17" },
+  { label: "15 - Mizoram",                                    value: "15" },
+  { label: "13 - Nagaland",                                   value: "13" },
+  { label: "21 - Odisha",                                     value: "21" },
+  { label: "97 - Other Territory",                            value: "97" },
+  { label: "34 - Puducherry",                                 value: "34" },
+  { label: "03 - Punjab",                                     value: "03" },
+  { label: "08 - Rajasthan",                                  value: "08" },
+  { label: "11 - Sikkim",                                     value: "11" },
+  { label: "33 - Tamil Nadu",                                 value: "33" },
+  { label: "36 - Telangana",                                  value: "36" },
+  { label: "16 - Tripura",                                    value: "16" },
+  { label: "09 - Uttar Pradesh",                              value: "09" },
+  { label: "05 - Uttarakhand",                                value: "05" },
+  { label: "19 - West Bengal",                                value: "19" },
+];
+
+const POS_CODE_MAP = new Map(POS_CODE_OPTIONS.map((o) => [o.value, o.label.split(" - ").slice(1).join(" - ")]));
+
+function posCodeDisplay(code: string | null | undefined): string {
+  if (!code) return "—";
+  const name = POS_CODE_MAP.get(code);
+  return name ? `${code} - ${name}` : code;
+}
+
 function generateMonthOptions() {
   const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
   const options: { label: string; value: string }[] = [];
   const now = new Date();
   for (let i = 0; i < 36; i++) {
     const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    options.push({ label: `${months[d.getMonth()]}-${d.getFullYear()}`, value: `${months[d.getMonth()]}-${d.getFullYear()}` });
+    const yy = String(d.getFullYear() % 100).padStart(2, "0");
+    options.push({ label: `${months[d.getMonth()]}-${yy}`, value: `${months[d.getMonth()]}-${yy}` });
   }
   return options;
 }
@@ -50,34 +105,10 @@ const CALC_KEYS    = new Set(["quantity","rate","tax_rate"]);
 
 // ─── Queries & Mutations ──────────────────────────────────────────────────────
 
-const QUERY_GST_CLIENTS = `
-  query gst_clients_ver {
-    party_client_t(where: {
-      _and: [
-        { active_flag: { _eq: true } }
-        { start_date: { _lte: "now()" } }
-        { _or: [{ end_date: { _gte: "now()" } }, { end_date: { _is_null: true } }] }
-        { sub_services_ts: { _and: [
-          { active_flag: { _eq: true } }
-          { start_date: { _lte: "now()" } }
-          { _or: [{ end_date: { _gte: "now()" } }, { end_date: { _is_null: true } }] }
-          { lov_t: { value: { _eq: "GST Filing" }, active_flag: { _eq: true } } }
-        ] } }
-      ]
-      is_register: { _eq: true }
-    }) {
-      client_id trade_name group_id
-      reg_typ_ts(where: { lov_t: { value: { _eq: "GST" } } }) {
-        reg_typ_id reg_no
-      }
-    }
-  }
-`;
-
-const QUERY_INV_CLIENT_IDS = `
-  query inv_client_ids {
-    inv_up_doc_t(distinct_on: client_id, order_by: [{ client_id: asc }]) {
-      client_id
+const QUERY_ALL_FILTER_DATA = `
+  query ver_all_filter_data($where: inv_processing_invoice_t_bool_exp = {}) {
+    inv_processing_invoice_t(where: $where) {
+      inv_up_doc_t { client_id gstn_reg_id period gst_bill }
     }
   }
 `;
@@ -85,13 +116,14 @@ const QUERY_INV_CLIENT_IDS = `
 const QUERY_INVOICES = `
   query fetch_invoices($where: inv_processing_invoice_t_bool_exp = {}) {
     inv_processing_invoice_t(where: $where, order_by: [{ invoice_id: asc }]) {
-      invoice_id bill_type doc_id invoice_no invoice_date
+      invoice_id bill_type invoice_type doc_id invoice_no invoice_date
       ref_invoice_no ref_invoice_date total_value is_processed file_name
       current_verification_level
       supplier_gstin_extracted supplier_gstin_entered
       buyer_gstin_entered buyer_gstin_extracted
       buyer_name_extracted supplier_name_extracted
-      supplier_state supplier_address buyer_address errors
+      supplier_state supplier_pos_code supplier_address
+      buyer_pos_code buyer_address errors
       inv_up_doc_t { doc_url }
       invoice_item_ts(order_by: [{ sno_in_invoice: asc }]) {
         item_id sno_in_invoice hsn_code description
@@ -125,8 +157,17 @@ const QUERY_VERIFICATION_CONFIG = `
   }
 `;
 
+const QUERY_USERS = `
+  query fetch_users {
+    sysadmin_user_t {
+      user_id
+      employee_t { first_name middle_name last_name }
+    }
+  }
+`;
+
 const QUERY_VERIFICATION_HISTORY = `
-  query verification_history($ref_table: String!, $ref_id: Int!) {
+  query verification_history($ref_table: String!, $ref_id: String!) {
     sysadmin_proc_verification_t(
       where: { ref_table: { _eq: $ref_table }, ref_id: { _eq: $ref_id } }
       order_by: [{ verification_level: asc }]
@@ -145,6 +186,18 @@ const MUTATION_INSERT_PROC_AUDIT = `
 const MUTATION_INSERT_PROC_VERIFICATION = `
   mutation insert_proc_verification($object: sysadmin_proc_verification_t_insert_input!) {
     insert_sysadmin_proc_verification_t_one(object: $object) { verification_id }
+  }
+`;
+
+const MUTATION_UPSERT_PROC_VERIFICATION_HOLD = `
+  mutation upsert_proc_verification_hold($object: sysadmin_proc_verification_t_insert_input!) {
+    insert_sysadmin_proc_verification_t_one(
+      object: $object
+      on_conflict: {
+        constraint: uq_proc_verification
+        update_columns: [remarks, verified_by]
+      }
+    ) { verification_id }
   }
 `;
 
@@ -186,14 +239,20 @@ const MUTATION_INSERT_TASK_UPDATE_LOG = `
   }
 `;
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+const QUERY_FETCH_HSN_FLAG = `
+  query fetch_hsn_flag($where: inv_processing_inv_group_t_bool_exp = {}) {
+    inv_processing_inv_group_t(where: $where) {
+      hsn_flag
+    }
+  }
+`;
 
-interface GstClient {
-  client_id: number;
-  trade_name: string;
-  group_id: number;
-  reg_nos: { reg_typ_id: number; reg_no: string }[];
+const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][A-Z0-9][A-Z][A-Z0-9]$/;
+function isValidGSTIN(gstin: string): boolean {
+  return GSTIN_REGEX.test(gstin);
 }
+
+// ─── Types ────────────────────────────────────────────────────────────────────
 
 interface InvoiceItem {
   item_id: number | null;
@@ -211,7 +270,7 @@ interface InvoiceItem {
 }
 
 interface Invoice {
-  invoice_id: number;
+  invoice_id: string;
   bill_type: string | null;
   doc_id: number;
   invoice_no: string | null;
@@ -228,8 +287,11 @@ interface Invoice {
   buyer_gstin_extracted: string | null;
   buyer_name_extracted: string | null;
   supplier_name_extracted: string | null;
+  invoice_type: string | null;
   supplier_state: string | null;
+  supplier_pos_code: string | null;
   supplier_address: string | null;
+  buyer_pos_code: string | null;
   buyer_address: string | null;
   errors: string | null;
   doc_url: string | null;
@@ -381,9 +443,13 @@ function GstVerificationPage() {
   const [taskSubmitDesc,      setTaskSubmitDesc]      = useState("");
   const [taskSubmitTimeSpent, setTaskSubmitTimeSpent] = useState("");
 
-  // Client list
-  const [clients, setClients]           = useState<GstClient[]>([]);
-  const [clientsLoading, setClientsLoading] = useState(false);
+// Client list — hook provides fetching; filtered below from allLevelCombos
+  const { clients: allClients, clientsLoading, includeInactive, setIncludeInactive } = useGstClients(status);
+
+  // All (client_id, gstn_reg_id, period, gst_bill) combos available at the selected status level
+  // null = not yet loaded (show all options); [] = loaded but empty; [...] = loaded with data
+  type LevelCombo = { client_id: number | null; gstn_reg_id: number | null; period: string | null; gst_bill: string | null };
+  const [allLevelCombos, setAllLevelCombos] = useState<LevelCombo[] | null>(null);
 
   // Filters
   const [fGroup,     setFGroup]     = useState("");
@@ -392,6 +458,17 @@ function GstVerificationPage() {
   const [fPeriod,    setFPeriod]    = useState("");
   const [fBillType,  setFBillType]  = useState("");
   const [fProcessed, setFProcessed] = useState("");
+
+  const clients = useMemo<GstClient[]>(() => {
+    if (allLevelCombos === null) return allClients;   // not loaded yet — no constraint
+    if (allLevelCombos.length === 0) return [];        // loaded but empty — nothing available
+    const validIds = new Set(
+      allLevelCombos
+        .filter((f) => (!fPeriod || f.period === fPeriod) && (!fBillType || f.gst_bill === fBillType))
+        .map((f) => f.client_id).filter((id) => id != null)
+    );
+    return allClients.filter((c) => validIds.has(c.client_id));
+  }, [allClients, allLevelCombos, fPeriod, fBillType]);
 
   // Search results
   const [invoices,   setInvoices]   = useState<Invoice[]>([]);
@@ -415,6 +492,12 @@ function GstVerificationPage() {
     level_labels: { "1": "Data Verified", "2": "Final Approval" },
   });
   const [verificationHistory, setVerificationHistory] = useState<VerificationHistoryEntry[]>([]);
+  const [userNameMap,         setUserNameMap]         = useState<Record<number, string>>({});
+
+  // Hold modal state
+  const [showHoldModal, setShowHoldModal] = useState(false);
+  const [holdMode,      setHoldMode]      = useState<"N" | "C">("N");
+  const [holdReason,    setHoldReason]    = useState("");
 
   // Snapshots for audit diff (stored in refs to avoid re-renders)
   const originalFormRef  = useRef<Record<string, string>>({});
@@ -446,10 +529,42 @@ function GstVerificationPage() {
     [clientsForGroup, fGroup]
   );
 
+  const periodOptions = useMemo(() => {
+    if (allLevelCombos === null || allLevelCombos.length === 0) return MONTH_OPTIONS;
+    const valid = new Set(
+      allLevelCombos
+        .filter((f) => (!fBillType || f.gst_bill === fBillType))
+        .map((f) => f.period).filter(Boolean)
+    );
+    return MONTH_OPTIONS.filter((m) => valid.has(m.value as string));
+  }, [allLevelCombos, fBillType]);
+
+  const billTypeOptions = useMemo(() => {
+    if (allLevelCombos === null || allLevelCombos.length === 0) return BILL_TYPES;
+    const valid = new Set(
+      allLevelCombos
+        .filter((f) => (!fPeriod || f.period === fPeriod))
+        .map((f) => f.gst_bill).filter(Boolean)
+    );
+    return BILL_TYPES.filter((b) => valid.has(b.value as string));
+  }, [allLevelCombos, fPeriod]);
+
   const gstnOptions = useMemo(() => {
     const c = clients.find((x) => String(x.client_id) === fClient);
-    return (c?.reg_nos ?? []).map((r) => ({ label: r.reg_no, value: String(r.reg_typ_id) }));
-  }, [clients, fClient]);
+    const allGstns = (c?.reg_nos ?? []).map((r) => ({ label: r.reg_no, value: String(r.reg_typ_id) }));
+    if (allLevelCombos === null || !fClient) return allGstns;
+    if (allLevelCombos.length === 0) return [];
+    const validIds = new Set(
+      allLevelCombos
+        .filter((f) =>
+          f.client_id === Number(fClient) &&
+          (!fPeriod   || f.period   === fPeriod) &&
+          (!fBillType || f.gst_bill === fBillType)
+        )
+        .map((f) => f.gstn_reg_id).filter((id) => id != null)
+    );
+    return allGstns.filter((g) => validIds.has(Number(g.value)));
+  }, [clients, fClient, allLevelCombos, fPeriod, fBillType]);
 
   const selectedInvoice = selectedIdx !== null ? (invoices[selectedIdx] ?? null) : null;
 
@@ -501,10 +616,49 @@ function GstVerificationPage() {
 
   useEffect(() => {
     if (status !== "authenticated") return;
-    fetchClients();
     fetchVerificationConfig();
+    fetchUsers();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status]);
+
+  // Fetch all (client_id, gstn_reg_id, period, gst_bill) combos at the selected status level
+  useEffect(() => {
+    if (status !== "authenticated" || !fProcessed) { setAllLevelCombos(null); return; }
+    // Do NOT reset to null here — keep previous data visible while loading to avoid
+    // spurious auto-clear of fPeriod/fBillType during the loading flash.
+    const where: any = {};
+    if (fProcessed === "0") where.current_verification_level = { _eq: 0 };
+    else if (fProcessed === "1") where.current_verification_level = { _eq: 1 };
+    else if (fProcessed === "2") where.current_verification_level = { _gte: 2 };
+    gql(QUERY_ALL_FILTER_DATA, { where })
+      .then((d: any) => {
+        const rows: { inv_up_doc_t: LevelCombo | null }[] = d?.inv_processing_invoice_t ?? [];
+        const seen = new Set<string>();
+        const combos: LevelCombo[] = [];
+        rows.forEach((r) => {
+          if (!r.inv_up_doc_t) return;
+          const { client_id, gstn_reg_id, period, gst_bill } = r.inv_up_doc_t;
+          const key = `${client_id}|${gstn_reg_id}|${period}|${gst_bill}`;
+          if (seen.has(key)) return;
+          seen.add(key);
+          combos.push({ client_id, gstn_reg_id, period, gst_bill });
+        });
+        setAllLevelCombos(combos); // [] if no data, [...] if populated
+      })
+      .catch(() => { setAllLevelCombos([]); }); // on error treat as empty, not unfiltered
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, fProcessed]);
+
+  // Auto-clear dependent filter selections when their options no longer include the current value
+  useEffect(() => { if (fPeriod   && !periodOptions.some((o) => o.value   === fPeriod))   setFPeriod("");   }, [periodOptions]);
+  useEffect(() => { if (fBillType && !billTypeOptions.some((o) => o.value === fBillType)) setFBillType(""); }, [billTypeOptions]);
+  useEffect(() => {
+    if (fGroup && !groupOptions.some((o) => o.value === fGroup)) { setFGroup(""); setFClient(""); setFGstn(""); }
+  }, [groupOptions]);
+  useEffect(() => {
+    if (fClient && !clientOptions.some((o) => o.value === fClient)) { setFClient(""); setFGstn(""); }
+  }, [clientOptions]);
+  useEffect(() => { if (fGstn && !gstnOptions.some((o) => o.value === fGstn)) setFGstn(""); }, [gstnOptions]);
 
   // Prefill filters from URL params (navigated from task page)
   const prefillAppliedRef = useRef(false);
@@ -590,29 +744,20 @@ function GstVerificationPage() {
     } catch { /* use default config if fetch fails */ }
   }
 
-  async function fetchClients() {
-    setClientsLoading(true);
+  async function fetchUsers() {
     try {
-      const [clientData, docData] = await Promise.all([
-        gql(QUERY_GST_CLIENTS),
-        gql(QUERY_INV_CLIENT_IDS).catch(() => null),
-      ]);
-      const allClients: GstClient[] = (clientData?.party_client_t ?? []).map((r: any) => ({
-        client_id:  r.client_id,
-        trade_name: r.trade_name ?? "—",
-        group_id:   r.group_id ?? 0,
-        reg_nos:    r.reg_typ_ts ?? [],
-      }));
-      if (docData?.inv_up_doc_t?.length) {
-        const availableIds = new Set<number>(docData.inv_up_doc_t.map((r: any) => r.client_id));
-        setClients(allClients.filter((c) => availableIds.has(c.client_id)));
-      } else {
-        setClients(allClients);
-      }
-    } catch (e: any) {
-      showToast("error", e.message || "Failed to load clients");
-    } finally {
-      setClientsLoading(false);
+      const data = await gql(QUERY_USERS);
+      const users: { user_id: number; employee_t: { first_name: string; middle_name: string | null; last_name: string | null } | null }[] = data?.sysadmin_user_t ?? [];
+      const map: Record<number, string> = {};
+      users.forEach((u) => {
+        if (u.employee_t) {
+          map[u.user_id] = [u.employee_t.first_name, u.employee_t.middle_name || null, u.employee_t.last_name]
+            .filter(Boolean).join(" ");
+        }
+      });
+      setUserNameMap(map);
+    } catch (e) {
+      console.error("[fetchUsers]", e);
     }
   }
 
@@ -741,8 +886,8 @@ function GstVerificationPage() {
     if (unprocessed.length === 0) { showToast("info", "All invoices are already approved."); return; }
     setApprovingAll(true);
     const userId = (session?.user as any)?.userId ?? null;
-    const approvedIds: number[] = [];
-    const failedIds: number[] = [];
+    const approvedIds: string[] = [];
+    const failedIds: string[] = [];
     try {
       for (const inv of unprocessed) {
         try {
@@ -855,6 +1000,9 @@ function GstVerificationPage() {
       ref_invoice_date:         isoToDate(inv.ref_invoice_date),
       total_value:              inv.total_value              ?? "",
       bill_type:                inv.bill_type                ?? "",
+      invoice_type:             inv.invoice_type             ?? "",
+      supplier_pos_code:        inv.supplier_pos_code        ?? "",
+      buyer_pos_code:           inv.buyer_pos_code           ?? "",
       supplier_name_extracted:  inv.supplier_name_extracted  ?? "",
       supplier_gstin_extracted: inv.supplier_gstin_extracted ?? "",
       supplier_gstin_entered:   inv.supplier_gstin_entered   ?? "",
@@ -873,7 +1021,7 @@ function GstVerificationPage() {
     loadVerificationHistory(inv.invoice_id);
   }
 
-  async function loadVerificationHistory(invoiceId: number) {
+  async function loadVerificationHistory(invoiceId: string) {
     try {
       const data = await gql(QUERY_VERIFICATION_HISTORY, {
         ref_table: REF_TABLE_INVOICE,
@@ -895,6 +1043,35 @@ function GstVerificationPage() {
 
   async function handleSubmitVerification(mode: "C" | "N") {
     if (!selectedInvoice) return;
+
+    // ── Validate required fields ──────────────────────────────────
+    const isEmpty = (v: string | null | undefined) => !v?.trim();
+    if (
+      isEmpty(editForm.invoice_no) ||
+      isEmpty(editForm.invoice_date) ||
+      isEmpty(editForm.total_value) ||
+      isEmpty(editForm.invoice_type) ||
+      isEmpty(editForm.buyer_pos_code) ||
+      isEmpty(editForm.supplier_pos_code)
+    ) {
+      showToast("error", "Invoice No, Invoice Date, Invoice Total, Invoice Type, Buyer State and Seller State cannot be empty.");
+      return;
+    }
+
+    // ── Validate GSTIN format ─────────────────────────────────────
+    const billType = editForm.bill_type || fBillType;
+    if (billType === "Sales" && editForm.buyer_gstin_extracted) {
+      if (!isValidGSTIN(editForm.buyer_gstin_extracted)) {
+        showToast("error", "Buyer GST No. is not in the valid format.");
+        return;
+      }
+    } else if (billType === "Purchase" && editForm.supplier_gstin_extracted) {
+      if (!isValidGSTIN(editForm.supplier_gstin_extracted)) {
+        showToast("error", "Seller GST No. is not in the valid format.");
+        return;
+      }
+    }
+
     setSaving(true);
     const userId      = (session?.user as any)?.userId ?? null;
     const currentLevel = selectedInvoice.current_verification_level;
@@ -916,6 +1093,9 @@ function GstVerificationPage() {
         ["invoice_no",               "invoice_no"],
         ["total_value",              "total_value"],
         ["bill_type",                "bill_type"],
+        ["invoice_type",             "invoice_type"],
+        ["supplier_pos_code",        "supplier_pos_code"],
+        ["buyer_pos_code",           "buyer_pos_code"],
         ["ref_invoice_no",           "ref_invoice_no"],
         ["invoice_date",             "invoice_date"],
         ["ref_invoice_date",         "ref_invoice_date"],
@@ -964,9 +1144,37 @@ function GstVerificationPage() {
         await gql(MUTATION_INSERT_PROC_AUDIT, { objects: auditRows }).catch(() => {});
       }
 
-      // ── 3. Save invoice data via approve action ───────────────────
+      // ── 3. HSN mandatory check ─────────────────────────────────
+      const missingHsnItems = editLines.filter((item) => !item.hsn_code?.trim());
+      if (missingHsnItems.length > 0) {
+        // Fetch current hsn_flag from inv_group
+        let hsnRequired = false;
+        if (fGstn && fPeriod && fBillType) {
+          try {
+            const hsnRes = await gql(QUERY_FETCH_HSN_FLAG, {
+              where: {
+                _and: {
+                  bill_type:   { _eq: fBillType },
+                  gstn_reg_id: { _eq: Number(fGstn) },
+                  period:      { _eq: fPeriod },
+                },
+              },
+            });
+            hsnRequired = hsnRes?.inv_processing_inv_group_t?.[0]?.hsn_flag ?? false;
+          } catch { /* treat as not required on error */ }
+        }
+        if (hsnRequired) {
+          showToast("error", "HSN Code is mandatory for all line items. Please fill in the missing HSN codes.");
+          setSaving(false);
+          return;
+        }
+      }
+
+      // ── 4. Save invoice data via approve action ───────────────────
       const changes: Record<string, any> = { invoice_id: selectedInvoice.invoice_id };
-      for (const [fk, dk] of headerFields.slice(0, 12)) {
+      // Use slice(0,15) to include supplier_pos_code(12), buyer_pos_code(13), ref_invoice_no(14)
+      // but exclude invoice_date(15) and ref_invoice_date(16) which need special date formatting
+      for (const [fk, dk] of headerFields.slice(0, 15)) {
         const newV = editForm[fk] || null;
         const orgV = (selectedInvoice[dk] as string | null) || null;
         if (newV !== orgV) changes[dk] = newV;
@@ -993,6 +1201,17 @@ function GstVerificationPage() {
       }
       if (invoice_lines.length) changes.invoice_lines = invoice_lines;
       changes.newInvLine = newInvLine;
+
+      // ── Set processing-level flags expected by approve_invoices ───
+      if (currentLevel === 0) {
+        // First validation (NP): mark first processing
+        changes.is_first_processed    = true;
+        changes.is_first_process_by   = userId;
+      } else {
+        // Second validation and above (V): mark fully processed
+        if (Object.keys(changes).length > 2) changes.change = true;
+        changes.is_processed = true;
+      }
 
       const data = await gql(MUTATION_APPROVE, {
         object: { user_id: userId, obj_name: "inv_processing.approve_invoices", request: changes },
@@ -1044,6 +1263,56 @@ function GstVerificationPage() {
     }
   }
 
+  // ── Hold Invoice ──────────────────────────────────────────────
+
+  function openHoldModal(mode: "N" | "C") {
+    setHoldMode(mode);
+    setHoldReason("");
+    setShowHoldModal(true);
+  }
+
+  async function handleSubmitHold() {
+    if (!selectedInvoice) return;
+    if (!holdReason.trim()) { showToast("error", "Please enter a reason for hold."); return; }
+    setSaving(true);
+    const userId       = (session?.user as any)?.userId ?? null;
+    const currentLevel = selectedInvoice.current_verification_level;
+    try {
+      // Record hold in proc_verification — upsert so repeated holds on the same level update the reason
+      await gql(MUTATION_UPSERT_PROC_VERIFICATION_HOLD, {
+        object: {
+          ref_table:          REF_TABLE_INVOICE,
+          ref_id:             selectedInvoice.invoice_id,
+          verification_level: currentLevel,
+          verified_by:        userId ?? -1,
+          remarks:            `[HOLD] ${holdReason.trim()}`,
+        },
+      });
+
+      showToast("warning", `Invoice put on hold. Reason: ${holdReason.trim()}`);
+      setShowHoldModal(false);
+
+      if (holdMode === "C") {
+        closeDetail();
+        handleSearch();
+      } else {
+        const nextIdx = (selectedIdx ?? 0) + 1;
+        if (nextIdx < invoices.length) {
+          loadInvoice(nextIdx);
+          showToast("info", `Loaded invoice ${nextIdx + 1} of ${invoices.length}`);
+        } else {
+          showToast("info", "All records processed!");
+          closeDetail();
+          handleSearch();
+        }
+      }
+    } catch (e: any) {
+      showToast("error", e.message || "Hold failed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   // ── Line item editing ─────────────────────────────────────────
 
   function updateLine(idx: number, field: LineKey, value: string) {
@@ -1089,6 +1358,56 @@ function GstVerificationPage() {
       {/* ── Header ── */}
       <PageHeader category="GST" title="Invoice Verification" />
 
+      {/* ── Hold Reason Modal ── */}
+      {showHoldModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm mx-4 overflow-hidden">
+            <div className="flex items-center gap-2.5 px-5 py-4 bg-amber-50 border-b border-amber-100">
+              <svg className="w-5 h-5 text-amber-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 5.25v13.5m-7.5-13.5v13.5" />
+              </svg>
+              <h2 className="text-sm font-bold text-amber-900">Hold Invoice</h2>
+            </div>
+            <div className="p-5 space-y-3">
+              <p className="text-xs text-slate-600">
+                Please provide a reason for putting this invoice on hold.
+              </p>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                  Reason <span className="text-red-500">*</span>
+                </label>
+                <textarea
+                  rows={3}
+                  value={holdReason}
+                  onChange={(e) => setHoldReason(e.target.value)}
+                  placeholder="Enter reason for hold…"
+                  autoFocus
+                  className="w-full px-3 py-2 text-xs text-slate-800 border border-slate-300 rounded-lg
+                    focus:outline-none focus:ring-2 focus:ring-amber-400 focus:border-amber-400
+                    resize-none bg-white transition"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 px-5 py-3 bg-slate-50 border-t border-slate-100">
+              <button onClick={() => setShowHoldModal(false)} disabled={saving}
+                className="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 transition">
+                Cancel
+              </button>
+              <button onClick={handleSubmitHold} disabled={saving || !holdReason.trim()}
+                className="flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold text-white
+                  bg-amber-500 hover:bg-amber-600 disabled:bg-amber-300 rounded-lg transition">
+                {saving ? <Spinner /> : (
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 5.25v13.5m-7.5-13.5v13.5" />
+                  </svg>
+                )}
+                Confirm Hold &amp; {holdMode === "N" ? "Next" : "Close"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── Body ── */}
       <div className="flex-1 overflow-hidden p-4 flex gap-4">
 
@@ -1124,12 +1443,12 @@ function GstVerificationPage() {
                   <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px]">{fBillType}</span>
                 )}
               </div>
-              <button onClick={resetSearch}
-                className="shrink-0 flex items-center gap-1 px-2 py-1 text-[10px] font-semibold text-slate-500 bg-slate-100 hover:bg-slate-200 rounded-lg transition">
+              <button onClick={() => setSearched(false)}
+                className="shrink-0 flex items-center gap-1 px-2 py-1 text-[10px] font-semibold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition">
                 <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487z" />
                 </svg>
-                Reset
+                Edit
               </button>
             </div>
           ) : (
@@ -1147,13 +1466,13 @@ function GstVerificationPage() {
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Period</label>
-                  <SearchSelect value={fPeriod} options={MONTH_OPTIONS}
-                    onChange={setFPeriod} placeholder="All" />
+                  <SearchSelect value={fPeriod} options={periodOptions}
+                    onChange={setFPeriod} />
                 </div>
                 <div>
                   <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Bill Type</label>
-                  <SearchSelect value={fBillType} options={BILL_TYPES}
-                    onChange={setFBillType} placeholder="All" />
+                  <SearchSelect value={fBillType} options={billTypeOptions}
+                    onChange={setFBillType} />
                 </div>
               </div>
               {/* Row 2: Status + Group */}
@@ -1165,27 +1484,33 @@ function GstVerificationPage() {
                   <SearchSelect value={fProcessed} options={PROCESSED_OPTIONS}
                     onChange={(v) => { setFProcessed(v); setFGroup(""); setFClient(""); setFGstn(""); }}
                     placeholder="Select" />
+                  {allLevelCombos !== null && allLevelCombos.length === 0 && fProcessed && (
+                    <p className="mt-1 text-[10px] text-amber-600 font-medium">
+                      No invoices at this status
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Group</label>
                   <SearchSelect value={fGroup} options={groupOptions}
                     loading={(lovLoading || clientsLoading) && !!fProcessed}
                     onChange={(v) => { setFGroup(v); setFClient(""); setFGstn(""); }}
-                    disabled={!fProcessed}
-                    placeholder="All" />
+                    disabled={!fProcessed} />
                 </div>
               </div>
               {/* Row 3: Client (full width) */}
-              <div>
-                <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                  Client <span className="text-red-400">*</span>
-                </label>
-                <SearchSelect value={fClient} options={clientOptions}
-                  loading={clientsLoading && !!fProcessed}
-                  onChange={(v) => { setFClient(v); setFGstn(""); }}
-                  disabled={!fProcessed}
-                  placeholder="Select client" />
-              </div>
+              <GstClientSelect
+                className="w-full"
+                label="Client *"
+                value={fClient}
+                options={clientOptions}
+                loading={clientsLoading && !!fProcessed}
+                onChange={(v) => { setFClient(v); setFGstn(""); }}
+                disabled={!fProcessed}
+                placeholder="Select client"
+                includeInactive={includeInactive}
+                onIncludeInactiveChange={setIncludeInactive}
+              />
               {/* Row 4: GSTN (full width) */}
               <div>
                 <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">GSTN</label>
@@ -1428,6 +1753,23 @@ function GstVerificationPage() {
                     )}
                     {levelLabel}{" "}&amp; Close
                   </button>
+                  {/* ── Hold buttons ── */}
+                  <button onClick={() => openHoldModal("N")} disabled={saving}
+                    className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold text-white
+                      bg-amber-500 hover:bg-amber-600 disabled:bg-amber-300 rounded-lg transition shadow-sm shadow-amber-200">
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 5.25v13.5m-7.5-13.5v13.5" />
+                    </svg>
+                    Hold &amp; Next
+                  </button>
+                  <button onClick={() => openHoldModal("C")} disabled={saving}
+                    className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold text-white
+                      bg-amber-700 hover:bg-amber-800 disabled:bg-amber-400 rounded-lg transition">
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 5.25v13.5m-7.5-13.5v13.5" />
+                    </svg>
+                    Hold &amp; Close
+                  </button>
                   </>);
                   })()}
                   <button onClick={closeDetail}
@@ -1444,6 +1786,62 @@ function GstVerificationPage() {
               <div className="flex-1 min-h-0 flex overflow-hidden">
                 {/* Invoice form column */}
                 <div className={`${showFile && selectedInvoice.doc_url ? "w-1/2 shrink-0" : "w-full"} overflow-y-auto`}>
+
+                  {/* ── Verification History (top) ── */}
+                  {verificationHistory.length > 0 && (
+                    <div className="px-5 pt-4">
+                      <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+                        <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-widest pb-1 border-b border-slate-100">
+                          Verification History
+                        </h3>
+                        <div className="space-y-2">
+                          {verificationHistory.map((entry, i) => {
+                            const isHold = entry.remarks?.startsWith("[HOLD]");
+                            const displayRemark = isHold
+                              ? entry.remarks!.replace(/^\[HOLD\]\s*/, "")
+                              : entry.remarks;
+                            return (
+                              <div key={i} className={`flex flex-wrap items-center gap-2 text-xs px-2.5 py-1.5 rounded-lg
+                                ${isHold ? "bg-amber-50 border border-amber-100" : ""}`}>
+                                {isHold ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold text-[10px]">
+                                    <svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                                      <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 5.25v13.5m-7.5-13.5v13.5" />
+                                    </svg>
+                                    HOLD
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold text-[10px]">
+                                    L{entry.verification_level}
+                                  </span>
+                                )}
+                                {!isHold && (
+                                  <span className="font-semibold text-slate-700">
+                                    {verificationConfig.level_labels[String(entry.verification_level)] ?? `Level ${entry.verification_level}`}
+                                  </span>
+                                )}
+                                <span className="text-slate-500">·</span>
+                                <span className="text-slate-500">{userNameMap[entry.verified_by] ?? `User #${entry.verified_by}`}</span>
+                                <span className="text-slate-500">·</span>
+                                <span className="text-slate-400">
+                                  {new Date(entry.verified_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
+                                </span>
+                                {displayRemark && (
+                                  <>
+                                    <span className="text-slate-500">·</span>
+                                    <span className={`italic ${isHold ? "text-amber-800 font-medium" : "text-slate-500"}`}>
+                                      {displayRemark}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                 {(selectedInvoice.current_verification_level >= verificationConfig.required_levels ||
                   (selectedInvoice.current_verification_level > 0 && !isEditMode)) ? (
 
@@ -1470,16 +1868,18 @@ function GstVerificationPage() {
                           <p className="text-[10px] text-slate-400 font-medium">Name</p>
                           <p className="text-sm font-semibold text-slate-800 mt-0.5">{editForm.supplier_name_extracted || "—"}</p>
                         </div>
-                        <div className="grid grid-cols-2 gap-3">
-                          <div>
-                            <p className="text-[10px] text-slate-400 font-medium">GSTIN (Extracted)</p>
-                            <p className="text-xs font-semibold text-slate-800 mt-0.5 font-mono">{editForm.supplier_gstin_extracted || "—"}</p>
-                          </div>
-                          <div>
-                            <p className="text-[10px] text-slate-400 font-medium">GSTIN (Entered)</p>
-                            <p className="text-xs font-semibold text-slate-800 mt-0.5 font-mono">{editForm.supplier_gstin_entered || "—"}</p>
-                          </div>
+                        <div>
+                          <p className="text-[10px] text-slate-400 font-medium">GSTIN</p>
+                          <p className="text-xs font-semibold text-slate-800 mt-0.5 font-mono">
+                            {(editForm.bill_type === "Sales" ? editForm.supplier_gstin_entered : editForm.supplier_gstin_extracted) || "—"}
+                          </p>
                         </div>
+                        {editForm.supplier_pos_code && (
+                          <div>
+                            <p className="text-[10px] text-slate-400 font-medium">State</p>
+                            <p className="text-xs font-semibold text-slate-800 mt-0.5">{posCodeDisplay(editForm.supplier_pos_code)}</p>
+                          </div>
+                        )}
                         {editForm.supplier_address && (
                           <div>
                             <p className="text-[10px] text-slate-400 font-medium">Address</p>
@@ -1496,16 +1896,18 @@ function GstVerificationPage() {
                           <p className="text-[10px] text-slate-400 font-medium">Name</p>
                           <p className="text-sm font-semibold text-slate-800 mt-0.5">{editForm.buyer_name_extracted || "—"}</p>
                         </div>
-                        <div className="grid grid-cols-2 gap-3">
-                          <div>
-                            <p className="text-[10px] text-slate-400 font-medium">GSTIN (Extracted)</p>
-                            <p className="text-xs font-semibold text-slate-800 mt-0.5 font-mono">{editForm.buyer_gstin_extracted || "—"}</p>
-                          </div>
-                          <div>
-                            <p className="text-[10px] text-slate-400 font-medium">GSTIN (Entered)</p>
-                            <p className="text-xs font-semibold text-slate-800 mt-0.5 font-mono">{editForm.buyer_gstin_entered || "—"}</p>
-                          </div>
+                        <div>
+                          <p className="text-[10px] text-slate-400 font-medium">GSTIN</p>
+                          <p className="text-xs font-semibold text-slate-800 mt-0.5 font-mono">
+                            {(editForm.bill_type === "Sales" ? editForm.buyer_gstin_extracted : editForm.buyer_gstin_entered) || "—"}
+                          </p>
                         </div>
+                        {editForm.buyer_pos_code && (
+                          <div>
+                            <p className="text-[10px] text-slate-400 font-medium">State</p>
+                            <p className="text-xs font-semibold text-slate-800 mt-0.5">{posCodeDisplay(editForm.buyer_pos_code)}</p>
+                          </div>
+                        )}
                         {editForm.buyer_address && (
                           <div>
                             <p className="text-[10px] text-slate-400 font-medium">Address</p>
@@ -1530,14 +1932,14 @@ function GstVerificationPage() {
                           <p className="text-sm font-semibold text-slate-800 mt-0.5">{isoToDate(editForm.invoice_date ?? null) || "—"}</p>
                         </div>
                         <div>
-                          <p className="text-[10px] text-slate-400 font-medium">Bill Type</p>
-                          <p className="text-sm font-semibold text-slate-800 mt-0.5">{editForm.bill_type || "—"}</p>
+                          <p className="text-[10px] text-slate-400 font-medium">Invoice Type</p>
+                          <p className="text-sm font-semibold text-slate-800 mt-0.5">{editForm.invoice_type || "—"}</p>
                         </div>
                         <div>
                           <p className="text-[10px] text-slate-400 font-medium">Total Value</p>
                           <p className="text-sm font-bold text-emerald-700 mt-0.5">{editForm.total_value ? fmt2(parseFloat(editForm.total_value)) : "—"}</p>
                         </div>
-                        {(editForm.ref_invoice_no || editForm.ref_invoice_date) && (<>
+                        {editForm.invoice_type && !editForm.invoice_type.toLowerCase().includes("invoice") && (editForm.ref_invoice_no || editForm.ref_invoice_date) && (<>
                           <div>
                             <p className="text-[10px] text-slate-400 font-medium">Ref Invoice No</p>
                             <p className="text-xs font-semibold text-slate-700 mt-0.5">{editForm.ref_invoice_no || "—"}</p>
@@ -1603,38 +2005,6 @@ function GstVerificationPage() {
                       </div>
                     </div>
 
-                    {/* ── Verification History ── */}
-                    {verificationHistory.length > 0 && (
-                      <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
-                        <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-widest pb-1 border-b border-slate-100">
-                          Verification History
-                        </h3>
-                        <div className="space-y-2">
-                          {verificationHistory.map((entry) => (
-                            <div key={entry.verification_level} className="flex flex-wrap items-center gap-2 text-xs">
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold text-[10px]">
-                                L{entry.verification_level}
-                              </span>
-                              <span className="font-semibold text-slate-700">
-                                {verificationConfig.level_labels[String(entry.verification_level)] ?? `Level ${entry.verification_level}`}
-                              </span>
-                              <span className="text-slate-500">·</span>
-                              <span className="text-slate-500">User #{entry.verified_by}</span>
-                              <span className="text-slate-500">·</span>
-                              <span className="text-slate-400">
-                                {new Date(entry.verified_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
-                              </span>
-                              {entry.remarks && (
-                                <>
-                                  <span className="text-slate-500">·</span>
-                                  <span className="text-slate-500 italic">{entry.remarks}</span>
-                                </>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
                   </div>
 
                 ) : (
@@ -1658,8 +2028,18 @@ function GstVerificationPage() {
                           Supplier / Seller
                         </h3>
                         <FInput label="Name (Extracted)"  value={editForm.supplier_name_extracted  ?? ""} onChange={(v) => setField("supplier_name_extracted", v)} />
-                        <FInput label="GSTIN (Extracted)" value={editForm.supplier_gstin_extracted ?? ""} onChange={(v) => setField("supplier_gstin_extracted", v)} />
-                        <FInput label="GSTIN (Entered)"   value={editForm.supplier_gstin_entered   ?? ""} onChange={(v) => setField("supplier_gstin_entered", v)} />
+                        {editForm.bill_type === "Sales"
+                          ? <FInput label="GSTIN"   value={editForm.supplier_gstin_entered   ?? ""} onChange={(v) => setField("supplier_gstin_entered", v)} />
+                          : <FInput label="GSTIN" value={editForm.supplier_gstin_extracted ?? ""} onChange={(v) => setField("supplier_gstin_extracted", v)} />}
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">State</label>
+                          <SearchSelect
+                            value={editForm.supplier_pos_code ?? ""}
+                            options={POS_CODE_OPTIONS}
+                            onChange={(v) => setField("supplier_pos_code", v)}
+                            placeholder="Select state…"
+                          />
+                        </div>
                         <FInput label="Address" rows={2}  value={editForm.supplier_address         ?? ""} onChange={(v) => setField("supplier_address", v)} />
                       </div>
                       <div className="space-y-2.5">
@@ -1667,8 +2047,18 @@ function GstVerificationPage() {
                           Buyer
                         </h3>
                         <FInput label="Name (Extracted)"  value={editForm.buyer_name_extracted  ?? ""} onChange={(v) => setField("buyer_name_extracted", v)} />
-                        <FInput label="GSTIN (Extracted)" value={editForm.buyer_gstin_extracted ?? ""} onChange={(v) => setField("buyer_gstin_extracted", v)} />
-                        <FInput label="GSTIN (Entered)"   value={editForm.buyer_gstin_entered   ?? ""} onChange={(v) => setField("buyer_gstin_entered", v)} />
+                        {editForm.bill_type === "Sales"
+                          ? <FInput label="GSTIN" value={editForm.buyer_gstin_extracted ?? ""} onChange={(v) => setField("buyer_gstin_extracted", v)} />
+                          : <FInput label="GSTIN"   value={editForm.buyer_gstin_entered   ?? ""} onChange={(v) => setField("buyer_gstin_entered", v)} />}
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">State</label>
+                          <SearchSelect
+                            value={editForm.buyer_pos_code ?? ""}
+                            options={POS_CODE_OPTIONS}
+                            onChange={(v) => setField("buyer_pos_code", v)}
+                            placeholder="Select state…"
+                          />
+                        </div>
                         <FInput label="Address" rows={2}  value={editForm.buyer_address         ?? ""} onChange={(v) => setField("buyer_address", v)} />
                       </div>
                     </div>
@@ -1678,16 +2068,18 @@ function GstVerificationPage() {
                       <h3 className="text-[10px] font-bold text-indigo-600 uppercase tracking-widest pb-1 border-b border-indigo-100">
                         Invoice Details
                       </h3>
-                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-                        <FInput label="Invoice No"   value={editForm.invoice_no   ?? ""} onChange={(v) => setField("invoice_no", v)} />
-                        <FInput label="Invoice Date" type="date" value={editForm.invoice_date ?? ""} onChange={(v) => setField("invoice_date", v)} />
-                        <FInput label="Total Value"  value={editForm.total_value  ?? ""} onChange={(v) => setField("total_value", v)} />
-                        <FInput label="Bill Type"    value={editForm.bill_type    ?? ""} onChange={(v) => setField("bill_type", v)} />
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <FInput label="Invoice No"      value={editForm.invoice_no      ?? ""} onChange={(v) => setField("invoice_no", v)} />
+                        <FInput label="Invoice Date"    type="date" value={editForm.invoice_date ?? ""} onChange={(v) => setField("invoice_date", v)} />
+                        <FInput label="Invoice Type"    value={editForm.invoice_type    ?? ""} onChange={(v) => setField("invoice_type", v)} />
+                        <FInput label="Total Value"     value={editForm.total_value     ?? ""} onChange={(v) => setField("total_value", v)} />
                       </div>
+                      {editForm.invoice_type && !editForm.invoice_type.toLowerCase().includes("invoice") && (
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                         <FInput label="Ref Invoice No"   value={editForm.ref_invoice_no  ?? ""} onChange={(v) => setField("ref_invoice_no", v)} />
                         <FInput label="Ref Invoice Date" type="date" value={editForm.ref_invoice_date ?? ""} onChange={(v) => setField("ref_invoice_date", v)} />
                       </div>
+                      )}
                     </div>
 
                     {/* ── Line Items ── */}

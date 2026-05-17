@@ -3,6 +3,9 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
+import { useGstClients } from "@/app/gst/lib/gstClients";
+import GstClientSelect from "@/app/gst/components/GstClientSelect";
+import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../../components/PageHeader";
 import LoadingCard from "@/app/components/LoadingCard";
 import SearchSelect from "@/app/components/SearchSelect";
@@ -27,22 +30,6 @@ interface ReconRow {
 interface ClientOption { label: string; value: number }
 
 // ─── GQL ─────────────────────────────────────────────────────────────────────
-
-const Q_CLIENTS = `query GFT_Clients {
-  party_client_t(
-    where: {
-      active_flag: { _eq: true }
-      sub_services_ts: {
-        active_flag: { _eq: true }
-        lov_t: { value: { _eq: "GST Filing" }, active_flag: { _eq: true } }
-      }
-    }
-    order_by: { trade_name: asc }
-  ) {
-    client_id
-    trade_name
-  }
-}`;
 
 const Q_RECONS = `query GFT_Recons($clientId: Int!, $fy: String) {
   inv_processing_gst_reconciliation_t(
@@ -103,21 +90,30 @@ const MONTH_ORDER: Record<string, number> = {
 
 export default function GSTFilingTrackerPage() {
   const { data: session, status: sessionStatus } = useSession();
-  const [clients, setClients] = useState<ClientOption[]>([]);
+  const { clients: rawClients, clientsLoading, includeInactive, setIncludeInactive } = useGstClients(sessionStatus);
+  const { data: lovData, loading: lovLoading } = useLOV(["Group"]);
+  const [fGroup, setFGroup] = useState("");
   const [selectedClient, setSelectedClient] = useState<number | null>(null);
   const [selectedFY, setSelectedFY] = useState<string>(FY_OPTIONS[0].value);
+
+  const groupOptions = useMemo(() => {
+    const groupsInClients = new Set(rawClients.map((c) => String(c.group_id)));
+    return (lovData["Group"] ?? [])
+      .filter((g) => groupsInClients.has(String(g.value)))
+      .map((g) => ({ label: g.label, value: String(g.value) }));
+  }, [lovData, rawClients]);
+
+  const clients = useMemo<ClientOption[]>(
+    () => rawClients
+      .filter((c) => !fGroup || String(c.group_id) === fGroup)
+      .map((c) => ({ label: c.trade_name, value: c.client_id })),
+    [rawClients, fGroup]
+  );
   const [recons, setRecons] = useState<ReconRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (sessionStatus !== "authenticated") return;
-    gql(Q_CLIENTS, {})
-      .then((d: { party_client_t: { client_id: number; trade_name: string }[] }) =>
-        setClients(d.party_client_t.map((c) => ({ label: c.trade_name, value: c.client_id })))
-      )
-      .catch(() => {});
-  }, [sessionStatus]);
+  useEffect(() => { setSelectedClient(null); }, [fGroup]);
 
   const loadData = useCallback(async () => {
     if (!selectedClient) return;
@@ -171,15 +167,20 @@ export default function GSTFilingTrackerPage() {
       <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
         {/* Filters */}
         <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 flex flex-wrap gap-4 items-end">
-          <div className="flex-1 min-w-[240px]">
-            <label className="block text-xs font-medium text-gray-500 mb-1">Client</label>
-            <SearchSelect
-              options={clients}
-              value={selectedClient != null ? String(selectedClient) : ""}
-              onChange={(v) => setSelectedClient(v ? Number(v) : null)}
-              placeholder="Select GST client…"
-            />
+          <div className="w-36">
+            <SearchSelect label="Group" value={fGroup} options={groupOptions}
+              loading={lovLoading} onChange={(v) => setFGroup(v)} placeholder="All groups" />
           </div>
+          <GstClientSelect
+            className="flex-1 min-w-[200px]"
+            value={selectedClient != null ? String(selectedClient) : ""}
+            options={clients}
+            onChange={(v) => setSelectedClient(v ? Number(v) : null)}
+            placeholder="Select GST client…"
+            loading={clientsLoading}
+            includeInactive={includeInactive}
+            onIncludeInactiveChange={setIncludeInactive}
+          />
           <div className="w-48">
             <label className="block text-xs font-medium text-gray-500 mb-1">Financial Year</label>
             <select

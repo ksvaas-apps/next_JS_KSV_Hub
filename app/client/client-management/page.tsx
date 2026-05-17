@@ -264,6 +264,7 @@ type Registration = {
   start_date: string | null;
   end_date: string | null;
   active_flag: boolean;
+  hsn_required_flag: boolean;
   attachments?: AddrAttachment[];
 };
 
@@ -295,6 +296,7 @@ const BLANK_ADDRESS = {
 const BLANK_REGISTRATION = {
   reg_type_lov_id: "", reg_no: "", reg_date: "",
   start_date: "", end_date: "", active_flag: true,
+  hsn_required_flag: false,
 };
 const BLANK_KP = {
   kp_master_id: "",
@@ -654,7 +656,7 @@ export default function ClientManagementPage() {
       const data = await gql(`
         query($cid: Int!) {
           party_reg_typ_t(where: { client_id: { _eq: $cid } }, order_by: { reg_typ_id: desc }) {
-            reg_typ_id client_id reg_type_lov_id reg_no reg_date active_flag start_date end_date
+            reg_typ_id client_id reg_type_lov_id reg_no reg_date active_flag start_date end_date hsn_required_flag
           }
         }
       `, { cid: id });
@@ -2173,12 +2175,13 @@ export default function ClientManagementPage() {
   const openRegEdit = (r: Registration) => {
     setEditingRegId(r.reg_typ_id);
     setRegForm({
-      reg_type_lov_id: r.reg_type_lov_id?.toString() ?? "",
-      reg_no:          r.reg_no ?? "",
-      reg_date:        r.reg_date ?? "",
-      start_date:      r.start_date ?? "",
-      end_date:        r.end_date ?? "",
-      active_flag:     r.active_flag ?? true,
+      reg_type_lov_id:    r.reg_type_lov_id?.toString() ?? "",
+      reg_no:             r.reg_no ?? "",
+      reg_date:           r.reg_date ?? "",
+      start_date:         r.start_date ?? "",
+      end_date:           r.end_date ?? "",
+      active_flag:        r.active_flag ?? true,
+      hsn_required_flag:  r.hsn_required_flag ?? false,
     });
     setRegProofFile(null); setRegFileCheck(null); setRegSaveErr(null); setRegDialog(true);
   };
@@ -2236,15 +2239,16 @@ export default function ClientManagementPage() {
       const userId = session?.user?.userId ?? null;
       const now = nowTimestamp();
       const obj = {
-        client_id:         clientId,
-        reg_type_lov_id:   regForm.reg_type_lov_id ? parseInt(regForm.reg_type_lov_id) : null,
-        reg_no:            regForm.reg_no.trim().toUpperCase(),
-        reg_date:          regForm.reg_date || null,
-        start_date:        regForm.start_date || null,
-        end_date:          regForm.end_date || null,
-        active_flag:       regForm.active_flag,
-        last_updated_by:   userId,
-        last_updated_date: now,
+        client_id:          clientId,
+        reg_type_lov_id:    regForm.reg_type_lov_id ? parseInt(regForm.reg_type_lov_id) : null,
+        reg_no:             regForm.reg_no.trim().toUpperCase(),
+        reg_date:           regForm.reg_date || null,
+        start_date:         regForm.start_date || null,
+        end_date:           regForm.end_date || null,
+        active_flag:        regForm.active_flag,
+        hsn_required_flag:  regForm.hsn_required_flag,
+        last_updated_by:    userId,
+        last_updated_date:  now,
       };
 
       let savedRegId: number | null = editingRegId;
@@ -3135,6 +3139,7 @@ export default function ClientManagementPage() {
                               <th className="px-3 py-2 text-left font-semibold">Start</th>
                               <th className="px-3 py-2 text-left font-semibold">End</th>
                               <th className="px-3 py-2 text-center font-semibold">Active</th>
+                              <th className="px-3 py-2 text-center font-semibold">HSN Req</th>
                               <th className="px-3 py-2 text-left font-semibold">Proof</th>
                               <th className="px-3 py-2" />
                             </tr>
@@ -3150,6 +3155,7 @@ export default function ClientManagementPage() {
                                 <td className="px-3 py-2 text-slate-500">{r.start_date || "–"}</td>
                                 <td className="px-3 py-2 text-slate-500">{r.end_date || "–"}</td>
                                 <td className="px-3 py-2 text-center">{r.active_flag ? <Badge color="emerald" text="Yes" /> : <Badge color="red" text="No" />}</td>
+                                <td className="px-3 py-2 text-center">{r.hsn_required_flag ? <Badge color="indigo" text="Yes" /> : <Badge color="slate" text="No" />}</td>
                                 <td className="px-3 py-2">
                                   {(r.attachments ?? []).length > 0 ? (
                                     <div className="flex flex-wrap gap-1">
@@ -3633,6 +3639,10 @@ export default function ClientManagementPage() {
             <FField label="Active">
               <FToggle value={regForm.active_flag}
                 onChange={v => setRegForm(f => ({ ...f, active_flag: v }))} />
+            </FField>
+            <FField label="HSN Required">
+              <FToggle value={regForm.hsn_required_flag}
+                onChange={v => setRegForm(f => ({ ...f, hsn_required_flag: v }))} />
             </FField>
             <FField label={editingRegId ? "Replace Proof" : "Proof Document *"} span={2}>
                 <input type="file" accept=".pdf,.jpg,.jpeg,.png"

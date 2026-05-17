@@ -55,7 +55,7 @@ ON CONFLICT (ref_table) DO NOTHING;
 CREATE TABLE IF NOT EXISTS sysadmin.proc_verification_t (
   verification_id    SERIAL       PRIMARY KEY,
   ref_table          VARCHAR(255) NOT NULL,
-  ref_id             INTEGER      NOT NULL,
+  ref_id             TEXT         NOT NULL,
   verification_level SMALLINT     NOT NULL,  -- 1, 2, 3 ...
   verified_by        INTEGER      NOT NULL,  -- FK to sysadmin user id
   verified_at        TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,

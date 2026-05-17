@@ -42,6 +42,14 @@ export default function SearchSelect({
   // Guard against SSR (createPortal needs document)
   useEffect(() => setMounted(true), []);
 
+  // Auto-select when exactly one option is available and nothing is selected
+  useEffect(() => {
+    if (options.length === 1 && !value && !disabled && !loading) {
+      onChange(String(options[0].value));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [options, disabled, loading]);
+
   // Close on outside click — must check both trigger and portal list
   useEffect(() => {
     function handleClick(e: MouseEvent) {

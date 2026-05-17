@@ -1301,6 +1301,7 @@ inv_processing,inv_group_t,resubmission_count,integer,,YES
 inv_processing,inv_group_t,state,character varying,30,YES
 inv_processing,inv_group_t,full_doc_up,boolean,,YES
 inv_processing,inv_group_t,bill_type,character varying,,NO
+inv_processing,inv_group_t,hsn_flag,boolean,,YES
 inv_processing,inv_up_doc_t,doc_id,integer,,NO
 inv_processing,inv_up_doc_t,client_id,integer,,YES
 inv_processing,inv_up_doc_t,doc_bucket,character varying,,YES
@@ -1647,6 +1648,7 @@ party,reg_typ_t,created_by,integer,,YES
 party,reg_typ_t,creation_date,timestamp with time zone,,YES
 party,reg_typ_t,last_updated_by,integer,,YES
 party,reg_typ_t,last_updated_date,timestamp with time zone,,YES
+party,reg_typ_t,hsn_required_flag,boolean,,YES
 party,rental_agreement_t,id,integer,,NO
 party,rental_agreement_t,client_id,integer,,NO
 party,rental_agreement_t,name_of_landlord,character varying,,NO

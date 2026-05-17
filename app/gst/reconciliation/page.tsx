@@ -4,6 +4,9 @@ import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { encrypt, decrypt } from "@/app/lib/crypto";
+import { useLOV } from "@/app/hooks/useLOV";
+import { useGstClients } from "@/app/gst/lib/gstClients";
+import GstClientSelect from "@/app/gst/components/GstClientSelect";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
 import { nowTimestamp } from "@/app/lib/utils";
@@ -32,30 +35,6 @@ function sanitizePart(s: string) {
 
 
 // ─── Queries & Mutations ──────────────────────────────────────────────────────
-
-/** Clients with GST registrations — reg_type_lov_id=35 is the LOV id for "GST" */
-const QUERY_CLIENTS = `
-  query gst_recon_clients {
-    party_reg_typ_t(
-      where: {
-        _and: [
-          { reg_type_lov_id: { _eq: 35 } }
-          { client_t: {
-            is_register: { _eq: true }
-            active_flag: { _eq: true }
-          }}
-        ]
-      }
-      order_by: [{ client_t: { trade_name: asc } }]
-    ) {
-      reg_no
-      client_t {
-        client_id
-        trade_name
-      }
-    }
-  }
-`;
 
 const QUERY_GST_REC = `
   query fetch_gst_rec($where: inv_processing_gst_reconciliation_t_bool_exp = {}) {
@@ -362,11 +341,31 @@ export default function GstReconciliationPage() {
   const { data: session, status } = useSession();
 
   // ── Client data ────────────────────────────────────────────────────────────
-  const [clients, setClients]           = useState<ClientOption[]>([]);
-  const [clientsLoading, setClientsLoading] = useState(false);
+  const { clients: rawClients, clientsLoading, includeInactive, setIncludeInactive } = useGstClients(status);
+  const { data: lovData, loading: lovLoading } = useLOV(["Group"]);
 
   // ── Filters ────────────────────────────────────────────────────────────────
+  const [fGroup,  setFGroup]  = useState("");
   const [fClient, setFClient] = useState("");
+
+  // ── Group + client derived lists ───────────────────────────────────────────
+  const groupOptions = useMemo(() => {
+    const groupsInClients = new Set(rawClients.map((c) => String(c.group_id)));
+    return (lovData["Group"] ?? [])
+      .filter((g) => groupsInClients.has(String(g.value)))
+      .map((g) => ({ label: g.label, value: String(g.value) }));
+  }, [lovData, rawClients]);
+
+  const clients = useMemo<ClientOption[]>(
+    () => rawClients
+      .filter((c) => !fGroup || String(c.group_id) === fGroup)
+      .map((c) => ({
+        client_id:  c.client_id,
+        trade_name: c.trade_name,
+        gstn_list:  c.reg_nos.map((r) => r.reg_no),
+      })),
+    [rawClients, fGroup]
+  );
   const [fGstn,   setFGstn]   = useState("");
   const [fFy,     setFFy]     = useState(FY_OPTIONS[0]?.value ?? "");
   const [fMonth,  setFMonth]  = useState(MONTHS[(new Date().getMonth() + 11) % 12]);
@@ -401,7 +400,7 @@ export default function GstReconciliationPage() {
   const hasAnyFile = Object.values(files).some((f) => f != null);
 
   // ── Effects ───────────────────────────────────────────────────────────────
-  useEffect(() => { if (status === "authenticated") fetchClients(); }, [status]);
+  useEffect(() => { setFClient(""); setFGstn(""); resetTable(); }, [fGroup]);
   useEffect(() => { setFGstn(""); resetTable(); }, [fClient]);
   useEffect(() => { resetTable(); }, [fFy]);
   useEffect(() => {
@@ -419,29 +418,6 @@ export default function GstReconciliationPage() {
   }
 
   // ── Data fetchers ──────────────────────────────────────────────────────────
-  async function fetchClients() {
-    setClientsLoading(true);
-    try {
-      const data = await gql(QUERY_CLIENTS);
-      const raw: any[] = data?.party_reg_typ_t ?? [];
-      const grouped: Record<number, ClientOption> = {};
-      for (const item of raw) {
-        const id = item.client_t.client_id;
-        if (!grouped[id]) {
-          grouped[id] = { client_id: id, trade_name: item.client_t.trade_name, gstn_list: [] };
-        }
-        if (!grouped[id].gstn_list.includes(item.reg_no)) {
-          grouped[id].gstn_list.push(item.reg_no);
-        }
-      }
-      setClients(Object.values(grouped).sort((a, b) => a.trade_name.localeCompare(b.trade_name)));
-    } catch (e: any) {
-      showToast("error", e.message || "Failed to load clients");
-    } finally {
-      setClientsLoading(false);
-    }
-  }
-
   async function fetchRecs() {
     if (!fGstn || !fFy) return;
     setTableLoading(true);
@@ -680,11 +656,20 @@ export default function GstReconciliationPage() {
       {/* ── Filter Bar ── */}
       <div className="shrink-0 bg-white border-b border-slate-100 px-4 py-3 shadow-sm">
         <div className="flex flex-wrap items-end gap-3">
-          <div className="w-44">
-            <SearchSelect label="Client" value={fClient} options={clientOptions}
-              onChange={(v) => { setFClient(v); }}
-              loading={clientsLoading} placeholder="Select Client…" />
+          <div className="w-36">
+            <SearchSelect label="Group" value={fGroup} options={groupOptions}
+              loading={lovLoading} onChange={(v) => setFGroup(v)} placeholder="All groups" />
           </div>
+          <GstClientSelect
+            className="w-44"
+            value={fClient}
+            options={clientOptions}
+            onChange={(v) => { setFClient(v); }}
+            loading={clientsLoading}
+            placeholder="Select Client…"
+            includeInactive={includeInactive}
+            onIncludeInactiveChange={setIncludeInactive}
+          />
           <div className="w-44">
             <SearchSelect label="GSTN" value={fGstn} options={gstnOptions}
               onChange={setFGstn} disabled={!fClient} placeholder="Select GSTN…" />
@@ -699,7 +684,7 @@ export default function GstReconciliationPage() {
           </div>
           {fGstn && (
             <button
-              onClick={() => { setFClient(""); setFGstn(""); setFMonth(""); setFiles({}); resetTable(); }}
+              onClick={() => { setFGroup(""); setFClient(""); setFGstn(""); setFMonth(""); setFiles({}); resetTable(); }}
               className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-500 hover:bg-slate-100 transition"
             >
               Clear
