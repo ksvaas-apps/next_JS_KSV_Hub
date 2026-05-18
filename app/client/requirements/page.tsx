@@ -3310,7 +3310,10 @@ export default function RequirementsPage() {
               ) : (
                 <>
                   <FInput label="Investment Name" value={investName} onChange={setInvestName} placeholder="Name of investment" required />
-                  <FInput label="PAN / ID Proof" value={investPan} onChange={setInvestPan} placeholder="PAN Number" required />
+                  <div>
+                    <FInput label="PAN / ID Proof" value={investPan} onChange={v => setInvestPan(v.toUpperCase())} placeholder="ABCDE1234F" required />
+                    {(() => { const v = investPan.trim(); const invalid = v !== "" && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(v); return v !== "" && (<p className={`text-[10px] mt-0.5 ${invalid ? "text-red-500" : "text-green-600"}`}>{invalid ? "⚠ 5 letters + 4 digits + 1 letter (e.g. ABCDE1234F)" : "✓ Valid PAN format"}</p>); })()}
+                  </div>
                 </>
               )}
               <FInput label="Amount" value={investAmount} onChange={setInvestAmount} type="number" placeholder="0.00" required />
@@ -3367,8 +3370,30 @@ export default function RequirementsPage() {
               <div className="space-y-3">
                 <FInput label="Party Name" value={ledgerPartyName} onChange={setLedgerPartyName} placeholder="Full party name" required />
                 <div className="grid grid-cols-2 gap-3">
-                  <FInput label="PAN *" value={ledgerPartyPan} onChange={setLedgerPartyPan} onBlur={() => { const q = ledgerPartyPan.trim().toUpperCase(); setLedgerPartyMatches(q.length >= 3 ? partyClients.filter(p => (p.pan_no ?? "").toUpperCase().includes(q) || (p.gst_no ?? "").toUpperCase().includes(q)) : []); }} placeholder="ABCDE1234F" />
-                  <FInput label="GST No. *" value={ledgerPartyGst} onChange={setLedgerPartyGst} onBlur={() => { const q = ledgerPartyGst.trim().toUpperCase(); setLedgerPartyMatches(q.length >= 3 ? partyClients.filter(p => (p.pan_no ?? "").toUpperCase().includes(q) || (p.gst_no ?? "").toUpperCase().includes(q)) : []); }} placeholder="GST Number" />
+                  <div>
+                    <FInput label="PAN *" value={ledgerPartyPan}
+                      onChange={v => setLedgerPartyPan(v.toUpperCase())}
+                      onBlur={() => {
+                        const q = ledgerPartyPan.trim();
+                        if (!q) { setLedgerPartyMatches([]); return; }
+                        if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(q)) return; // invalid — skip lookup
+                        setLedgerPartyMatches(partyClients.filter(p => (p.pan_no ?? "").toUpperCase().includes(q) || (p.gst_no ?? "").toUpperCase().includes(q)));
+                      }}
+                      placeholder="ABCDE1234F" />
+                    {(() => { const v = ledgerPartyPan.trim(); const invalid = v !== "" && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(v); return v !== "" && (<p className={`text-[10px] mt-0.5 ${invalid ? "text-red-500" : "text-green-600"}`}>{invalid ? "⚠ 5 letters + 4 digits + 1 letter (e.g. ABCDE1234F)" : "✓ Valid PAN format"}</p>); })()}
+                  </div>
+                  <div>
+                    <FInput label="GST No. *" value={ledgerPartyGst}
+                      onChange={v => setLedgerPartyGst(v.toUpperCase())}
+                      onBlur={() => {
+                        const q = ledgerPartyGst.trim();
+                        if (!q) { setLedgerPartyMatches([]); return; }
+                        if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z][A-Z][0-9A-Z]$/.test(q)) return; // invalid — skip lookup
+                        setLedgerPartyMatches(partyClients.filter(p => (p.pan_no ?? "").toUpperCase().includes(q) || (p.gst_no ?? "").toUpperCase().includes(q)));
+                      }}
+                      placeholder="33AAAAA0000A1Z5" />
+                    {(() => { const v = ledgerPartyGst.trim(); const invalid = v !== "" && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z][A-Z][0-9A-Z]$/.test(v); return v !== "" && (<p className={`text-[10px] mt-0.5 ${invalid ? "text-red-500" : "text-green-600"}`}>{invalid ? "⚠ 15-char GSTIN (e.g. 33AAAAA0000A1Z5)" : "✓ Valid GSTIN format"}</p>); })()}
+                  </div>
                 </div>
                 <p className="text-[10px] text-slate-400">* At least one of PAN or GSTN is required</p>
                 {ledgerPartyMatches.length > 0 && (
