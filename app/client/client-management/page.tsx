@@ -1945,10 +1945,10 @@ export default function ClientManagementPage() {
     if (!addressForm.street.trim()) addrErrs.push("Street is required");
     if (!addressForm.door_no.trim()) addrErrs.push("Door Number is required");
     if (addrErrs.length > 0) { setAddressSaveErr(addrErrs.join("; ")); return; }
-    // Block if any file duplicate detected
-    const hasDupFile = [addrEbBillCheck, addrPropertyTaxCheck, addrRentalAgreementCheck, addrLandlordAadharCheck]
-      .some(c => typeof c === 'object' && c !== null && !c.ok);
-    if (hasDupFile) { setAddressSaveErr("One or more uploaded files are duplicates. Please remove them before saving."); return; }
+    // Block if any file check is still in progress
+    const hasChecking = [addrEbBillCheck, addrPropertyTaxCheck, addrRentalAgreementCheck, addrLandlordAadharCheck]
+      .some(c => c === 'checking');
+    if (hasChecking) { setAddressSaveErr("File duplicate check is in progress — please wait."); return; }
     // Rental section mandatory fields
     if (addressForm.is_rental) {
       if (!addressForm.landlord_name.trim())    addrErrs.push("Landlord Name is required");
@@ -2083,11 +2083,12 @@ export default function ClientManagementPage() {
     refTable: string,
     setter: (s: FileCheckState) => void,
     useSimple = false,
-  ) => {
-    if (!file) { setter(null); return; }
+  ): Promise<FileCheckState> => {
+    if (!file) { setter(null); return null; }
     setter('checking');
     const result = await checkDuplicateFileHash(file, refTable, useSimple);
     setter(result);
+    return result;
   };
 
   const handleNoticeSave = async () => {
@@ -3490,13 +3491,23 @@ export default function ClientManagementPage() {
                 hint="Latest electricity bill"
                 file={addrEbBillFile}
                 checkState={addrEbBillCheck}
-                onChange={f => { setAddrEbBillFile(f); runFileCheck(f, "location_t", setAddrEbBillCheck); }} />
+                onChange={async f => {
+                  setAddrEbBillFile(f);
+                  const r = await runFileCheck(f, "location_t", setAddrEbBillCheck);
+                  if (r && typeof r === 'object' && !r.ok) setAddressSaveErr(`EB Bill: ${r.err ?? "Duplicate file detected"}`);
+                  else setAddressSaveErr(null);
+                }} />
               <KpFileInput
                 label="Property Tax"
                 hint="Property tax receipt"
                 file={addrPropertyTaxFile}
                 checkState={addrPropertyTaxCheck}
-                onChange={f => { setAddrPropertyTaxFile(f); runFileCheck(f, "location_t", setAddrPropertyTaxCheck); }} />
+                onChange={async f => {
+                  setAddrPropertyTaxFile(f);
+                  const r = await runFileCheck(f, "location_t", setAddrPropertyTaxCheck);
+                  if (r && typeof r === 'object' && !r.ok) setAddressSaveErr(`Property Tax: ${r.err ?? "Duplicate file detected"}`);
+                  else setAddressSaveErr(null);
+                }} />
             </div>
 
             {/* â”€â”€ Rental Property â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
@@ -3553,7 +3564,12 @@ export default function ClientManagementPage() {
                     hint="Scanned copy of landlord's Aadhaar"
                     file={addrLandlordAadharFile}
                     checkState={addrLandlordAadharCheck}
-                    onChange={f => { setAddrLandlordAadharFile(f); runFileCheck(f, "location_t", setAddrLandlordAadharCheck); }} />
+                    onChange={async f => {
+                      setAddrLandlordAadharFile(f);
+                      const r = await runFileCheck(f, "location_t", setAddrLandlordAadharCheck);
+                      if (r && typeof r === 'object' && !r.ok) setAddressSaveErr(`Landlord Aadhaar: ${r.err ?? "Duplicate file detected"}`);
+                      else setAddressSaveErr(null);
+                    }} />
 
                   {/* Rental Agreement (optional) */}
                   <div>
@@ -3562,9 +3578,11 @@ export default function ClientManagementPage() {
                       hint="Signed rental agreement / lease deed (optional)"
                       file={addrRentalAgreementFile}
                       checkState={addrRentalAgreementCheck}
-                      onChange={f => {
+                      onChange={async f => {
                         setAddrRentalAgreementFile(f);
-                        runFileCheck(f, "location_t", setAddrRentalAgreementCheck);
+                        const r = await runFileCheck(f, "location_t", setAddrRentalAgreementCheck);
+                        if (r && typeof r === 'object' && !r.ok) setAddressSaveErr(`Rental Agreement: ${r.err ?? "Duplicate file detected"}`);
+                        else setAddressSaveErr(null);
                         if (f) setAddressForm(prev => ({ ...prev, active_flag: true }));
                         else   setAddressForm(prev => ({ ...prev, active_flag: false }));
                       }} />
