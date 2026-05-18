@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
@@ -34,8 +34,8 @@ function buildDupMsg(data: HashCheckResult, label?: string): string {
   const fileInfo = fileName ? `File: "${fileName}"` : null;
   const idInfo   = attId    ? `Attachment #${attId}` : null;
   const refInfo  = refTable && refId != null ? `Record: ${refTable} #${refId}` : null;
-  const details  = [fileInfo, idInfo, refInfo].filter(Boolean).join(" � ");
-  return details ? `${base} � ${details}` : base;
+  const details  = [fileInfo, idInfo, refInfo].filter(Boolean).join(" — ");
+  return details ? `${base} — ${details}` : base;
 }
 // --- Queries ------------------------------------------------------------------
 
@@ -412,6 +412,24 @@ const Q_OTHER_DOC_BY_CLIENT = `
   }
 `;
 
+const Q_DIRECT_DOCS_FULL = `
+  query direct_docs_full($client_id: Int!, $type_label: String!) {
+    party_other_document_t(
+      where: { client_id: { _eq: $client_id }, lov_t: { value: { _ilike: $type_label } }, active_flag: { _eq: true } }
+      order_by: [{ od_id: desc }]
+    ) { od_id doc_name }
+  }
+`;
+
+const Q_DIRECT_DOC_ATTACHMENTS = `
+  query direct_doc_attachments($ref_ids: [Int!]!) {
+    common_attachment_t(
+      where: { ref_table: { _eq: "party_other_document_t" }, ref_id: { _in: $ref_ids }, removed_flag: { _eq: false } }
+      order_by: [{ attachment_id: desc }]
+    ) { attachment_id attachment_type_id attach_path attach_url ref_id ref_table attach_bkt processed }
+  }
+`;
+
 const Q_EXISTING_WARNINGS = `
   query existing_warnings($client_id: Int!, $ref_table: String!, $ref_ids: [bigint!]!) {
     common_missing_attachment_t(
@@ -526,6 +544,7 @@ interface LedgerRow { balance_id: number; party_id: number; detail_id: number; b
 interface InvestRow { investment_id: number; investment_type_id: number; invst_name: string | null; invst_pan: string | null; account_no: string | null; amount: number; bank_name_id: number | null; branch_name_id: number | null; start_date: string | null; end_date: string | null; active_flag: boolean; fin_ins_t?: { ins_name: string } | null; fin_ins_branch_t?: { branch_name: string } | null; lov_t?: { value: string } | null; }
 interface StockRow { stock_id: number; name: string; quantity: number; value: number; stock_date: string; }
 interface AttachRow { attachment_id: number; attachment_type_id: number; attach_path: string; attach_url: string; ref_id: number; ref_table: string; attach_bkt: string; processed: boolean | null; }
+interface DirectDocRow { od_id: number; doc_name: string | null; attachments: AttachRow[]; }
 interface FinInst { ins_id: number; ins_name: string; lov_t?: { value: string } | null; }
 interface Branch { ins_branch_id: number; branch_name: string; }
 interface PartyClientRow { party_id: number; name: string; pan_no: string | null; gst_no: string | null; }
@@ -746,12 +765,12 @@ function Modal({ open, onClose, title, children, size = "md", hideClose = false 
 // --- Helpers ------------------------------------------------------------------
 
 function fmtDate(d: string | null | undefined) {
-  if (!d) return "�";
+  if (!d) return "—";
   return new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 }
 
 function fmtAmt(n: number | null | undefined) {
-  if (n === null || n === undefined) return "�";
+  if (n === null || n === undefined) return "—";
   return new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(n));
 }
 
@@ -827,6 +846,7 @@ export default function RequirementsPage() {
   const [savingPayment, setSavingPayment] = useState(false);
   const [payAccCrossClientConfirm, setPayAccCrossClientConfirm] = useState(false);
   const [payAccCrossClientMsg, setPayAccCrossClientMsg] = useState("");
+  const [payAccCrossClientMatch, setPayAccCrossClientMatch] = useState<{ ins_id: number | null; ins_branch_id: number | null; account_type_id: number | null; cv_loan_typ: number | null; account_id: number } | null>(null);
   const [payAccAutoSelected, setPayAccAutoSelected] = useState(false);
   const [payFileDupWarning, setPayFileDupWarning] = useState(false);
   const [payFileChecking, setPayFileChecking] = useState(false);
@@ -933,6 +953,8 @@ export default function RequirementsPage() {
   const [directDocName, setDirectDocName] = useState("");
   const [directDocTypeId, setDirectDocTypeId] = useState<number | null>(null);
   const [uploadingDirect, setUploadingDirect] = useState(false);
+  const [directDocs, setDirectDocs] = useState<DirectDocRow[]>([]);
+  const [loadingDirectDocs, setLoadingDirectDocs] = useState(false);
 
   // -- Bank Account modal --
   const [bankAccModal, setBankAccModal] = useState(false);
@@ -1006,7 +1028,7 @@ export default function RequirementsPage() {
   }
 
   function getLovLabel(fieldName: string, id: number | null | undefined) {
-    if (!id) return "�";
+    if (!id) return "—";
     return allLov.find(l => l.field_name === fieldName && l.lov_id === id)?.value ?? String(id);
   }
 
@@ -1105,7 +1127,7 @@ export default function RequirementsPage() {
           .map((r: { lov_t: { value: string } | null }) => r.lov_t?.value ?? "")
           .filter(Boolean);
 
-        // Exclude only tabs already showing (those with =1 record) � not all configured types
+        // Exclude only tabs already showing (those with =1 record) — not all configured types
         const existingTabNames = docReqs.map(d => d.lov_t.value);
         setAddReqExistingDocNames(existingTabNames);
 
@@ -1212,7 +1234,7 @@ export default function RequirementsPage() {
       const typeLabels = ASSET_TYPE_LABELS[mode] ?? [];
       const typeIds = allLov.filter(l => l.field_name === "Asset Type" && typeLabels.some(tl => l.value.toLowerCase().includes(tl.toLowerCase()))).map(l => l.lov_id);
       if (!typeIds.length) {
-        // No matching LOV type entries � mirror loadPanel fallback: count all assets for client
+        // No matching LOV type entries — mirror loadPanel fallback: count all assets for client
         const r = await gql(Q_ALL_CLIENT_ASSET_COUNT, { clientId });
         return r.party_client_asset_t_aggregate?.aggregate?.count ?? 0;
       }
@@ -1252,11 +1274,11 @@ export default function RequirementsPage() {
     try {
       const count = await getDocRecordCount(docId, docLabel);
       if (count > 0) {
-        toast(`Cannot remove "${docLabel}" � ${count} record${count !== 1 ? "s" : ""} already exist for this type`, "warning");
+        toast(`Cannot remove "${docLabel}" — ${count} record${count !== 1 ? "s" : ""} already exist for this type`, "warning");
         return;
       }
     } catch {
-      toast("Could not verify records � remove aborted", "error");
+      toast("Could not verify records — remove aborted", "error");
       return;
     }
     if (!confirm(`Remove "${docLabel}" from this business type?`)) return;
@@ -1338,10 +1360,12 @@ export default function RequirementsPage() {
         setDirectDocType("Partnership Deed");
         setPanelMode("Part");
         setActivePanel("direct-upload");
+        loadDirectDocs("%Partnership%");
       } else if (docLabel === "Other Document (Pdf)") {
         setDirectDocType("Other Document");
         setPanelMode("Other");
         setActivePanel("direct-upload");
+        loadDirectDocs("%Other%");
       }
     } catch (e: any) {
       toast(e.message || "Failed to load data", "error");
@@ -1388,7 +1412,7 @@ export default function RequirementsPage() {
       const hashRes = await fetch("/api/client/check-attachment-hash-with-ref", { method: "POST", body: hashFd });
       const hashData = JSON.parse(await decrypt(await hashRes.text())) as HashCheckResult;
       if (hashData.status === false) {
-        toast(buildDupMsg(hashData, "Duplicate file � already uploaded for this record"), "warning");
+        toast(buildDupMsg(hashData, "Duplicate file — already uploaded for this record"), "warning");
         setUploadingAttach(false);
         return;
       }
@@ -1441,7 +1465,7 @@ export default function RequirementsPage() {
     setPayEditId(null); setPayAccNo(""); setPayBankId(null); setPayBranchId(null);
     setPayBranches([]); setPayAmount(""); setPayModeId(null); setPayRefNo("");
     setPayDate(""); setPayCvLoan(null); setPayAccTypeId(null); setPayFile(null);
-    setPayAccCrossClientConfirm(false); setPayAccCrossClientMsg("");
+    setPayAccCrossClientConfirm(false); setPayAccCrossClientMsg(""); setPayAccCrossClientMatch(null);
     setPayAccAutoSelected(false);
     setPayFileDupWarning(false); setPayFileChecking(false);
     setPayExistingRepayFile(null);
@@ -1489,6 +1513,7 @@ export default function RequirementsPage() {
       } else {
         const clientName = match.client_t?.legal_name ?? `Client #${match.client_id}`;
         setPayAccCrossClientMsg(`Account "${payAccNo}" already exists for another client (${clientName}). Confirming will log a warning and save this as a new record for the current client.`);
+        setPayAccCrossClientMatch({ ins_id: match.ins_id ?? null, ins_branch_id: match.ins_branch_id ?? null, account_type_id: match.account_type_id ?? null, cv_loan_typ: match.cv_loan_typ ?? null, account_id: match.account_id });
         setPayAccCrossClientConfirm(true);
       }
     } catch { /* non-blocking */ }
@@ -1498,13 +1523,24 @@ export default function RequirementsPage() {
     await gql(M_WARNING_LOG, {
       objects: [{ client_id: selectedClient, message: `Account number ${payAccNo} already belongs to another client`, created_by: session?.user?.userId ?? null, approve_flag: false }]
     }).catch(() => null);
+    // Auto-fill bank / branch / account type from the matched cross-client account
+    if (payAccCrossClientMatch) {
+      setPayBankId(payAccCrossClientMatch.ins_id);
+      setPayBranchId(payAccCrossClientMatch.ins_branch_id);
+      setPayAccTypeId(payAccCrossClientMatch.account_type_id);
+      setPayCvLoan(payAccCrossClientMatch.cv_loan_typ);
+      if (payAccCrossClientMatch.ins_id) loadPayBranches(payAccCrossClientMatch.ins_id);
+      loadPayAccRepaySchedule(payAccCrossClientMatch.account_id);
+    }
     setPayAccCrossClientConfirm(false);
     setPayAccCrossClientMsg("");
+    setPayAccCrossClientMatch(null);
   }
 
   function cancelPayAccCrossClient() {
     setPayAccCrossClientConfirm(false);
     setPayAccCrossClientMsg("");
+    setPayAccCrossClientMatch(null);
     setPayAccNo("");
   }
 
@@ -1641,7 +1677,7 @@ export default function RequirementsPage() {
                 }],
               });
             }
-          } catch { /* non-blocking � loan collateral is informational */ }
+          } catch { /* non-blocking — loan collateral is informational */ }
         }
       }
 
@@ -1869,7 +1905,7 @@ export default function RequirementsPage() {
     // Auto-select first LOV type relevant to the current panel mode
     const modeTypeLabels = ASSET_TYPE_LABELS[panelMode] ?? [];
     const firstTypeId = panelMode === "OA"
-      ? null  // multiple types available for Other Assets � let user choose
+      ? null  // multiple types available for Other Assets — let user choose
       : modeTypeLabels.length
         ? allLov.find(l => l.field_name === "Asset Type" && modeTypeLabels.some(tl => l.value.toLowerCase().includes(tl.toLowerCase())))?.lov_id ?? null
         : null;
@@ -1906,6 +1942,7 @@ export default function RequirementsPage() {
     const isFD = getLovLabel("Investment Type", investTypeId).toLowerCase().includes("fd") || getLovLabel("Investment Type", investTypeId).toLowerCase().includes("fixed");
     if (isFD && (!investBankId || !investAccNo)) { toast("Bank and account number required for FD", "warning"); return; }
     if (!isFD && (!investName || !investPan)) { toast("Investment name and PAN required", "warning"); return; }
+    if (!isFD && investPan.trim() && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(investPan.trim().toUpperCase())) { toast("Invalid PAN format — expected ABCDE1234F", "warning"); return; }
 
     setSavingInvest(true);
     try {
@@ -2034,6 +2071,10 @@ export default function RequirementsPage() {
   async function saveLedger() {
     if (!ledgerPartyId && !ledgerPartyName.trim()) { toast("Party is required", "warning"); return; }
     if (!ledgerPartyId && !ledgerPartyPan.trim() && !ledgerPartyGst.trim()) { toast("PAN or GSTN is mandatory for a new party", "warning"); return; }
+    const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+    const GST_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+    if (!ledgerPartyId && ledgerPartyPan.trim() && !PAN_RE.test(ledgerPartyPan.trim().toUpperCase())) { toast("Invalid PAN format — expected ABCDE1234F", "warning"); return; }
+    if (!ledgerPartyId && ledgerPartyGst.trim() && !GST_RE.test(ledgerPartyGst.trim().toUpperCase())) { toast("Invalid GSTIN format — expected 15-character GST number", "warning"); return; }
     if (!ledgerDetailId || !ledgerDate || !ledgerAmount) { toast("Type, date and amount are required", "warning"); return; }
     if (!selectedClient) return;
     setSavingLedger(true);
@@ -2049,7 +2090,7 @@ export default function RequirementsPage() {
           });
           if ((dup.party_client_party_t ?? []).length > 0) {
             await gql(M_WARNING_LOG, { objects: [{ client_id: selectedClient, message: `Duplicate party: PAN ${ledgerPartyPan} GST ${ledgerPartyGst}`, created_by: session?.user?.userId ?? null, approve_flag: false }] }).catch(() => null);
-            toast("Warning: A party with this PAN/GST already exists � select from 'Existing Party' instead", "warning");
+            toast("Warning: A party with this PAN/GST already exists — select from 'Existing Party' instead", "warning");
             setSavingLedger(false);
             return;
           }
@@ -2116,13 +2157,13 @@ export default function RequirementsPage() {
     if (!selectedClient) return;
     setUploadingDirect(true);
     try {
-      // Hash-based duplicate check (no ref_id yet � record created after upload)
+      // Hash-based duplicate check (no ref_id yet — record created after upload)
       const dhFd = new FormData();
       dhFd.append("file", directFile);
       const dhRes = await fetch("/api/client/check-attachment-hash", { method: "POST", body: dhFd });
       const dhData = JSON.parse(await decrypt(await dhRes.text())) as HashCheckResult;
       if (dhData.status === false) {
-        toast(buildDupMsg(dhData, "Duplicate � this file already exists in the system"), "warning");
+        toast(buildDupMsg(dhData, "Duplicate — this file already exists in the system"), "warning");
         setUploadingDirect(false);
         return;
       }
@@ -2176,10 +2217,33 @@ export default function RequirementsPage() {
       setDirectFile(null);
       setDirectDocName("");
       setDirectUploadModal(false);
+      loadDirectDocs(panelMode === "Part" ? "%Partnership%" : "%Other%");
     } catch (e: any) {
       toast(e.message || "Upload failed", "error");
     } finally {
       setUploadingDirect(false);
+    }
+  }
+
+  async function loadDirectDocs(typeLabel: string) {
+    if (!selectedClient) return;
+    setLoadingDirectDocs(true);
+    try {
+      const docsRes = await gql(Q_DIRECT_DOCS_FULL, { client_id: selectedClient, type_label: typeLabel });
+      const docs: { od_id: number; doc_name: string | null }[] = docsRes.party_other_document_t ?? [];
+      if (docs.length === 0) { setDirectDocs([]); return; }
+      const odIds = docs.map(d => d.od_id);
+      const attRes = await gql(Q_DIRECT_DOC_ATTACHMENTS, { ref_ids: odIds });
+      const allAtts: AttachRow[] = attRes.common_attachment_t ?? [];
+      setDirectDocs(docs.map(d => ({
+        od_id: d.od_id,
+        doc_name: d.doc_name,
+        attachments: allAtts.filter(a => a.ref_id === d.od_id),
+      })));
+    } catch {
+      /* non-blocking — list stays empty */
+    } finally {
+      setLoadingDirectDocs(false);
     }
   }
 
@@ -2231,13 +2295,13 @@ export default function RequirementsPage() {
       refTable = "account_t";
       records = accounts.map(a => ({
         id: a.account_id,
-        name: `${a.fin_ins_t?.ins_name ?? "Account"} � ${a.account_number}`,
+        name: `${a.fin_ins_t?.ins_name ?? "Account"} — ${a.account_number}`,
       }));
     } else if (activePanel === "direct-upload" && panelMode === "Part") {
-      // Partnership Deed � only mandatory if the client is a Partnership firm
+      // Partnership Deed — only mandatory if the client is a Partnership firm
       const selectedClientRow = clients.find(c => c.client_id === selectedClient);
       const orgType = selectedClientRow?.lov_t?.value?.toLowerCase() ?? "";
-      if (!orgType.includes("partner")) return []; // not a partnership firm � skip
+      if (!orgType.includes("partner")) return []; // not a partnership firm — skip
       const odRes = await gql(Q_OTHER_DOC_BY_CLIENT, { client_id: selectedClient, type_label: "%Partnership%" });
       const exists = (odRes.party_other_document_t ?? []).length > 0;
       return exists
@@ -2305,7 +2369,7 @@ export default function RequirementsPage() {
             return; // hold tab switch until user responds
           }
         }
-      } catch { /* ignore check errors � don't block navigation */ }
+      } catch { /* ignore check errors — don't block navigation */ }
       finally { setCheckingMissingDocs(false); }
     }
     setSelectedDocReq(docId);
@@ -2586,7 +2650,7 @@ export default function RequirementsPage() {
               <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                 {groupOptions.find(g => Number(g.value) === selectedGroup)?.label}
               </span>
-              <span className="text-slate-300">�</span>
+              <span className="text-slate-300">—</span>
               <span className="text-xs font-semibold text-slate-700">
                 {clients.find(c => c.client_id === selectedClient)?.legal_name}
               </span>
@@ -2646,7 +2710,7 @@ export default function RequirementsPage() {
           <div className="border-b border-slate-100">
             <div className="w-full px-6 flex items-center justify-between">
               {docReqs.length === 0 ? (
-                <p className="text-xs text-amber-600 py-2.5">No requirements yet � use &ldquo;+ Add&rdquo; to configure one.</p>
+                <p className="text-xs text-amber-600 py-2.5">No requirements yet — use &ldquo;+ Add&rdquo; to configure one.</p>
               ) : (
                 <div className="flex items-end gap-0 overflow-x-auto flex-1">
                   {docReqs.map(d => {
@@ -2672,7 +2736,7 @@ export default function RequirementsPage() {
                           onClick={e => { e.stopPropagation(); removeDocReq(d.id, d.doc_id, d.lov_t.value); }}
                           className="hidden group-hover:flex items-center justify-center w-4 h-4 rounded-full bg-slate-200 hover:bg-red-100 text-slate-400 hover:text-red-500 mr-1.5 transition-colors text-[10px] leading-none"
                           title="Remove"
-                        >�</button>
+                        >&times;</button>
                       </div>
                     );
                   })}
@@ -2756,7 +2820,7 @@ export default function RequirementsPage() {
                           <td className="px-4 py-3 font-medium text-gray-800">{row.asset_name}</td>
                           <td className="px-4 py-3 text-gray-600">{row.lov_asset_type?.value ?? getLovLabel("Asset Type", row.asset_type_id)}</td>
                           <td className="px-4 py-3 text-gray-600">{fmtDate(row.purchase_date)}</td>
-                          <td className="px-4 py-3 text-gray-600">{row.sold_date ? fmtDate(row.sold_date) : <span className="text-gray-300">�</span>}</td>
+                          <td className="px-4 py-3 text-gray-600">{row.sold_date ? fmtDate(row.sold_date) : <span className="text-gray-300">—</span>}</td>
                           <td className="px-4 py-3">
                             <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${row.active_flag ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600"}`}>
                               {row.active_flag ? "Active" : "Inactive"}
@@ -2804,10 +2868,10 @@ export default function RequirementsPage() {
                       ) : accounts.map(row => (
                         <tr key={row.account_id} className="hover:bg-gray-50 transition-colors">
                           <td className="px-4 py-3 font-medium text-gray-800 font-mono text-xs">{row.account_number}</td>
-                          <td className="px-4 py-3 text-gray-600">{row.lov_t?.value ?? "�"}</td>
-                          <td className="px-4 py-3 text-gray-600">{row.fin_ins_t?.ins_name ?? "�"}</td>
-                          <td className="px-4 py-3 text-gray-600">{row.fin_ins_branch_t?.branch_name ?? "�"}</td>
-                          <td className="px-4 py-3 text-gray-500 text-xs">{row.acct_email ?? "�"}</td>
+                          <td className="px-4 py-3 text-gray-600">{row.lov_t?.value ?? "—"}</td>
+                          <td className="px-4 py-3 text-gray-600">{row.fin_ins_t?.ins_name ?? "—"}</td>
+                          <td className="px-4 py-3 text-gray-600">{row.fin_ins_branch_t?.branch_name ?? "—"}</td>
+                          <td className="px-4 py-3 text-gray-500 text-xs">{row.acct_email ?? "—"}</td>
                           <td className="px-4 py-3">
                             <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${row.active_flag ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600"}`}>
                               {row.active_flag ? "Active" : "Inactive"}
@@ -2855,10 +2919,10 @@ export default function RequirementsPage() {
                         <tr><td colSpan={7} className="px-4 py-10 text-center text-gray-400">No ledger entries found</td></tr>
                       ) : ledger.map(row => (
                         <tr key={row.balance_id} className="hover:bg-gray-50 transition-colors">
-                          <td className="px-4 py-3 font-medium text-gray-800">{row.client_party_t?.name ?? "�"}</td>
-                          <td className="px-4 py-3 text-gray-600 text-xs font-mono">{row.client_party_t?.pan_no ?? "�"}</td>
-                          <td className="px-4 py-3 text-gray-600 text-xs font-mono">{row.client_party_t?.gst_no ?? "�"}</td>
-                          <td className="px-4 py-3 text-gray-600">{row.lov_t?.value ?? "�"}</td>
+                          <td className="px-4 py-3 font-medium text-gray-800">{row.client_party_t?.name ?? "—"}</td>
+                          <td className="px-4 py-3 text-gray-600 text-xs font-mono">{row.client_party_t?.pan_no ?? "—"}</td>
+                          <td className="px-4 py-3 text-gray-600 text-xs font-mono">{row.client_party_t?.gst_no ?? "—"}</td>
+                          <td className="px-4 py-3 text-gray-600">{row.lov_t?.value ?? "—"}</td>
                           <td className="px-4 py-3 text-gray-600">{fmtDate(row.balance_date)}</td>
                           <td className="px-4 py-3 text-right font-medium text-gray-800">{fmtAmt(row.amount)}</td>
                           <td className="px-4 py-3">
@@ -2910,13 +2974,13 @@ export default function RequirementsPage() {
                         <tr><td colSpan={9} className="px-4 py-10 text-center text-gray-400">No investments found</td></tr>
                       ) : investments.map(row => (
                         <tr key={row.investment_id} className="hover:bg-gray-50 transition-colors">
-                          <td className="px-4 py-3 text-gray-600">{row.lov_t?.value ?? "�"}</td>
-                          <td className="px-4 py-3 font-medium text-gray-800">{row.invst_name || row.account_no || "�"}</td>
-                          <td className="px-4 py-3 text-gray-600 text-xs font-mono">{row.invst_pan ?? "�"}</td>
-                          <td className="px-4 py-3 text-gray-600">{row.fin_ins_t?.ins_name ?? "�"}</td>
+                          <td className="px-4 py-3 text-gray-600">{row.lov_t?.value ?? "—"}</td>
+                          <td className="px-4 py-3 font-medium text-gray-800">{row.invst_name || row.account_no || "—"}</td>
+                          <td className="px-4 py-3 text-gray-600 text-xs font-mono">{row.invst_pan ?? "—"}</td>
+                          <td className="px-4 py-3 text-gray-600">{row.fin_ins_t?.ins_name ?? "—"}</td>
                           <td className="px-4 py-3 text-right font-medium text-gray-800">{fmtAmt(row.amount)}</td>
                           <td className="px-4 py-3 text-gray-600">{fmtDate(row.start_date)}</td>
-                          <td className="px-4 py-3 text-gray-600">{row.end_date ? fmtDate(row.end_date) : <span className="text-gray-300">�</span>}</td>
+                          <td className="px-4 py-3 text-gray-600">{row.end_date ? fmtDate(row.end_date) : <span className="text-gray-300">—</span>}</td>
                           <td className="px-4 py-3">
                             <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${row.active_flag ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-600"}`}>
                               {row.active_flag ? "Active" : "Inactive"}
@@ -2979,15 +3043,17 @@ export default function RequirementsPage() {
 
             {/* -- Direct Upload Panel -- */}
             {activePanel === "direct-upload" && (
-              <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
-                <h2 className="font-bold text-gray-800 text-sm mb-4">{directDocType} � Upload Document</h2>
+              <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 space-y-5">
+                <h2 className="font-bold text-gray-800 text-sm">{directDocType} — Upload Document</h2>
+
+                {/* Upload form */}
                 <div className="flex items-end gap-4">
                   <div className="flex-1">
                     <label className="text-xs font-semibold text-gray-600 uppercase tracking-wide block mb-1">File</label>
                     <input
                       type="file" accept=".pdf,.jpg,.jpeg,.png"
                       onChange={e => setDirectFile(e.target.files?.[0] ?? null)}
-                      className="border border-gray-200 rounded-lg px-3 py-2 text-sm w-full"
+                      className="border border-gray-200 rounded-lg px-3 py-2 text-sm w-full text-gray-700 file:mr-3 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
                     />
                   </div>
                   <button
@@ -2997,6 +3063,42 @@ export default function RequirementsPage() {
                   >
                     Upload
                   </button>
+                </div>
+
+                {/* Uploaded documents list */}
+                <div>
+                  <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Uploaded Documents</p>
+                  {loadingDirectDocs ? (
+                    <p className="text-sm text-gray-400 animate-pulse py-2">Loading...</p>
+                  ) : directDocs.length === 0 ? (
+                    <p className="text-sm text-gray-400 py-2">No documents uploaded yet.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {directDocs.map(doc => {
+                        const att = doc.attachments[0] ?? null;
+                        const fileName = att?.attach_path?.split("/").pop() ?? "—";
+                        return (
+                          <div key={doc.od_id} className="flex items-center justify-between p-3 bg-gray-50 rounded-xl border border-gray-100">
+                            <div className="flex items-center gap-3">
+                              <span className="text-xl">📄</span>
+                              <div>
+                                <p className="text-sm font-medium text-gray-700">{doc.doc_name || fileName}</p>
+                                {doc.doc_name && <p className="text-xs text-gray-400 truncate max-w-xs">{fileName}</p>}
+                              </div>
+                            </div>
+                            {att && (
+                              <button
+                                onClick={() => viewAttachment(att)}
+                                className="text-xs text-indigo-600 hover:underline font-medium"
+                              >
+                                View
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -3022,7 +3124,7 @@ export default function RequirementsPage() {
                   <div key={att.attachment_id} className="space-y-2">
                     <div className="flex items-center justify-between p-3 bg-gray-50 rounded-xl">
                       <div className="flex items-center gap-3">
-                        <span className="text-2xl">??</span>
+                        <span className="text-2xl">📄</span>
                         <div>
                           <p className="text-sm font-medium text-gray-700">{getLovLabel("Attachment Type", att.attachment_type_id)}</p>
                           <p className="text-xs text-gray-400 truncate max-w-xs">{att.attach_path}</p>
@@ -3040,7 +3142,7 @@ export default function RequirementsPage() {
                     </div>
                     {replacingAttachId === att.attachment_id && (
                       <div className="pl-3 space-y-2 pb-2 border-l-2 border-amber-300">
-                        <p className="text-xs text-amber-700 font-medium">Select replacement file � the old file will be marked removed.</p>
+                        <p className="text-xs text-amber-700 font-medium">Select replacement file — the old file will be marked removed.</p>
                         <input
                           key={`replace-${att.attachment_id}-${attachFileKey}`}
                           type="file"
@@ -3164,7 +3266,7 @@ export default function RequirementsPage() {
                 label="Sold Date (if sold)" value={assetSoldDate} onChange={setAssetSoldDate} type="date"
                 onBlur={() => {
                   if (!assetSoldDate || !/^\d{4}-\d{2}-\d{2}$/.test(assetSoldDate)) return;
-                  if (!assetEditId) return; // new asset � let user save manually
+                  if (!assetEditId) return; // new asset — let user save manually
                   pendingReceiptsAsset.current = { id: assetEditId, name: assetName };
                   saveAsset();
                 }}
@@ -3271,7 +3373,7 @@ export default function RequirementsPage() {
                 <p className="text-[10px] text-slate-400">* At least one of PAN or GSTN is required</p>
                 {ledgerPartyMatches.length > 0 && (
                   <div className="border border-amber-200 bg-amber-50 rounded-lg p-2 space-y-1">
-                    <p className="text-[10px] font-semibold text-amber-700 uppercase tracking-wide">Existing parties matched � click to select</p>
+                    <p className="text-[10px] font-semibold text-amber-700 uppercase tracking-wide">Existing parties matched — click to select</p>
                     {ledgerPartyMatches.map(p => (
                       <button
                         key={p.party_id}
@@ -3345,7 +3447,7 @@ export default function RequirementsPage() {
       </Modal>
 
       {/* -- Payments Modal (per Asset) -- */}
-      <Modal open={paymentsModal} onClose={() => { setPaymentsModal(false); resetPayForm(); }} title={`Payments � ${paymentAssetName}`} size="xl">
+      <Modal open={paymentsModal} onClose={() => { setPaymentsModal(false); resetPayForm(); }} title={`Payments — ${paymentAssetName}`} size="xl">
         <div className="space-y-5">
           {/* Payment history */}
           <div>
@@ -3400,7 +3502,7 @@ export default function RequirementsPage() {
               const showBank = Boolean(payModeId) && !isCash;
               return (
                 <div className="space-y-3">
-                  {/* Row 1: Date | Mode | Amount | File � always 4 cols, no layout shift */}
+                  {/* Row 1: Date | Mode | Amount | File — always 4 cols, no layout shift */}
                   <div className="grid grid-cols-4 gap-3 items-end">
                     <FInput label="Payment Date" value={payDate} onChange={setPayDate} type="date" required />
                     <FSelect label="Payment Mode" value={payModeId} options={getLov("Payment Type")} onChange={v => { setPayModeId(v as number | null); if (!v) { setPayBankId(null); setPayBranchId(null); } }} required />
@@ -3440,7 +3542,7 @@ export default function RequirementsPage() {
                     </div>
                   )}
 
-                  {/* Bank fields � only for non-cash */}
+                  {/* Bank fields — only for non-cash */}
                   {showBank && (
                     <>
                     <div className="grid grid-cols-4 gap-3">
@@ -3463,7 +3565,7 @@ export default function RequirementsPage() {
                     {/* Cross-client account warning */}
                     {payAccCrossClientConfirm && (
                       <div className="mt-2 p-3 bg-amber-50 border border-amber-300 rounded-lg flex items-start gap-3">
-                        <span className="text-amber-600 mt-0.5">?</span>
+                        <span className="text-amber-600 mt-0.5">⚠️</span>
                         <div className="flex-1 text-sm text-amber-800">{payAccCrossClientMsg}</div>
                         <div className="flex gap-2 shrink-0">
                           <button onClick={confirmPayAccCrossClient} className="px-3 py-1 bg-amber-500 text-white text-xs rounded hover:bg-amber-600">Confirm</button>
@@ -3520,7 +3622,7 @@ export default function RequirementsPage() {
               <div className="grid grid-cols-2 gap-4">
                 <FSelect
                   label="Financial Institution" value={bankAccInsId} options={bankInsOptions}
-                  onChange={v => { setBankAccInsId(v as number | null); setBankAccBranchId(null); if (v) loadBankAccBranches(Number(v)); }}
+                  onChange={v => { setBankAccInsId(v as number | null); setBankAccBranchId(null); setBankAccBranches([]); if (v) loadBankAccBranches(Number(v)); }}
                   placeholder="Select Bank..." required
                 />
                 <div className="flex flex-col gap-1">
@@ -3550,7 +3652,7 @@ export default function RequirementsPage() {
                 ) : (
                   <div className="flex flex-col gap-1">
                     <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Account Type</label>
-                    <div className="px-2.5 py-1.5 text-xs text-slate-600 border border-slate-100 rounded-lg bg-slate-50">{accTypeOptions[0]?.label ?? "�"}</div>
+                    <div className="px-2.5 py-1.5 text-xs text-slate-600 border border-slate-100 rounded-lg bg-slate-50">{accTypeOptions[0]?.label ?? "—"}</div>
                   </div>
                 )}
                 <FInput label="Account Number" value={bankAccNum} onChange={setBankAccNum} placeholder="e.g. 123456789012" required />
@@ -3566,7 +3668,7 @@ export default function RequirementsPage() {
               )}
               <div className="grid grid-cols-2 gap-4">
                 <FInput label="Statement Email" value={bankAccEmail} onChange={setBankAccEmail} type="email" placeholder="email@example.com" />
-                <FInput label="Statement Password" value={bankAccPwd} onChange={setBankAccPwd} type="password" placeholder="��������" />
+                <FInput label="Statement Password" value={bankAccPwd} onChange={setBankAccPwd} type="password" placeholder="————————" />
               </div>
               {showStmtSub && (
                 <FInput label="Statement Email Subject" value={bankAccStmtSub} onChange={setBankAccStmtSub} placeholder="Email subject for bank statements" />
@@ -3575,7 +3677,7 @@ export default function RequirementsPage() {
                 <div>
                   <p className="text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1">Repayment Schedule</p>
                   <label className="cursor-pointer inline-flex items-center gap-2 text-xs font-semibold px-3 py-2 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white transition-colors">
-                    {bankAccRepayFile ? `? ${bankAccRepayFile.name.slice(0, 25)}�` : "Select File (PDF / Image)"}
+                    {bankAccRepayFile ? `? ${bankAccRepayFile.name.slice(0, 25)}—` : "Select File (PDF / Image)"}
                     <input type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png" onChange={e => setBankAccRepayFile(e.target.files?.[0] ?? null)} />
                   </label>
                   {bankAccRepayFile && (
@@ -3652,7 +3754,7 @@ export default function RequirementsPage() {
       </Modal>
 
       {/* -- Sale Receipt Modal (for sold assets) -- */}
-      <Modal open={saleReceiptModal} onClose={() => { setSaleReceiptModal(false); resetRcpForm(); }} title={`Sale Receipts � ${saleReceiptAssetName}`} size="xl">
+      <Modal open={saleReceiptModal} onClose={() => { setSaleReceiptModal(false); resetRcpForm(); }} title={`Sale Receipts — ${saleReceiptAssetName}`} size="xl">
         <div className="space-y-5">
           {/* Receipt history */}
           <div>
@@ -3681,14 +3783,14 @@ export default function RequirementsPage() {
                           </span>
                         </td>
                         <td className="px-3 py-2 text-right font-semibold text-gray-800">{fmtAmt(r.amount)}</td>
-                        <td className="px-3 py-2 text-gray-600">{r.fin_ins_t?.ins_name ?? "�"}</td>
-                        <td className="px-3 py-2 text-gray-600">{r.fin_ins_branch_t?.branch_name ?? "�"}</td>
+                        <td className="px-3 py-2 text-gray-600">{r.fin_ins_t?.ins_name ?? "—"}</td>
+                        <td className="px-3 py-2 text-gray-600">{r.fin_ins_branch_t?.branch_name ?? "—"}</td>
                         <td className="px-3 py-2 font-mono text-gray-700">
                           {r.account_t
-                            ? <span>{r.account_t.lov_t?.value ? `${r.account_t.lov_t.value} � ` : ""}{r.account_t.account_number}</span>
+                            ? <span>{r.account_t.lov_t?.value ? `${r.account_t.lov_t.value} — ` : ""}{r.account_t.account_number}</span>
                             : r.other_account_no
                               ? <span>{r.other_account_no}{r.other_person_name && <span className="text-gray-400 ml-1">({r.other_person_name})</span>}</span>
-                              : "�"}
+                              : "—"}
                           {r.ref_no && <span className="text-gray-400 ml-1">/ {r.ref_no}</span>}
                         </td>
                         <td className="px-3 py-2">
@@ -3773,7 +3875,7 @@ export default function RequirementsPage() {
                               (!rcpBranchId || a.ins_branch_id === rcpBranchId)
                             )
                             .map(a => ({
-                              label: `${a.lov_t?.value ?? ""} � ${a.account_number}`,
+                              label: `${a.lov_t?.value ?? ""} — ${a.account_number}`,
                               value: a.account_id,
                             }))}
                           onChange={v => setRcpAccId(v as number | null)}
