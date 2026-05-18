@@ -972,6 +972,7 @@ export default function RequirementsPage() {
   const [bankAccBranches, setBankAccBranches] = useState<Branch[]>([]);
   const [savingBankAcc, setSavingBankAcc] = useState(false);
   const [bankAccRepayFile, setBankAccRepayFile] = useState<File | null>(null);
+  const [bankAccExistingRepayFile, setBankAccExistingRepayFile] = useState<{ attachment_id: number; attach_path: string; attach_bkt: string } | null>(null);
 
   // Ref: if set after saveAsset, open sale receipts for this asset
   const pendingReceiptsAsset = useRef<{ id: number; name: string } | null>(null);
@@ -1483,8 +1484,20 @@ export default function RequirementsPage() {
     setPayAccTypeId(row.fins_account_t?.account_type_id ?? null);
     setPayCvLoan(row.fins_account_t?.cv_loan_typ ?? null);
     if (row.ins_id) loadPayBranches(row.ins_id);
-    if (row.fins_account_t?.account_id) loadPayAccRepaySchedule(row.fins_account_t.account_id);
-    else setPayExistingRepayFile(null);
+    if (row.fins_account_t?.account_id) {
+      loadPayAccRepaySchedule(row.fins_account_t.account_id);
+    } else if (row.account_no) {
+      // Fallback for older records where account_id FK was not saved
+      gql(Q_DUP_ACCOUNT, { normalized: normalizeStr(row.account_no), account_id: -1 })
+        .then(r => {
+          const acc = (r.fins_account_t ?? [])[0];
+          if (acc?.account_id) loadPayAccRepaySchedule(acc.account_id);
+          else setPayExistingRepayFile(null);
+        })
+        .catch(() => setPayExistingRepayFile(null));
+    } else {
+      setPayExistingRepayFile(null);
+    }
   }
 
   async function loadPayBranches(insId: number) {
@@ -1551,7 +1564,26 @@ export default function RequirementsPage() {
       const list: AttachRow[] = d.common_attachment_t ?? [];
       const repayTypeId = allLov.find(l => l.field_name === "Attachment Type" && l.value === "Repayment Schedule")?.lov_id;
       const found = repayTypeId ? list.find(a => a.attachment_type_id === repayTypeId) : null;
-      if (found) setPayExistingRepayFile({ attachment_id: found.attachment_id, attach_path: found.attach_path, attach_bkt: found.attach_bkt });
+      if (found) {
+        setPayExistingRepayFile({ attachment_id: found.attachment_id, attach_path: found.attach_path, attach_bkt: found.attach_bkt });
+        // If the user had already selected a new file before entering the account number,
+        // clear it — the existing schedule is sufficient and we must not create a duplicate.
+        setPayFile(prev => {
+          if (prev) toast("Existing repayment schedule found — your selected file has been cleared. Select a new file only to replace it.", "warning");
+          return null;
+        });
+      }
+    } catch { /* non-blocking */ }
+  }
+
+  async function loadBankAccExistingRepay(accountId: number) {
+    setBankAccExistingRepayFile(null);
+    try {
+      const d = await gql(Q_ATTACHMENTS, { ref_table: "account_t", ref_id: accountId });
+      const list: AttachRow[] = d.common_attachment_t ?? [];
+      const repayTypeId = allLov.find(l => l.field_name === "Attachment Type" && l.value === "Repayment Schedule")?.lov_id;
+      const found = repayTypeId ? list.find(a => a.attachment_type_id === repayTypeId) : null;
+      if (found) setBankAccExistingRepayFile({ attachment_id: found.attachment_id, attach_path: found.attach_path, attach_bkt: found.attach_bkt });
     } catch { /* non-blocking */ }
   }
 
@@ -1690,6 +1722,7 @@ export default function RequirementsPage() {
         payment_mode_id: payModeId,
         ref_no: payRefNo.trim() || null,
         payment_date: payDate,
+        ...(loanAccountId !== null ? { account_id: loanAccountId } : {}),
         updated_by: session?.user?.userId ?? null,
         updated_at: nowTimestamp(),
       };
@@ -1787,6 +1820,13 @@ export default function RequirementsPage() {
       toast("Account number is required for other-person receipts", "warning");
       return;
     }
+    const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+    if (rcpMode === "EFT" && rcpIsOther && rcpOtherIfsc.trim() && !IFSC_RE.test(rcpOtherIfsc.trim().toUpperCase())) {
+      toast("Invalid IFSC format — expected 4 letters, 0, 6 alphanumeric (e.g. SBIN0001234)", "warning"); return;
+    }
+    if (rcpMode === "EFT" && rcpIsOther && rcpOtherPersonMobile.trim() && !/^[6-9]\d{9}$/.test(rcpOtherPersonMobile.trim())) {
+      toast("Invalid mobile number — expected 10 digits starting with 6–9", "warning"); return;
+    }
     setSavingReceipt(true);
     try {
       const base = {
@@ -1829,6 +1869,10 @@ export default function RequirementsPage() {
     if (!assetName.trim() || !assetTypeId || !assetPurchaseDate) {
       toast("Asset name, type and purchase date are required", "warning");
       return;
+    }
+    const GST_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+    if (assetGstn.trim() && !GST_RE.test(assetGstn.trim().toUpperCase())) {
+      toast("Invalid Seller GSTN format — expected 15-character GST number (e.g. 27AAAAA0000A1Z5)", "warning"); return;
     }
     if (!selectedClient) return;
     setSavingAsset(true);
@@ -2449,7 +2493,7 @@ export default function RequirementsPage() {
     setBankAccEditId(null); setBankAccInsId(null); setBankAccBranchId(null);
     setBankAccNum(""); setBankAccEmail(""); setBankAccPwd("");
     setBankAccOdLimit(""); setBankAccStmtSub(""); setBankAccVehicleNo(""); setBankAccCvLoan(null);
-    setBankAccBranches([]); setBankAccRepayFile(null);
+    setBankAccBranches([]); setBankAccRepayFile(null); setBankAccExistingRepayFile(null);
     // Auto-select the single account type for Fastag / Fuel / Credit Card panels
     const addl1 = ACCOUNT_TYPE_ADDL1_MAP[panelMode];
     const typeLabels = panelMode === "CC" ? ACCOUNT_TYPE_LABELS["CC"] : null;
@@ -2468,8 +2512,9 @@ export default function RequirementsPage() {
     setBankAccNum(row.account_number); setBankAccEmail(row.acct_email ?? "");
     setBankAccPwd(row.stmt_pwd ?? ""); setBankAccOdLimit(row.od_cc_limit ?? "");
     setBankAccStmtSub(row.stmt_mail_sub ?? ""); setBankAccVehicleNo(row.vehicle_id ?? "");
-    setBankAccCvLoan(row.cv_loan_typ ?? null); setBankAccRepayFile(null);
+    setBankAccCvLoan(row.cv_loan_typ ?? null); setBankAccRepayFile(null); setBankAccExistingRepayFile(null);
     if (row.ins_id) loadBankAccBranches(row.ins_id);
+    loadBankAccExistingRepay(row.account_id);
     setBankAccModal(true);
   }
 
@@ -2478,7 +2523,7 @@ export default function RequirementsPage() {
     setBankAccBranchId(null); setBankAccTypeId(null); setBankAccNum("");
     setBankAccEmail(""); setBankAccPwd(""); setBankAccOdLimit("");
     setBankAccStmtSub(""); setBankAccVehicleNo(""); setBankAccCvLoan(null);
-    setBankAccBranches([]); setBankAccRepayFile(null);
+    setBankAccBranches([]); setBankAccRepayFile(null); setBankAccExistingRepayFile(null);
   }
 
   async function saveBankAccount() {
@@ -2533,7 +2578,7 @@ export default function RequirementsPage() {
         savedAccountId = insRes.insert_fins_account_t.returning[0].account_id;
         toast("Account saved", "success");
       }
-      if (panelMode === "All" && bankAccRepayFile) {
+      if (bankAccRepayFile) {
         try {
           const fd = new FormData();
           fd.append("file", bankAccRepayFile);
@@ -2561,7 +2606,8 @@ export default function RequirementsPage() {
   }
 
   async function checkBranchIfsc() {
-    if (!branchIfsc || branchIfsc.trim().length !== 11) { toast("IFSC code must be 11 characters", "warning"); return; }
+    const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+    if (!branchIfsc || !IFSC_RE.test(branchIfsc.trim().toUpperCase())) { toast("IFSC code must be 11 characters: 4 letters, 0, 6 alphanumeric (e.g. SBIN0001234)", "warning"); return; }
     try {
       const res = await fetch(`/api/ifsc/${branchIfsc.trim().toUpperCase()}`);
       const result = await res.json();
@@ -3260,7 +3306,10 @@ export default function RequirementsPage() {
               <FInput label={assetNameLabel} value={assetName} onChange={setAssetName} placeholder={assetNamePlaceholder} required />
               <div className="grid grid-cols-2 gap-3">
                 <FInput label="Purchase From Party" value={assetPurchaseFrom} onChange={setAssetPurchaseFrom} placeholder="Seller / dealer name" />
-                <FInput label="Seller GSTN" value={assetGstn} onChange={setAssetGstn} placeholder="e.g. 27AAAAA0000A1Z5" />
+                <div>
+                  <FInput label="Seller GSTN" value={assetGstn} onChange={v => setAssetGstn(v.toUpperCase())} placeholder="e.g. 27AAAAA0000A1Z5" />
+                  {(() => { const v = assetGstn.trim(); const invalid = v !== "" && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(v); return v !== "" && (<p className={`text-[10px] mt-0.5 ${invalid ? "text-red-500" : "text-green-600"}`}>{invalid ? "⚠ 15-char GSTIN (e.g. 27AAAAA0000A1Z5)" : "✓ Valid GSTIN format"}</p>); })()}
+                </div>
               </div>
               <FInput
                 label="Sold Date (if sold)" value={assetSoldDate} onChange={setAssetSoldDate} type="date"
@@ -3365,6 +3414,13 @@ export default function RequirementsPage() {
                 onChange={v => setLedgerPartyId(v as number | null)}
                 placeholder="Select existing party or fill below to create new..."
               />
+            )}
+            {ledgerEditId && ledgerPartyId && (
+              <div className="bg-white border border-slate-200 rounded-lg px-3 py-2 space-y-1">
+                <p className="text-xs font-semibold text-slate-700">{ledgerPartyName}</p>
+                {ledgerPartyPan && <p className="text-[11px] text-slate-500">PAN: <span className="font-mono">{ledgerPartyPan}</span></p>}
+                {ledgerPartyGst && <p className="text-[11px] text-slate-500">GST: <span className="font-mono">{ledgerPartyGst}</span></p>}
+              </div>
             )}
             {!ledgerPartyId && (
               <div className="space-y-3">
@@ -3692,24 +3748,38 @@ export default function RequirementsPage() {
                 <FInput label="OD / CC Limit" value={bankAccOdLimit} onChange={setBankAccOdLimit} type="number" placeholder="0.00" required />
               )}
               <div className="grid grid-cols-2 gap-4">
-                <FInput label="Statement Email" value={bankAccEmail} onChange={setBankAccEmail} type="email" placeholder="email@example.com" />
+                <div>
+                  <FInput label="Statement Email" value={bankAccEmail} onChange={setBankAccEmail} type="email" placeholder="email@example.com" />
+                  {(() => { const v = bankAccEmail.trim(); const invalid = v !== "" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v); return v !== "" && (<p className={`text-[10px] mt-0.5 ${invalid ? "text-red-500" : "text-green-600"}`}>{invalid ? "⚠ Invalid email format (e.g. name@bank.com)" : "✓ Valid email"}</p>); })()}
+                </div>
                 <FInput label="Statement Password" value={bankAccPwd} onChange={setBankAccPwd} type="password" placeholder="————————" />
               </div>
               {showStmtSub && (
                 <FInput label="Statement Email Subject" value={bankAccStmtSub} onChange={setBankAccStmtSub} placeholder="Email subject for bank statements" />
               )}
-              {panelMode === "All" && (
-                <div>
+              <div>
                   <p className="text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1">Repayment Schedule</p>
                   <label className="cursor-pointer inline-flex items-center gap-2 text-xs font-semibold px-3 py-2 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white transition-colors">
-                    {bankAccRepayFile ? `? ${bankAccRepayFile.name.slice(0, 25)}—` : "Select File (PDF / Image)"}
-                    <input type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png" onChange={e => setBankAccRepayFile(e.target.files?.[0] ?? null)} />
+                    {bankAccRepayFile ? `📎 ${bankAccRepayFile.name.slice(0, 25)}…` : "Select File (PDF / Image)"}
+                    <input type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png" onChange={e => { setBankAccRepayFile(e.target.files?.[0] ?? null); }} />
                   </label>
                   {bankAccRepayFile && (
-                    <button onClick={() => setBankAccRepayFile(null)} className="ml-2 text-xs text-red-500 hover:underline">Remove</button>
+                    <button type="button" onClick={() => setBankAccRepayFile(null)} className="ml-2 text-xs text-red-500 hover:underline">Remove</button>
+                  )}
+                  {bankAccExistingRepayFile && !bankAccRepayFile && (
+                    <div className="mt-1 flex items-center gap-1 text-xs text-green-700">
+                      <span>✓ Existing:</span>
+                      <button
+                        type="button"
+                        onClick={() => { setPdfViewerKey(bankAccExistingRepayFile.attach_path); setPdfViewerBucket(bankAccExistingRepayFile.attach_bkt); setPdfViewerTitle("Repayment Schedule"); setPdfViewerModal(true); }}
+                        className="underline font-medium truncate max-w-[140px]"
+                        title={bankAccExistingRepayFile.attach_path.split("/").pop()}
+                      >
+                        {bankAccExistingRepayFile.attach_path.split("/").pop()}
+                      </button>
+                    </div>
                   )}
                 </div>
-              )}
               <div className="flex gap-3 pt-2">
                 <button onClick={closeBankAccModal} className="flex-1 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50 transition-colors">Cancel</button>
                 <button onClick={saveBankAccount} disabled={savingBankAcc} className="flex-1 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50">
@@ -3727,6 +3797,7 @@ export default function RequirementsPage() {
           <div className="flex gap-2 items-end">
             <div className="flex-1">
               <FInput label="IFSC Code" value={branchIfsc} onChange={v => setBranchIfsc(v.toUpperCase())} placeholder="e.g. SBIN0001234" />
+              {(() => { const v = branchIfsc.trim(); const invalid = v !== "" && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(v); return v !== "" && (<p className={`text-[10px] mt-0.5 ${invalid ? "text-red-500" : "text-green-600"}`}>{invalid ? "⚠ 4 letters + 0 + 6 alphanumeric (e.g. SBIN0001234)" : "✓ Valid IFSC"}</p>); })()}
             </div>
             <button onClick={checkBranchIfsc} className="px-4 py-1.5 bg-indigo-600 text-white text-xs font-semibold rounded-lg hover:bg-indigo-700 self-end">
               Look Up
@@ -3914,11 +3985,17 @@ export default function RequirementsPage() {
                     <>
                       <div className="grid grid-cols-2 gap-3">
                         <FInput label="Account No" value={rcpOtherAccNo} onChange={setRcpOtherAccNo} placeholder="Other person's account number" required />
-                        <FInput label="IFSC Code" value={rcpOtherIfsc} onChange={v => setRcpOtherIfsc(v.toUpperCase())} placeholder="e.g. SBIN0001234" />
+                        <div>
+                          <FInput label="IFSC Code" value={rcpOtherIfsc} onChange={v => setRcpOtherIfsc(v.toUpperCase())} placeholder="e.g. SBIN0001234" />
+                          {(() => { const v = rcpOtherIfsc.trim(); const invalid = v !== "" && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(v); return v !== "" && (<p className={`text-[10px] mt-0.5 ${invalid ? "text-red-500" : "text-green-600"}`}>{invalid ? "⚠ 4 letters + 0 + 6 alphanumeric (e.g. SBIN0001234)" : "✓ Valid IFSC"}</p>); })()}
+                        </div>
                       </div>
                       <div className="grid grid-cols-2 gap-3">
                         <FInput label="Person Name" value={rcpOtherPersonName} onChange={setRcpOtherPersonName} placeholder="Account holder name" />
-                        <FInput label="Mobile No" value={rcpOtherPersonMobile} onChange={setRcpOtherPersonMobile} placeholder="Mobile number" />
+                        <div>
+                          <FInput label="Mobile No" value={rcpOtherPersonMobile} onChange={v => setRcpOtherPersonMobile(v.replace(/\D/g, "").slice(0, 10))} placeholder="10-digit mobile" />
+                          {(() => { const v = rcpOtherPersonMobile.trim(); const invalid = v !== "" && !/^[6-9]\d{9}$/.test(v); return v !== "" && (<p className={`text-[10px] mt-0.5 ${invalid ? "text-red-500" : "text-green-600"}`}>{invalid ? "⚠ 10 digits starting with 6–9" : "✓ Valid mobile"}</p>); })()}
+                        </div>
                       </div>
                       <FInput label="Ref / UTR No" value={rcpRefNo} onChange={setRcpRefNo} placeholder="Transaction reference" />
                     </>

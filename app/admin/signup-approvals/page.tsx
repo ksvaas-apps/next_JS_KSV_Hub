@@ -172,6 +172,18 @@ export default function SignupApprovalsPage() {
   };
 
   const handleSaveApproval = () => {
+    if (editForm.pan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(editForm.pan.trim())) {
+      alert("Invalid PAN format (e.g. ABCDE1234F)");
+      return;
+    }
+    if (editForm.contact_no && !/^[6-9]\d{9}$/.test(editForm.contact_no.trim())) {
+      alert("Invalid contact number (10 digits, must start with 6–9)");
+      return;
+    }
+    if (editForm.office_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(editForm.office_email.trim())) {
+      alert("Invalid email format");
+      return;
+    }
     // Update the selectedApproval with edited values
     const updatedApproval = {
       ...selectedApproval,
@@ -621,8 +633,9 @@ export default function SignupApprovalsPage() {
                           type="text"
                           value={editForm.pan || ""}
                           onChange={(e) =>
-                            handleEditChange("pan", e.target.value)
+                            handleEditChange("pan", e.target.value.toUpperCase())
                           }
+                          maxLength={10}
                           className="w-full px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-indigo-500 focus:border-transparent text-gray-900 bg-white"
                         />
                       </div>
@@ -634,8 +647,9 @@ export default function SignupApprovalsPage() {
                           type="tel"
                           value={editForm.contact_no || ""}
                           onChange={(e) =>
-                            handleEditChange("contact_no", e.target.value)
+                            handleEditChange("contact_no", e.target.value.replace(/\D/g, "").slice(0, 10))
                           }
+                          maxLength={10}
                           className="w-full px-4 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-indigo-500 focus:border-transparent text-gray-900 bg-white"
                         />
                       </div>

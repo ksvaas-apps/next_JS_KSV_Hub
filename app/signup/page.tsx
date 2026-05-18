@@ -68,10 +68,10 @@ export default function SignupPage() {
 
   const validateContactNo = (contact: string): string => {
     if (!contact) return "Contact No is required";
-    // Indian mobile numbers: 10 digits
-    const contactRegex = /^[0-9]{10}$/;
+    // Indian mobile numbers: 10 digits starting with 6-9
+    const contactRegex = /^[6-9]\d{9}$/;
     if (!contactRegex.test(contact)) {
-      return "Invalid contact number (10 digits required)";
+      return "Invalid contact number (10 digits, must start with 6–9)";
     }
     return "";
   };
@@ -373,7 +373,7 @@ export default function SignupPage() {
                         <SField label="Contact No" required error={errors.contact_no}>
                           <SInput
                             value={form.contact_no || ""}
-                            onChange={(v) => setForm({ ...form, contact_no: v })}
+                            onChange={(v) => setForm({ ...form, contact_no: v.replace(/\D/g, "").slice(0, 10) })}
                             onBlur={() => handleValidation("contact_no", form.contact_no || "")}
                             placeholder="10-digit mobile"
                             hasError={!!errors.contact_no}

@@ -838,7 +838,7 @@ export default function ClientManagementPage() {
     if (!clientForm.group_id)          errs.group_id = "Required";
     if (!clientForm.date_of_birth)     errs.date_of_birth = "Required";
     if (!clientForm.contact_no.trim()) errs.contact_no = "Required";
-    else if (!/^\d{10}$/.test(clientForm.contact_no.trim())) errs.contact_no = "Must be 10 digits";
+    else if (!/^[6-9]\d{9}$/.test(clientForm.contact_no.trim())) errs.contact_no = "Must be 10 digits starting with 6–9";
     if (Object.keys(errs).length) { setClientErrors(errs); return; }
     setClientErrors({}); setClientSaving(true); setClientSaveErr(null);
     try {
@@ -1121,7 +1121,7 @@ export default function ClientManagementPage() {
     const _fmtEmail = String(kpForm.ct_email ?? "").trim();
     if (_fmtEmail && !/^\S+@\S+\.\S+$/.test(_fmtEmail)) { setKpSaveErr("Invalid email format."); setKpDialogTab("contacts"); return; }
     const _fmtCtNo = String(kpForm.ct_no ?? "").trim();
-    if (_fmtCtNo && !/^\d{10}$/.test(_fmtCtNo)) { setKpSaveErr("Mobile number must be exactly 10 digits."); setKpDialogTab("contacts"); return; }
+    if (_fmtCtNo && !/^[6-9]\d{9}$/.test(_fmtCtNo)) { setKpSaveErr("Mobile number must be 10 digits starting with 6\u20139."); setKpDialogTab("contacts"); return; }
 
     // File requirements — only for brand-new person (not when linking existing master)
     if (editingKpId === null && !kpMasterId) {
@@ -1464,8 +1464,8 @@ export default function ClientManagementPage() {
     }
     // Mobile number validation
     const cleanCtNoVal = String(kpForm.ct_no ?? "").trim();
-    if (cleanCtNoVal && !/^\d{10}$/.test(cleanCtNoVal)) {
-      setKpSaveErr("Mobile number must be exactly 10 digits.");
+    if (cleanCtNoVal && !/^[6-9]\d{9}$/.test(cleanCtNoVal)) {
+      setKpSaveErr("Mobile number must be 10 digits starting with 6\u20139.");
       setKpDialogTab("contacts");
       return;
     }
@@ -1753,8 +1753,8 @@ export default function ClientManagementPage() {
     if (!contactForm.ct_person.trim()) ctErrs.push("Contact Person is required");
     if (!contactForm.ct_number.trim()) ctErrs.push("Phone Number is required");
     if (!contactForm.ct_email.trim()) ctErrs.push("Email is required");
-    if (contactForm.ct_number.trim() && !/^\d{10}$/.test(contactForm.ct_number.trim()))
-      ctErrs.push("Phone Number must be 10 digits");
+    if (contactForm.ct_number.trim() && !/^[6-9]\d{9}$/.test(contactForm.ct_number.trim()))
+      ctErrs.push("Phone Number must be 10 digits starting with 6–9");
     if (contactForm.ct_email.trim() && !/^\S+@\S+\.\S+$/.test(contactForm.ct_email.trim()))
       ctErrs.push("Invalid email format");
     if (ctErrs.length > 0) { setContactSaveErr(ctErrs.join("; ")); return; }
@@ -2669,10 +2669,11 @@ export default function ClientManagementPage() {
                         <FField label="Contact No" required error={clientErrors.contact_no}>
                           <FInput
                             value={clientForm.contact_no}
-                            onChange={v => setClientForm(f => ({ ...f, contact_no: v }))}
-                            placeholder="Primary contact number"
+                            onChange={v => setClientForm(f => ({ ...f, contact_no: v.replace(/\D/g, "").slice(0, 10) }))}
+                            placeholder="10-digit mobile"
                             hasError={!!clientErrors.contact_no}
                           />
+                          {(() => { const v = clientForm.contact_no.trim(); const invalid = v !== "" && !/^[6-9]\d{9}$/.test(v); return v !== "" && (<p className={`text-[10px] mt-0.5 ${invalid ? "text-red-500" : "text-green-600"}`}>{invalid ? "⚠ 10 digits starting with 6–9" : "✓ Valid mobile"}</p>); })()}
                         </FField>
 
                         <FField label="Date of Birth / Incorporation" required error={clientErrors.date_of_birth}>
@@ -3314,11 +3315,13 @@ export default function ClientManagementPage() {
               <FInput type="email" value={contactForm.ct_email}
                 onChange={v => setContactForm(f => ({ ...f, ct_email: v }))}
                 placeholder="email@example.com" />
+              {(() => { const v = contactForm.ct_email.trim(); const invalid = v !== "" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v); return v !== "" && (<p className={`text-[10px] mt-0.5 ${invalid ? "text-red-500" : "text-green-600"}`}>{invalid ? "⚠ Invalid email format (e.g. name@example.com)" : "✓ Valid email"}</p>); })()}
             </FField>
             <FField label="Mobile No">
               <FInput value={contactForm.ct_number}
-                onChange={v => setContactForm(f => ({ ...f, ct_number: v }))}
-                placeholder="Mobile number" />
+                onChange={v => setContactForm(f => ({ ...f, ct_number: v.replace(/\D/g, "").slice(0, 10) }))}
+                placeholder="10-digit mobile" />
+              {(() => { const v = contactForm.ct_number.trim(); const invalid = v !== "" && !/^[6-9]\d{9}$/.test(v); return v !== "" && (<p className={`text-[10px] mt-0.5 ${invalid ? "text-red-500" : "text-green-600"}`}>{invalid ? "⚠ 10 digits starting with 6–9" : "✓ Valid mobile"}</p>); })()}
             </FField>
             <FField label="Active Flag">
               <FToggle value={contactForm.active_flag}
@@ -4585,10 +4588,12 @@ export default function ClientManagementPage() {
                         </div>
                         <div className="grid grid-cols-2 gap-3">
                           <FField label="Mobile / CT No">
-                            <FInput value={kpForm.ct_no} onChange={v => setKpForm(f => ({ ...f, ct_no: v }))} placeholder="Mobile number" />
+                            <FInput value={kpForm.ct_no} onChange={v => setKpForm(f => ({ ...f, ct_no: v.replace(/\D/g, "").slice(0, 10) }))} placeholder="10-digit mobile" />
+                            {(() => { const v = kpForm.ct_no.trim(); const invalid = v !== "" && !/^[6-9]\d{9}$/.test(v); return v !== "" && (<p className={`text-[10px] mt-0.5 ${invalid ? "text-red-500" : "text-green-600"}`}>{invalid ? "⚠ 10 digits starting with 6–9" : "✓ Valid mobile"}</p>); })()}
                           </FField>
                           <FField label="Email">
                             <FInput value={kpForm.ct_email} type="email" onChange={v => setKpForm(f => ({ ...f, ct_email: v }))} placeholder="Email address" />
+                            {(() => { const v = kpForm.ct_email.trim(); const invalid = v !== "" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v); return v !== "" && (<p className={`text-[10px] mt-0.5 ${invalid ? "text-red-500" : "text-green-600"}`}>{invalid ? "⚠ Invalid email format (e.g. name@example.com)" : "✓ Valid email"}</p>); })()}
                           </FField>
                         </div>
                         <div className={`flex items-start gap-3 p-4 rounded-xl border-2 transition ${kpAddAsContact ? "border-indigo-300 bg-indigo-50" : "border-slate-200 bg-white"}`}>
