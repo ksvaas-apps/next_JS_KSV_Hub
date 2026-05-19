@@ -2,11 +2,13 @@
 
 import { useState, useEffect } from "react";
 import { useLOV } from "@/app/hooks/useLOV";
+import { useSecureSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
 
 export default function SignupApprovalsPage() {
+  useSecureSession();
   const [approvals, setApprovals] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedApproval, setSelectedApproval] = useState<any>(null);

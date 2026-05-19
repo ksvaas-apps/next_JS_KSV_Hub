@@ -8,6 +8,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
 import { encrypt, decrypt } from "@/app/lib/crypto";
+import { useToast, ToastContainer } from "@/app/hooks/useToast";
 
 
 // â”€â”€â”€ Queries & Mutations â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -268,11 +269,7 @@ function RpmtValidationPage() {
   const [expandedCtx, setExpandedCtx] = useState<Set<string>>(new Set());
 
   // Toast
-  const [toast, setToast] = useState<{ type: "success" | "error" | "info" | "warning"; message: string } | null>(null);
-  const showToast = useCallback((type: "success" | "error" | "info" | "warning", message: string) => {
-    setToast({ type, message });
-    setTimeout(() => setToast(null), 4500);
-  }, []);
+  const { toasts, showToast } = useToast();
 
   // â”€â”€ Derived LOV options â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const groupOptions = useMemo(() => {
@@ -744,16 +741,7 @@ function RpmtValidationPage() {
     <div className="h-full flex flex-col overflow-hidden bg-slate-50">
 
       {/* â”€â”€ Toast â”€â”€ */}
-      {toast && (
-        <div className={`fixed top-4 right-4 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium
-          ${toast.type === "success" ? "bg-emerald-500 text-white"
-            : toast.type === "error" ? "bg-red-500 text-white"
-            : toast.type === "warning" ? "bg-amber-500 text-white"
-            : "bg-sky-500 text-white"}`}>
-          {toast.message}
-          <button onClick={() => setToast(null)} className="ml-1 opacity-70 hover:opacity-100">&#x2715;</button>
-        </div>
-      )}
+      <ToastContainer toasts={toasts} />
 
       {/* â”€â”€ Error Check Modal â”€â”€ */}
       {errModalOpen && (

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useCallback } from "react";
+import { useSecureSession } from "@/app/hooks/useSecureSession";
 import PageHeader from "@/app/components/PageHeader";
 
 const CONVERSION_TYPES = [
@@ -149,6 +150,7 @@ function StatusBanner({
 // ── page ──────────────────────────────────────────────────────────────────────
 
 export default function XmlConverterPage() {
+  useSecureSession();
   const [type, setType] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);

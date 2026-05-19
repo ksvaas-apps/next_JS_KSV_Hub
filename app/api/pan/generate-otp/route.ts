@@ -1,11 +1,7 @@
 import { NextRequest } from "next/server";
-import { encrypt, decrypt } from "@/app/lib/crypto";
+import { decrypt } from "@/app/lib/crypto";
 import { auth } from "@/auth";
-
-async function encRes(data: object, status = 200): Promise<Response> {
-  const text = await encrypt(JSON.stringify(data));
-  return new Response(text, { status, headers: { "Content-Type": "text/plain" } });
-}
+import { encRes } from "@/app/lib/py-api";
 
 export async function POST(req: NextRequest) {
   const session = await auth();

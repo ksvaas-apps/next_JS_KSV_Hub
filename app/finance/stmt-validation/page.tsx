@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
 import SmallSpinner from "@/app/components/SmallSpinner";
+import { useToast, ToastContainer } from "@/app/hooks/useToast";
 import { encrypt, decrypt } from "@/app/lib/crypto";
 
 // ─── Queries & Mutations ──────────────────────────────────────────────────────
@@ -252,11 +253,7 @@ export default function StmtValidationPage() {
   const [addRowSaving, setAddRowSaving] = useState(false);
 
   // Toast
-  const [toast, setToast] = useState<{ type: "success" | "error" | "info" | "warning"; message: string } | null>(null);
-  const showToast = useCallback((type: "success" | "error" | "info" | "warning", message: string) => {
-    setToast({ type, message });
-    setTimeout(() => setToast(null), 4000);
-  }, []);
+  const { toasts, showToast } = useToast();
 
   // Context expansion for error-only mode
   const [expandedCtx, setExpandedCtx] = useState<Set<string>>(new Set());
@@ -697,16 +694,7 @@ export default function StmtValidationPage() {
     <div className="h-full flex flex-col overflow-hidden bg-slate-50">
 
       {/* ── Toast ── */}
-      {toast && (
-        <div className={`fixed top-4 right-4 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium
-          ${toast.type === "success" ? "bg-emerald-500 text-white"
-            : toast.type === "error" ? "bg-red-500 text-white"
-            : toast.type === "warning" ? "bg-amber-500 text-white"
-            : "bg-indigo-500 text-white"}`}>
-          {toast.message}
-          <button onClick={() => setToast(null)} className="ml-1 opacity-70 hover:opacity-100">&#x2715;</button>
-        </div>
-      )}
+      <ToastContainer toasts={toasts} />
 
       {/* ── Error Check Modal ── */}
       {errModalOpen && (

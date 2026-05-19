@@ -6,6 +6,7 @@ import { useSecureSession as useSession } from '@/app/hooks/useSecureSession';
 import { gql } from '@/app/lib/gql';
 import { useLOV } from '@/app/hooks/useLOV';
 import PageHeader from '../components/PageHeader';
+import { StatusBadge } from '@/app/components/Badge';
 
 // ─── Types ──────────────────────────────────────────────────────────────────────
 interface Task {
@@ -200,17 +201,6 @@ function SummaryCard({ label, value, icon, colorClass, onClick, active }: {
 }
 
 // ─── Status Badge ─────────────────────────────────────────────────────────────────
-function StatusBadge({ label }: { label: string }) {
-  const l = label?.toLowerCase() || '';
-  let cls = 'bg-slate-100 text-slate-600';
-  if (l.includes('open') || l.includes('new')) cls = 'bg-blue-100 text-blue-700';
-  else if (l.includes('progress')) cls = 'bg-yellow-100 text-yellow-700';
-  else if (l.includes('review submitted')) cls = 'bg-orange-100 text-orange-700';
-  else if (l.includes('review completed') || l.includes('completed') || l.includes('done')) cls = 'bg-green-100 text-green-700';
-  else if (l.includes('return') || l.includes('correction')) cls = 'bg-red-100 text-red-700';
-  else if (l.includes('closed')) cls = 'bg-gray-100 text-gray-500';
-  return <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${cls}`}>{label || '—'}</span>;
-}
 
 // ─── Target Date Badge ────────────────────────────────────────────────────────────
 function DateBadge({ targetDate }: { targetDate: string | null }) {

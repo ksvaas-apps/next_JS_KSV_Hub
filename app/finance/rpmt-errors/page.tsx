@@ -8,6 +8,8 @@ import { formatDate, nowTimestamp } from "@/app/lib/utils";
 import { useSearchParams } from "next/navigation";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
+import FInput from "@/app/components/FInput";
+import { useToast, ToastContainer } from "@/app/hooks/useToast";
 
 // â”€â”€â”€ Constants â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -192,17 +194,8 @@ function FField({ label, required, children, span }: {
   );
 }
 
-function FInput({ value, onChange, placeholder, type = "text", readOnly }: {
-  value: string; onChange?: (v: string) => void; placeholder?: string; type?: string; readOnly?: boolean;
-}) {
-  return (
-    <input type={type} value={value ?? ""} onChange={(e) => onChange?.(e.target.value)}
-      placeholder={placeholder} readOnly={readOnly}
-      className="w-full px-2.5 py-1.5 text-xs text-slate-800 border border-slate-200 bg-white rounded-lg transition
-        focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400
-        read-only:bg-slate-50 read-only:text-slate-500" />
-  );
-}
+
+function RpmtErrorMgtPage() {
 
 // â”€â”€â”€ Main Page â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -253,11 +246,7 @@ function RpmtErrorMgtPage() {
   const blobUrlRef = useRef<string | null>(null);
 
   // Toast
-  const [toast, setToast] = useState<{ type: "success" | "error" | "info" | "warning"; message: string } | null>(null);
-  const showToast = useCallback((type: "success" | "error" | "info" | "warning", message: string) => {
-    setToast({ type, message });
-    setTimeout(() => setToast(null), 3500);
-  }, []);
+  const { toasts, showToast } = useToast();
 
   // â”€â”€ Derived LOV options â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const groupOptions = useMemo(() => {
@@ -595,23 +584,12 @@ function RpmtErrorMgtPage() {
 
   // â”€â”€â”€ Render â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-  const toastColors: Record<string, string> = {
-    success: "bg-emerald-500 text-white",
-    error: "bg-red-500 text-white",
-    warning: "bg-amber-500 text-white",
-    info: "bg-indigo-500 text-white",
-  };
 
   return (
     <div className="h-full flex flex-col overflow-hidden bg-slate-50">
 
       {/* â”€â”€ Toast â”€â”€ */}
-      {toast && (
-        <div className={`fixed top-4 right-4 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium ${toastColors[toast.type]}`}>
-          {toast.message}
-          <button onClick={() => setToast(null)} className="ml-1 opacity-70 hover:opacity-100">&#x2715;</button>
-        </div>
-      )}
+      <ToastContainer toasts={toasts} />
 
       {/* â”€â”€ Header â”€â”€ */}
       <PageHeader category="Finance" title="Repayment Schedule Error Management" />

@@ -1,13 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
+import { buildAuthHeader } from "@/app/lib/py-api";
 
 const PY_API_URL = process.env.PY_API_URL;
-
-function buildAuthHeader() {
-  const username = process.env.API_USERNAME ?? "";
-  const password = process.env.API_PASSWORD ?? "";
-  return "Basic " + Buffer.from(`${username}:${password}`).toString("base64");
-}
 
 /**
  * POST /api/gst/convert-to-xml

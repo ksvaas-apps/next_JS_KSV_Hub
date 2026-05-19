@@ -10,6 +10,7 @@ import type { GstClient } from "@/app/gst/lib/gstClients";
 import GstClientSelect from "@/app/gst/components/GstClientSelect";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
+import { useToast, ToastContainer } from "@/app/hooks/useToast";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -158,32 +159,6 @@ function LoadingCenter({ text = "Loading…" }: { text?: string }) {
   );
 }
 
-function Toast({
-  type,
-  msg,
-  onClose,
-}: {
-  type: "success" | "error" | "info" | "warning";
-  msg: string;
-  onClose: () => void;
-}) {
-  const styles: Record<string, string> = {
-    success: "bg-emerald-50 border-emerald-200 text-emerald-800",
-    error:   "bg-red-50 border-red-200 text-red-800",
-    info:    "bg-blue-50 border-blue-200 text-blue-800",
-    warning: "bg-amber-50 border-amber-200 text-amber-800",
-  };
-  const icons: Record<string, string> = { success: "✓", error: "✕", info: "ℹ", warning: "⚠" };
-  return (
-    <div className={`fixed bottom-4 right-4 z-[9999] flex items-center gap-3 px-4 py-3 rounded-xl
-      border shadow-lg text-xs font-medium max-w-sm ${styles[type]}`}>
-      <span className="font-bold text-base leading-none">{icons[type]}</span>
-      <span className="flex-1">{msg}</span>
-      <button onClick={onClose} className="opacity-60 hover:opacity-100 transition ml-2 text-sm leading-none">×</button>
-    </div>
-  );
-}
-
 function Modal({
   children,
   onClose,
@@ -325,11 +300,7 @@ export default function CreditLedgerPage() {
   const [generating,   setGenerating]   = useState(false);
 
   // ── Toast ──────────────────────────────────────────────────────────────────
-  const [toast, setToast] = useState<{ type: "success" | "error" | "info" | "warning"; msg: string } | null>(null);
-  const showToast = useCallback((type: "success" | "error" | "info" | "warning", msg: string) => {
-    setToast({ type, msg });
-    setTimeout(() => setToast(null), 5000);
-  }, []);
+  const { toasts, showToast } = useToast();
 
   // ── Derived options ────────────────────────────────────────────────────────
   const groupOptions = useMemo(() => {
@@ -864,7 +835,7 @@ export default function CreditLedgerPage() {
         </Modal>
       )}
 
-      {toast && <Toast type={toast.type} msg={toast.msg} onClose={() => setToast(null)} />}
+      <ToastContainer toasts={toasts} />
     </div>
   );
 }

@@ -14,6 +14,7 @@ import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
 import { nowTimestamp } from "@/app/lib/utils";
 import SmallSpinner from "@/app/components/SmallSpinner";
+import { useToast, ToastContainer } from "@/app/hooks/useToast";
 
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -427,11 +428,7 @@ function GstInvoicePage() {
   const [rightTab, setRightTab] = useState<"queue" | "browse">("queue");
 
   // Toast
-  const [toast, setToast] = useState<{ type: "success" | "error" | "info" | "warning"; message: string } | null>(null);
-  const showToast = useCallback((type: "success" | "error" | "info" | "warning", message: string) => {
-    setToast({ type, message });
-    setTimeout(() => setToast(null), 5000);
-  }, []);
+  const { toasts, showToast } = useToast();
 
   // ── Derived options ───────────────────────────────────────────────
 
@@ -1381,16 +1378,7 @@ function GstInvoicePage() {
     <div className="h-full flex flex-col overflow-hidden bg-slate-50">
 
       {/* ── Toast ── */}
-      {toast && (
-        <div className={`fixed top-4 right-4 z-50 flex items-center gap-2 px-4 py-3 rounded-xl shadow-lg text-sm font-medium max-w-md
-          ${toast.type === "success" ? "bg-emerald-500 text-white"
-            : toast.type === "error" ? "bg-red-500 text-white"
-            : toast.type === "warning" ? "bg-amber-500 text-white"
-            : "bg-indigo-500 text-white"}`}>
-          <span className="flex-1">{toast.message}</span>
-          <button onClick={() => setToast(null)} className="ml-1 opacity-70 hover:opacity-100 shrink-0">&#x2715;</button>
-        </div>
-      )}
+      <ToastContainer toasts={toasts} />
 
       {/* ── Files Modal ── */}
       {filesModalOpen && (

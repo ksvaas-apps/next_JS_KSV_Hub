@@ -12,6 +12,8 @@ import GstClientSelect from "@/app/gst/components/GstClientSelect";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
 import SmallSpinner from "@/app/components/SmallSpinner";
+import { useToast, ToastContainer } from "@/app/hooks/useToast";
+import FInput from "@/app/components/FInput";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -349,36 +351,6 @@ function Spinner() {
 }
 
 
-function FInput({
-  label, value, onChange, type = "text", placeholder, readOnly, rows,
-}: {
-  label: string;
-  value: string;
-  onChange?: (v: string) => void;
-  type?: string;
-  placeholder?: string;
-  readOnly?: boolean;
-  rows?: number;
-}) {
-  const base = `w-full px-2.5 py-1.5 text-xs text-slate-800 border border-slate-200 rounded-lg
-    focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition
-    ${readOnly ? "bg-slate-50 text-slate-500 cursor-default" : "bg-white"}`;
-  return (
-    <div>
-      <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">{label}</label>
-      {rows ? (
-        <textarea rows={rows} value={value} readOnly={readOnly}
-          onChange={onChange ? (e) => onChange(e.target.value) : undefined}
-          className={`${base} resize-none`} />
-      ) : (
-        <input type={type} value={value} readOnly={readOnly} placeholder={placeholder ?? label}
-          onChange={onChange ? (e) => onChange(e.target.value) : undefined}
-          className={base} />
-      )}
-    </div>
-  );
-}
-
 function StatusBadge({ level, requiredLevels }: { level: number; requiredLevels: number }) {
   if (level >= requiredLevels) {
     return (
@@ -504,11 +476,7 @@ function GstVerificationPage() {
   const originalLinesRef = useRef<InvoiceItem[]>([]);
 
   // Toast
-  const [toast, setToast] = useState<{ type: "success" | "error" | "info" | "warning"; msg: string } | null>(null);
-  const showToast = useCallback((type: "success" | "error" | "info" | "warning", msg: string) => {
-    setToast({ type, msg });
-    setTimeout(() => setToast(null), 5000);
-  }, []);
+  const { toasts, showToast } = useToast();
 
   // ── Derived ──────────────────────────────────────────────────────
 
@@ -1346,14 +1314,7 @@ function GstVerificationPage() {
     <div className="h-full flex flex-col overflow-hidden bg-slate-50">
 
       {/* ── Toast ── */}
-      {toast && (
-        <div className={`fixed top-4 right-4 z-50 flex items-center gap-2 px-4 py-3 rounded-xl shadow-xl text-sm font-medium max-w-md
-          ${toast.type === "success" ? "bg-emerald-500" : toast.type === "error" ? "bg-red-500"
-            : toast.type === "warning" ? "bg-amber-500" : "bg-indigo-500"} text-white`}>
-          <span className="flex-1">{toast.msg}</span>
-          <button onClick={() => setToast(null)} className="opacity-70 hover:opacity-100 ml-1 shrink-0">✕</button>
-        </div>
-      )}
+      <ToastContainer toasts={toasts} />
 
       {/* ── Header ── */}
       <PageHeader category="GST" title="Invoice Verification" />

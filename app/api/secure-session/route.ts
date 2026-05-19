@@ -8,6 +8,7 @@ import { encrypt } from "@/app/lib/crypto";
  * response body (name, email, userId, etc.) is opaque in the browser network tab.
  */
 export async function GET() {
+  try {
   const session = await auth();
 
   const payload = session
@@ -31,4 +32,9 @@ export async function GET() {
       "Cache-Control": "no-store",
     },
   });
+  } catch {
+    return new Response(JSON.stringify(null), {
+      headers: { "Content-Type": "text/plain", "Cache-Control": "no-store" },
+    });
+  }
 }

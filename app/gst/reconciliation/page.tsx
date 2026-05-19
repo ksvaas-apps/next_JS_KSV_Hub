@@ -10,6 +10,7 @@ import GstClientSelect from "@/app/gst/components/GstClientSelect";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
 import { nowTimestamp } from "@/app/lib/utils";
+import { useToast, ToastContainer } from "@/app/hooks/useToast";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -127,28 +128,6 @@ const ACCEPT_EXTS: Record<FileKey, string[]> = {
 function Spinner({ sm }: { sm?: boolean }) {
   return (
     <div className={`animate-spin rounded-full ${sm ? "h-3.5 w-3.5" : "h-5 w-5"} border-b-2 border-white`} />
-  );
-}
-
-function Toast({ type, msg, onClose }: {
-  type: "success" | "error" | "info" | "warning";
-  msg: string;
-  onClose: () => void;
-}) {
-  const styles = {
-    success: "bg-emerald-50 border-emerald-200 text-emerald-800",
-    error:   "bg-red-50 border-red-200 text-red-800",
-    info:    "bg-blue-50 border-blue-200 text-blue-800",
-    warning: "bg-amber-50 border-amber-200 text-amber-800",
-  };
-  const icons = { success: "✓", error: "✕", info: "ℹ", warning: "⚠" };
-  return (
-    <div className={`fixed bottom-4 right-4 z-[9999] flex items-center gap-3 px-4 py-3 rounded-xl
-      border shadow-lg text-xs font-medium max-w-sm ${styles[type]}`}>
-      <span className="font-bold text-base leading-none">{icons[type]}</span>
-      <span className="flex-1">{msg}</span>
-      <button onClick={onClose} className="opacity-60 hover:opacity-100 transition ml-2 text-sm">×</button>
-    </div>
   );
 }
 
@@ -380,11 +359,7 @@ export default function GstReconciliationPage() {
   const [uploading, setUploading] = useState(false);
 
   // ── Toast ─────────────────────────────────────────────────────────────────
-  const [toast, setToast] = useState<{ type: "success" | "error" | "info" | "warning"; msg: string } | null>(null);
-  const showToast = useCallback((type: "success" | "error" | "info" | "warning", msg: string) => {
-    setToast({ type, msg });
-    setTimeout(() => setToast(null), 6000);
-  }, []);
+  const { toasts, showToast } = useToast();
 
   // ── Derived ───────────────────────────────────────────────────────────────
   const gstnOptions = useMemo(() => {
@@ -941,7 +916,7 @@ export default function GstReconciliationPage() {
         )}
       </div>
 
-      {toast && <Toast type={toast.type} msg={toast.msg} onClose={() => setToast(null)} />}
+      <ToastContainer toasts={toasts} />
     </div>
   );
 }

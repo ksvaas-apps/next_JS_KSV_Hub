@@ -1,13 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
+import { buildAuthHeader } from "@/app/lib/py-api";
 
 const PY_API_URL = process.env.PY_API_URL;
-
-function buildAuthHeader() {
-  const u = process.env.API_USERNAME ?? "";
-  const p = process.env.API_PASSWORD ?? "";
-  return "Basic " + Buffer.from(`${u}:${p}`).toString("base64");
-}
 
 export async function GET(req: NextRequest) {
   const session = await auth();

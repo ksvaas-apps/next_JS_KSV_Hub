@@ -7,6 +7,9 @@ import { decrypt, encrypt } from "@/app/lib/crypto";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
+import FInput from "@/app/components/FInput";
+import EmptyState from "@/app/components/EmptyState";
+import { Badge } from "@/app/components/Badge";
 import { nowTimestamp } from "@/app/lib/utils";
 
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
@@ -4954,23 +4957,6 @@ function Spinner() {
   );
 }
 
-function EmptyState({ message }: { message: string }) {
-  return (
-    <p className="text-xs text-slate-400 text-center py-8">{message}</p>
-  );
-}
-
-function Badge({ color, text }: { color: "emerald" | "red" | "indigo" | "slate" | "amber"; text: string }) {
-  const cls: Record<string, string> = {
-    emerald: "bg-emerald-50 text-emerald-700",
-    red:     "bg-red-50 text-red-600",
-    indigo:  "bg-indigo-50 text-indigo-700",
-    slate:   "bg-slate-100 text-slate-500",
-    amber:   "bg-amber-50 text-amber-700",
-  };
-  return <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-semibold ${cls[color]}`}>{text}</span>;
-}
-
 function Dialog({ children, onClose, className }: { children: React.ReactNode; onClose: () => void; className?: string }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
@@ -5019,36 +5005,6 @@ function FField({
       {children}
       {error && <p className="text-[10px] text-red-500 mt-0.5">{error}</p>}
     </div>
-  );
-}
-
-function FInput({
-  value, onChange, placeholder, type = "text", hasError, onKeyDown, onBlur, readOnly,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  placeholder?: string;
-  type?: string;
-  hasError?: boolean;
-  onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
-  onBlur?: (e: React.FocusEvent<HTMLInputElement>) => void;
-  readOnly?: boolean;
-}) {
-  return (
-    <input
-      type={type}
-      value={value ?? ""}
-      onChange={e => { if (!readOnly) onChange(e.target.value); }}
-      placeholder={readOnly ? undefined : placeholder}
-      onKeyDown={onKeyDown}
-      onBlur={onBlur}
-      readOnly={readOnly}
-      className={`w-full px-3 py-1.5 text-xs text-slate-800 border rounded-lg transition
-        ${readOnly
-          ? "border-slate-100 bg-slate-50 cursor-default focus:outline-none"
-          : `focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 ${hasError ? "border-red-400 bg-red-50" : "border-slate-200 bg-white"}`
-        }`}
-    />
   );
 }
 

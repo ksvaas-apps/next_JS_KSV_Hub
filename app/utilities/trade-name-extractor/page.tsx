@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useCallback } from "react";
+import { useSecureSession } from "@/app/hooks/useSecureSession";
 import PageHeader from "@/app/components/PageHeader";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -168,6 +169,7 @@ function StatusCard({ phase, message }: { phase: Phase; message: string }) {
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function TradeNameExtractorPage() {
+  useSecureSession();
   const [file, setFile] = useState<File | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [statusMessage, setStatusMessage] = useState("");

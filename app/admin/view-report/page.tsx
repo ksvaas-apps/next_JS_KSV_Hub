@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
@@ -6,6 +6,7 @@ import { gql } from "@/app/lib/gql";
 import { formatDateLong as formatDate, formatDateTime } from "@/app/lib/utils";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
+import { StatusBadge } from "@/app/components/Badge";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -188,20 +189,6 @@ function toInputDate(d: Date): string {
 }
 
 // ─── Status Badge ────────────────────────────────────────────────────────────
-
-function StatusBadge({ label }: { label: string }) {
-  const l = (label || "").toLowerCase();
-  let cls = "bg-slate-100 text-slate-600";
-  if (l.includes("open") || l.includes("new")) cls = "bg-blue-100 text-blue-700";
-  else if (l.includes("progress")) cls = "bg-amber-100 text-amber-700";
-  else if (l.includes("review submitted")) cls = "bg-orange-100 text-orange-700";
-  else if (l.includes("completed") || l.includes("done")) cls = "bg-emerald-100 text-emerald-700";
-  else if (l.includes("return") || l.includes("correction")) cls = "bg-red-100 text-red-700";
-  else if (l.includes("closed")) cls = "bg-gray-200 text-gray-500";
-  return <span className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${cls}`}>{label || "—"}</span>;
-}
-
-// ─── Skeleton Loader ─────────────────────────────────────────────────────────
 
 function SkeletonRow() {
   return (

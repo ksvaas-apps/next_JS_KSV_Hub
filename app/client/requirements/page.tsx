@@ -7,6 +7,8 @@ import { decrypt, encrypt } from "@/app/lib/crypto";
 import SearchSelect from "@/app/components/SearchSelect";
 import { nowTimestamp } from "@/app/lib/utils";
 import PageHeader from "@/app/components/PageHeader";
+import { useToast, ToastContainer, ToastType } from "@/app/hooks/useToast";
+import FInput from "@/app/components/FInput";
 
 async function attachPost(fd: FormData) {
   const metaKeys = ['ref_id', 'ref_table', 'attachment_type', 'bucket', 'doc_hash'];
@@ -663,41 +665,6 @@ const MANDATORY_ATTACH_TYPE: Record<string, string> = {
 
 interface MissingDocItem { ref_table: string; ref_id: number; record_name: string; missing_type: string; }
 
-// --- Toast --------------------------------------------------------------------
-
-type ToastType = "success" | "error" | "warning" | "info";
-interface Toast { id: number; msg: string; type: ToastType; }
-
-function useToast() {
-  const [toasts, setToasts] = useState<Toast[]>([]);
-  const counter = useRef(0);
-  const show = useCallback((msg: string, type: ToastType = "info") => {
-    const id = ++counter.current;
-    setToasts(p => [...p, { id, msg, type }]);
-    setTimeout(() => setToasts(p => p.filter(t => t.id !== id)), 4000);
-  }, []);
-  return { toasts, show };
-}
-
-const TOAST_BG: Record<ToastType, string> = {
-  success: "bg-emerald-600",
-  error: "bg-red-600",
-  warning: "bg-amber-500",
-  info: "bg-indigo-600",
-};
-
-function ToastContainer({ toasts }: { toasts: Toast[] }) {
-  return (
-    <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2">
-      {toasts.map(t => (
-        <div key={t.id} className={`${TOAST_BG[t.type]} text-white px-4 py-2 rounded-lg shadow-lg text-sm max-w-xs`}>
-          {t.msg}
-        </div>
-      ))}
-    </div>
-  );
-}
-
 // --- FSelect -----------------------------------------------------------------
 
 interface FSelectProps {
@@ -718,26 +685,6 @@ function FSelect({ label, value, options, onChange, placeholder = "Select...", d
       placeholder={placeholder}
       disabled={disabled}
     />
-  );
-}
-
-// --- FInput -------------------------------------------------------------------
-
-function FInput({ label, value, onChange, onBlur, placeholder = "", type = "text", disabled = false, required = false }: {
-  label: string; value: string; onChange: (v: string) => void; onBlur?: () => void;
-  placeholder?: string; type?: string; disabled?: boolean; required?: boolean;
-}) {
-  return (
-    <div className="flex flex-col gap-1">
-      <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-        {label}{required && <span className="text-red-500 ml-1">*</span>}
-      </label>
-      <input
-        type={type} value={value} onChange={e => onChange(e.target.value)} onBlur={onBlur}
-        placeholder={placeholder} disabled={disabled}
-        className="px-2.5 py-1.5 text-xs text-slate-800 border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400 transition disabled:bg-slate-50 disabled:text-slate-400"
-      />
-    </div>
   );
 }
 
@@ -788,7 +735,8 @@ function todayStr() {
 
 export default function RequirementsPage() {
   const { data: session, status } = useSession();
-  const { toasts, show: toast } = useToast();
+  const { toasts, showToast } = useToast();
+  const toast = (msg: string, type: ToastType = "info") => showToast(type, msg);
 
   // -- Filter state --
   const [selectedGroup, setSelectedGroup] = useState<number | null>(null);

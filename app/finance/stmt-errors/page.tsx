@@ -8,6 +8,8 @@ import { formatDate, nowTimestamp } from "@/app/lib/utils";
 import { useSearchParams } from "next/navigation";
 import PageHeader from "../../components/PageHeader";
 import SearchSelect from "@/app/components/SearchSelect";
+import FInput from "@/app/components/FInput";
+import { useToast, ToastContainer } from "@/app/hooks/useToast";
 
 // --- Constants ----------------------------------------------------------------
 
@@ -211,18 +213,6 @@ function FField({ label, required, children, span }: {
   );
 }
 
-function FInput({ value, onChange, placeholder, type = "text", readOnly }: {
-  value: string; onChange?: (v: string) => void; placeholder?: string; type?: string; readOnly?: boolean;
-}) {
-  return (
-    <input type={type} value={value ?? ""} onChange={(e) => onChange?.(e.target.value)}
-      placeholder={placeholder} readOnly={readOnly}
-      className="w-full px-2.5 py-1.5 text-xs text-slate-800 border border-slate-200 bg-white rounded-lg transition
-        focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400
-        read-only:bg-slate-50 read-only:text-slate-500" />
-  );
-}
-
 function FTextarea({ value, onChange, placeholder, rows = 3 }: {
   value: string; onChange?: (v: string) => void; placeholder?: string; rows?: number;
 }) {
@@ -287,11 +277,7 @@ function StmtErrorMgtPage() {
   const blobUrlRef = useRef<string | null>(null);
 
   // Toast
-  const [toast, setToast] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null);
-  const showToast = useCallback((type: "success" | "error" | "info", message: string) => {
-    setToast({ type, message });
-    setTimeout(() => setToast(null), 3500);
-  }, []);
+  const { toasts, showToast } = useToast();
 
   // -- Derived filter options ----------------------------------------
   const groupOptions = useMemo(() => {
@@ -734,14 +720,7 @@ function StmtErrorMgtPage() {
   return (
     <div className="h-full flex flex-col overflow-hidden bg-slate-50">
 
-      {/* -- Toast -- */}
-      {toast && (
-        <div className={`fixed top-4 right-4 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium
-          ${toast.type === "success" ? "bg-emerald-500 text-white" : toast.type === "error" ? "bg-red-500 text-white" : "bg-indigo-500 text-white"}`}>
-          {toast.message}
-          <button onClick={() => setToast(null)} className="ml-1 opacity-70 hover:opacity-100">&#x2715;</button>
-        </div>
-      )}
+      <ToastContainer toasts={toasts} />
 
       {/* -- Top header -- */}
       <PageHeader category="Finance" title="Bank Statement Error Management" />

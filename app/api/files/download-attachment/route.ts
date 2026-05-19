@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
+import { auth } from '@/auth';
 
 /**
  * Generate JWT with HS256 signature
@@ -31,6 +32,11 @@ async function generateJWT(passphrase: string): Promise<string> {
 
 export async function GET(request: NextRequest) {
   try {
+    const session = await auth();
+    if (!session?.user?.userId) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
     const searchParams = request.nextUrl.searchParams;
     const messageId = searchParams.get('messageId');
     const attachId = searchParams.get('attachId');
@@ -50,7 +56,8 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const baseUrl = process.env.FLOWS_URL || 'https://flows.ksvca.com/webhook/';
+    const baseUrl = process.env.FLOWS_URL;
+    if (!baseUrl) throw new Error('FLOWS_URL is not configured');
     const fullUrl = `${baseUrl}attachment_download?messageId=${messageId}&attachId=${attachId}`;
 
     // console.log('Downloading attachment:', { messageId, attachId, fullUrl });

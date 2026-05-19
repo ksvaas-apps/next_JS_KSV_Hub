@@ -1,15 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
-
-// Generic proxy to the external REST API defined by API_URL.
-// Uses HTTP Basic Auth from API_USERNAME / API_PASSWORD env vars.
-// Example: POST /api/ext/gst-details  →  POST {API_URL}/gst-details
-
-function buildAuthHeader() {
-  const username = process.env.API_USERNAME ?? "";
-  const password = process.env.API_PASSWORD ?? "";
-  return "Basic " + Buffer.from(`${username}:${password}`).toString("base64");
-}
+import { buildAuthHeader } from "@/app/lib/py-api";
 
 export async function POST(
   req: NextRequest,

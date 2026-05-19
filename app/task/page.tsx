@@ -12,6 +12,7 @@ import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../components/PageHeader";
 import SmallSpinner from "@/app/components/SmallSpinner";
 import SearchSelect from "@/app/components/SearchSelect";
+import { StatusBadge } from "@/app/components/Badge";
 
 // ─── Flat-style FloatingInput ────────────────────────────────────────────────
 function FloatingInput({
@@ -55,19 +56,6 @@ function FloatingSelect({
 }
 
 // ─── Status Badge ─────────────────────────────────────────────────────────────
-function StatusBadge({ label }: { label: string }) {
-  const lower = label?.toLowerCase() || "";
-  let cls = "bg-slate-100 text-slate-600";
-  if (lower.includes("open") || lower.includes("new")) cls = "bg-blue-100 text-blue-700";
-  else if (lower.includes("progress")) cls = "bg-yellow-100 text-yellow-700";
-  else if (lower.includes("review submitted")) cls = "bg-orange-100 text-orange-700";
-  else if (lower.includes("review completed") || lower.includes("completed") || lower.includes("done")) cls = "bg-green-100 text-green-700";
-  else if (lower.includes("return") || lower.includes("correction")) cls = "bg-red-100 text-red-700";
-  else if (lower.includes("closed")) cls = "bg-gray-100 text-gray-500";
-  return <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${cls}`}>{label || "—"}</span>;
-}
-
-// ─── Fin Year options ─────────────────────────────────────────────────────────
 const FIN_YEAR_OPTIONS = Array.from({ length: 8 }, (_, i) => {
   const start = new Date().getFullYear() - 2 + i;
   const label = `${start}-${String(start + 1).slice(-2)}`;

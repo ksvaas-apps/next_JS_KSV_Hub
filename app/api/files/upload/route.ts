@@ -1,7 +1,7 @@
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getS3Client, s3PublicUrl } from '@/app/lib/s3';
-import { encrypt } from '@/app/lib/crypto';
 import { auth } from '@/auth';
+import { encRes } from '@/app/lib/py-api';
 
 const ALLOWED_BUCKETS = new Set(['master-docs', 'bank-statements', 'inv-processing', 'gst-reconciliation', 'task-docs']);
 const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
@@ -15,11 +15,6 @@ const ALLOWED_MIME_TYPES = new Set([
   'application/json',
   'text/plain',
 ]);
-
-async function encRes(data: object, status = 200): Promise<Response> {
-  const text = await encrypt(JSON.stringify(data));
-  return new Response(text, { status, headers: { 'Content-Type': 'text/plain' } });
-}
 
 export async function POST(request: Request) {
   const session = await auth();

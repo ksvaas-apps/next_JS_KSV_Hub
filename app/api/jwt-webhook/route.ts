@@ -1,10 +1,6 @@
 import { NextRequest } from 'next/server';
-import { encrypt, decrypt } from '@/app/lib/crypto';
-
-async function encRes(data: object, status = 200): Promise<Response> {
-  const text = await encrypt(JSON.stringify(data));
-  return new Response(text, { status, headers: { 'Content-Type': 'text/plain' } });
-}
+import { decrypt } from '@/app/lib/crypto';
+import { encRes } from '@/app/lib/py-api';
 
 interface JWTPayload {
   iat: number;
@@ -90,13 +86,16 @@ export async function POST(request: NextRequest) {
     // Construct full URL if endpoint is provided instead of full URL
     let fullUrl = inputUrl;
     if (!inputUrl.startsWith('http')) {
-      const baseUrl = process.env.FLOWS_URL || 'https://flows.ksvca.com/webhook/';
+      const baseUrl = process.env.FLOWS_URL;
+      if (!baseUrl) throw new Error('FLOWS_URL is not configured');
       const cleanEndpoint = inputUrl.startsWith('/') ? inputUrl.slice(1) : inputUrl;
       fullUrl = `${baseUrl}${cleanEndpoint}`;
     }
 
     // SSRF protection: only allow requests to the configured FLOWS_URL origin
-    const allowedOrigin = new URL(process.env.FLOWS_URL || 'https://flows.ksvca.com/webhook/').origin;
+    const configuredFlowsUrl = process.env.FLOWS_URL;
+    if (!configuredFlowsUrl) throw new Error('FLOWS_URL is not configured');
+    const allowedOrigin = new URL(configuredFlowsUrl).origin;
     const requestedOrigin = new URL(fullUrl).origin;
     if (requestedOrigin !== allowedOrigin) {
       return encRes({ error: 'Target URL is not permitted' }, 403);
