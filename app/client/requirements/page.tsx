@@ -1356,7 +1356,7 @@ export default function RequirementsPage() {
         setDirectDocType(docLabel);
         setPanelMode("Other");
         setActivePanel("direct-upload");
-        loadDirectDocs("%Other%");
+        loadDirectDocs(`%${docLabel}%`);
       }
     } catch (e: any) {
       toast(e.message || "Failed to load data", "error");
@@ -2278,7 +2278,7 @@ export default function RequirementsPage() {
       setDirectFileCheck(null);
       setDirectDocName("");
       setDirectUploadModal(false);
-      loadDirectDocs(panelMode === "Part" ? "%Partnership%" : "%Other%");
+      loadDirectDocs(panelMode === "Part" ? "%Partnership%" : `%${directDocType}%`);
     } catch (e: any) {
       toast(e.message || "Upload failed", "error");
     } finally {
@@ -3571,8 +3571,12 @@ export default function RequirementsPage() {
           />
           <div className="flex gap-3">
             <button onClick={() => setDirectUploadModal(false)} className="flex-1 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50">Cancel</button>
-            <button onClick={saveDirectUpload} disabled={uploadingDirect} className="flex-1 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 disabled:opacity-50">
-              {uploadingDirect ? "Uploading..." : "Confirm Upload"}
+            <button
+              onClick={saveDirectUpload}
+              disabled={uploadingDirect || directFileCheck === 'checking' || (typeof directFileCheck === 'object' && directFileCheck !== null && !directFileCheck.ok)}
+              className="flex-1 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {uploadingDirect ? "Uploading..." : directFileCheck === 'checking' ? "Checking…" : "Confirm Upload"}
             </button>
           </div>
         </div>
