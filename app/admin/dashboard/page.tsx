@@ -8,6 +8,11 @@ import { gql } from "@/app/lib/gql";
 import { useLOV } from "@/app/hooks/useLOV";
 import PageHeader from "../../components/PageHeader";
 
+// ─── LOV ID constants (common.lov_t primary keys) ─────────────────────────────
+const MAIL_STATUS_UNASSIGNED_ID = 179; // field_name="Mail Status", value="Unassigned"
+const MAIL_STATUS_ASSIGNED_ID   = 280; // field_name="Mail Status", value="Assigned"
+const DOC_TYPE_BANK_STMT_ID     = 168; // field_name="Doc Type",    value="Bank Statement"
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface OpenTask {
   task_id: number;
@@ -528,7 +533,7 @@ function UnassignedMailsPanel({
   const [assigning, setAssigning] = useState(false);
 
   useEffect(() => {
-    gql(`query { comms_emails_t(where: { status_id: { _eq: 179 }, junk: { _neq: true } }, order_by: { received_at: desc }) { id sender subject received_at has_attachments } }`)
+    gql(`query { comms_emails_t(where: { status_id: { _eq: ${MAIL_STATUS_UNASSIGNED_ID} }, junk: { _neq: true } }, order_by: { received_at: desc }) { id sender subject received_at has_attachments } }`)
       .then((d) => setMails(d?.comms_emails_t ?? []))
       .catch(() => {})
       .finally(() => setLoading(false));
@@ -550,7 +555,7 @@ function UnassignedMailsPanel({
       const ids = Array.from(selected);
       await gql(
         `mutation BulkAssignMails($ids: [Int!]!, $empId: Int!) {
-          update_comms_emails_t(where: { id: { _in: $ids } }, _set: { assigned_to: $empId, status_id: 280 }) { affected_rows }
+          update_comms_emails_t(where: { id: { _in: $ids } }, _set: { assigned_to: $empId, status_id: ${MAIL_STATUS_ASSIGNED_ID} }) { affected_rows }
         }`,
         { ids, empId: assignToId }
       );
@@ -1143,7 +1148,7 @@ function StatementDrillPanel({
     async function load() {
       setLoading(true);
       try {
-        const whereConditions: any = { document_typ_id: { _eq: 168 }, loaded_to_interface: { _eq: false } };
+        const whereConditions: any = { document_typ_id: { _eq: DOC_TYPE_BANK_STMT_ID }, loaded_to_interface: { _eq: false } };
         if (!platformWide && userId) whereConditions.created_by = { _eq: userId };
 
         const data = await gql(
@@ -1514,8 +1519,8 @@ function StmtVerificationDrillPanel({ userId, platformWide, onClose }: { userId:
     (async () => {
       try {
         const where = platformWide
-          ? { interface_processed: { _eq: false }, loaded_to_interface: { _eq: true }, document_typ_id: { _eq: 168 } }
-          : { interface_processed: { _eq: false }, loaded_to_interface: { _eq: true }, document_typ_id: { _eq: 168 }, created_by: { _eq: userId } };
+          ? { interface_processed: { _eq: false }, loaded_to_interface: { _eq: true }, document_typ_id: { _eq: DOC_TYPE_BANK_STMT_ID } }
+          : { interface_processed: { _eq: false }, loaded_to_interface: { _eq: true }, document_typ_id: { _eq: DOC_TYPE_BANK_STMT_ID }, created_by: { _eq: userId } };
 
         const data = await gql(
           `query StmtVerifDrill($where: file_file_upload_t_bool_exp!) {
@@ -1772,7 +1777,7 @@ export default function AdminDashboardPage() {
         query AdminDashComms {
           comms_emails_t_aggregate(where: { junk: { _neq: true } }) { aggregate { count } }
           comms_call_logs_t_aggregate(where: { junk: { _neq: true } }) { aggregate { count } }
-          unassigned_mails: comms_emails_t_aggregate(where: { status_id: { _eq: 179 }, junk: { _neq: true } }) { aggregate { count } }
+          unassigned_mails: comms_emails_t_aggregate(where: { status_id: { _eq: ${MAIL_STATUS_UNASSIGNED_ID} }, junk: { _neq: true } }) { aggregate { count } }
           unassigned_calls: comms_call_logs_t_aggregate(where: { assigned_to: { _is_null: true }, junk: { _neq: true } }) { aggregate { count } }
         }
       `);
@@ -1888,17 +1893,17 @@ export default function AdminDashboardPage() {
 
     // Count docs that have at least one uncorrected/undeleted error — same filter as StmtErrorDrillPanel
     const pendingStmtErrorWhere = platformWide
-      ? { stmt_conversion_error_ts: { corrected_flag: { _eq: false }, deleted_flag: { _eq: false } }, loaded_to_interface: { _eq: true }, document_typ_id: { _eq: 168 } }
-      : { stmt_conversion_error_ts: { corrected_flag: { _eq: false }, deleted_flag: { _eq: false } }, loaded_to_interface: { _eq: true }, document_typ_id: { _eq: 168 }, created_by: { _eq: userId } };
+      ? { stmt_conversion_error_ts: { corrected_flag: { _eq: false }, deleted_flag: { _eq: false } }, loaded_to_interface: { _eq: true }, document_typ_id: { _eq: DOC_TYPE_BANK_STMT_ID } }
+      : { stmt_conversion_error_ts: { corrected_flag: { _eq: false }, deleted_flag: { _eq: false } }, loaded_to_interface: { _eq: true }, document_typ_id: { _eq: DOC_TYPE_BANK_STMT_ID }, created_by: { _eq: userId } };
 
     // Count docs not yet loaded to interface — same filter as StatementDrillPanel
     const unprocessedStmtWhere = platformWide
-      ? { loaded_to_interface: { _eq: false }, document_typ_id: { _eq: 168 } }
-      : { loaded_to_interface: { _eq: false }, document_typ_id: { _eq: 168 }, created_by: { _eq: userId } };
+      ? { loaded_to_interface: { _eq: false }, document_typ_id: { _eq: DOC_TYPE_BANK_STMT_ID } }
+      : { loaded_to_interface: { _eq: false }, document_typ_id: { _eq: DOC_TYPE_BANK_STMT_ID }, created_by: { _eq: userId } };
 
     const pendingVerifWhere = platformWide
-      ? { interface_processed: { _eq: false }, loaded_to_interface: { _eq: true }, document_typ_id: { _eq: 168 } }
-      : { interface_processed: { _eq: false }, loaded_to_interface: { _eq: true }, document_typ_id: { _eq: 168 }, created_by: { _eq: userId } };
+      ? { interface_processed: { _eq: false }, loaded_to_interface: { _eq: true }, document_typ_id: { _eq: DOC_TYPE_BANK_STMT_ID } }
+      : { interface_processed: { _eq: false }, loaded_to_interface: { _eq: true }, document_typ_id: { _eq: DOC_TYPE_BANK_STMT_ID }, created_by: { _eq: userId } };
 
     try {
       const data = await gql(

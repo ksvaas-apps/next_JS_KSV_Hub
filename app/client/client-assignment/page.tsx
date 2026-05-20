@@ -7,6 +7,9 @@ import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import SmallSpinner from "@/app/components/SmallSpinner";
 import SearchSelect from "@/app/components/SearchSelect";
 
+// ─── LOV ID constants (common.lov_t primary keys) ─────────────────────────────
+const REG_TYPE_GST_ID = 35; // field_name="Registration Type", value="GST"
+
 // ─── Types ────────────────────────────────────────────────────────────────────//
 
 interface LovItem {
@@ -48,7 +51,7 @@ const Q_ALL_CLIENTS = `
     ) {
       client_id trade_name legal_name
       lov_t { lov_id value }
-      reg_typ_ts(where: { reg_type_lov_id: { _eq: 35 }, active_flag: { _eq: true } }) {
+      reg_typ_ts(where: { reg_type_lov_id: { _eq: ${REG_TYPE_GST_ID} }, active_flag: { _eq: true } }) {
         reg_typ_id
       }
     }

@@ -830,6 +830,9 @@ export default function RequirementsPage() {
   const [directFileCheck, setDirectFileCheck] = useState<FileCheckState>(null);
   const [bankAccRepayCheck, setBankAccRepayCheck] = useState<FileCheckState>(null);
   const [attachFileCheck, setAttachFileCheck] = useState<FileCheckState>(null);
+  // Separate state for the Replace flow — avoids cross-contamination with Add New
+  const [replaceFile, setReplaceFile] = useState<File | null>(null);
+  const [replaceFileCheck, setReplaceFileCheck] = useState<FileCheckState>(null);
   const [payExistingRepayFile, setPayExistingRepayFile] = useState<{ attachment_id: number; attach_path: string; attach_bkt: string } | null>(null);
   const [payRepayLoadingId, setPayRepayLoadingId] = useState<number | null>(null);
   const [payRowRepayMap, setPayRowRepayMap] = useState<Record<number, { attach_path: string; attach_bkt: string } | "none">>({});
@@ -1385,6 +1388,8 @@ export default function RequirementsPage() {
     setAttachFileCheck(null);
     setAttachTypeId(defaultId);
     setReplacingAttachId(null);
+    setReplaceFile(null);
+    setReplaceFileCheck(null);
     setLoadingAttach(true);
     try {
       const d = await gql(Q_ATTACHMENTS, { ref_table: refTable, ref_id: refId });
@@ -3198,7 +3203,7 @@ export default function RequirementsPage() {
       ---------------------------------------------------------------------- */}
 
       {/* -- Attachment Modal -- */}
-      <Modal open={attachModal.open} onClose={() => { setAttachModal(p => ({ ...p, open: false })); setReplacingAttachId(null); }} title="Attachments" size="lg">
+      <Modal open={attachModal.open} onClose={() => { setAttachModal(p => ({ ...p, open: false })); setReplacingAttachId(null); setReplaceFile(null); setReplaceFileCheck(null); }} title="Attachments" size="lg">
         {loadingAttach ? (
           <div className="text-center py-8 text-gray-400 animate-pulse">Loading...</div>
         ) : (
@@ -3221,7 +3226,7 @@ export default function RequirementsPage() {
                       <div className="flex items-center gap-2">
                         <button onClick={() => viewAttachment(att)} className="text-xs text-indigo-600 hover:underline">View</button>
                         <button
-                          onClick={() => setReplacingAttachId(att.attachment_id === replacingAttachId ? null : att.attachment_id)}
+                          onClick={() => { setReplacingAttachId(att.attachment_id === replacingAttachId ? null : att.attachment_id); setReplaceFile(null); setReplaceFileCheck(null); }}
                           className="text-xs text-amber-600 hover:underline"
                         >
                           {replacingAttachId === att.attachment_id ? "Cancel" : "Replace"}
@@ -3235,22 +3240,21 @@ export default function RequirementsPage() {
                           key={`replace-${att.attachment_id}-${attachFileKey}`}
                           type="file"
                           accept=".pdf"
-                          onChange={e => { const f = e.target.files?.[0] ?? null; setAttachFile(f); if (!f) { setAttachFileCheck(null); return; } setAttachFileCheck('checking'); checkDupHashReq(f, false, attachModal.refTable, attachModal.refId).then(r => setAttachFileCheck(r)); }}
+                          onChange={e => { const f = e.target.files?.[0] ?? null; setReplaceFile(f); if (!f) { setReplaceFileCheck(null); return; } setReplaceFileCheck('checking'); checkDupHashReq(f, false, attachModal.refTable).then(r => setReplaceFileCheck(r)); }}
                           className="border border-gray-200 rounded-lg px-3 py-2 text-sm w-full text-gray-900"
                         />
-                        {typeof attachFileCheck === 'object' && attachFileCheck !== null && !attachFileCheck.ok && (
-                          <p className="text-xs text-red-600">{attachFileCheck.err}</p>
+                        {typeof replaceFileCheck === 'object' && replaceFileCheck !== null && !replaceFileCheck.ok && (
+                          <p className="text-xs text-red-600">{replaceFileCheck.err}</p>
                         )}
                         <button
                           onClick={async () => {
-                            if (!attachFile) { toast("Select a file", "warning"); return; }
+                            if (!replaceFile) { toast("Select a file", "warning"); return; }
                             setUploadingAttach(true);
                             try {
                               // Hash-based duplicate check before replace
                               const hashFd = new FormData();
-                              hashFd.append("file", attachFile);
+                              hashFd.append("file", replaceFile);
                               hashFd.append("ref_table", attachModal.refTable);
-                              hashFd.append("ref_id", String(attachModal.refId));
                               const hashRes = await fetch("/api/client/check-attachment-hash-with-ref", { method: "POST", body: hashFd });
                               const hashData = JSON.parse(await decrypt(await hashRes.text())) as HashCheckResult;
                               if (hashData.status === false) {
@@ -3259,14 +3263,14 @@ export default function RequirementsPage() {
                                 return;
                               }
 
-                              const ext = attachFile.name.split(".").pop() ?? "pdf";
+                              const ext = replaceFile.name.split(".").pop() ?? "pdf";
                               const bucket = "master-docs";
                               const _dnow = new Date();
                               const _dpad = (n: number) => String(n).padStart(2, "0");
                               const _dts = `${_dnow.getFullYear()}${_dpad(_dnow.getMonth()+1)}${_dpad(_dnow.getDate())}_${_dpad(_dnow.getHours())}${_dpad(_dnow.getMinutes())}${_dpad(_dnow.getSeconds())}`;
                               const filePath = `${attachModal.refTable}/${attachModal.refId}/replaced_${_dts}.${ext}`;
                               const fd = new FormData();
-                              fd.append("file", attachFile);
+                              fd.append("file", replaceFile);
                               fd.append("fileName", filePath);
                               fd.append("bucket", bucket);
                               const uploadRes = await fetch("/api/files/upload", { method: "POST", body: fd });
@@ -3291,6 +3295,8 @@ export default function RequirementsPage() {
                               setReplacingAttachId(null);
                               setAttachFile(null);
                               setAttachFileCheck(null);
+                              setReplaceFile(null);
+                              setReplaceFileCheck(null);
                               setAttachFileKey(k => k + 1);
                               toast("Attachment replaced", "success");
                             } catch (e) {
@@ -3299,10 +3305,10 @@ export default function RequirementsPage() {
                               setUploadingAttach(false);
                             }
                           }}
-                          disabled={uploadingAttach || !attachFile || attachFileCheck === 'checking' || (typeof attachFileCheck === 'object' && attachFileCheck !== null && !attachFileCheck.ok)}
+                          disabled={uploadingAttach || !replaceFile || replaceFileCheck === 'checking' || replaceFileCheck === null || (typeof replaceFileCheck === 'object' && !replaceFileCheck.ok)}
                           className="w-full py-1.5 bg-amber-600 text-white text-xs font-semibold rounded-lg hover:bg-amber-700 disabled:opacity-50"
                         >
-                          {uploadingAttach ? "Replacing..." : attachFileCheck === 'checking' ? "Checking…" : "Confirm Replace"}
+                          {uploadingAttach ? "Replacing..." : replaceFileCheck === 'checking' ? "Checking…" : "Confirm Replace"}
                         </button>
                       </div>
                     )}
@@ -3322,7 +3328,7 @@ export default function RequirementsPage() {
               />
               <div>
                 <label className="text-xs font-semibold text-gray-600 uppercase tracking-wide block mb-1">File</label>
-                <input key={attachFileKey} type="file" accept=".pdf" onChange={e => { const f = e.target.files?.[0] ?? null; setAttachFile(f); if (!f) { setAttachFileCheck(null); return; } setAttachFileCheck('checking'); checkDupHashReq(f, false, attachModal.refTable, attachModal.refId).then(r => setAttachFileCheck(r)); }} className="border border-gray-200 rounded-lg px-3 py-2 text-sm w-full text-gray-900" />
+                <input key={attachFileKey} type="file" accept=".pdf" onChange={e => { const f = e.target.files?.[0] ?? null; setAttachFile(f); if (!f) { setAttachFileCheck(null); return; } setAttachFileCheck('checking'); checkDupHashReq(f, false, attachModal.refTable).then(r => setAttachFileCheck(r)); }} className="border border-gray-200 rounded-lg px-3 py-2 text-sm w-full text-gray-900" />
                 {typeof attachFileCheck === 'object' && attachFileCheck !== null && !attachFileCheck.ok && (
                   <p className="text-xs text-red-600">{attachFileCheck.err}</p>
                 )}

@@ -13,14 +13,28 @@ import { encrypt, decrypt } from "@/app/lib/crypto";
 
 // ─── Queries & Mutations ──────────────────────────────────────────────────────
 
+// Resolve a LOV ID at runtime by field_name + value — avoids hardcoding PKs
+const QUERY_LOV_ID_LOOKUP = `
+  query lov_id_lookup($field_name: String!, $value: String!) {
+    common_lov_t(
+      where: {
+        field_name: { _eq: $field_name }
+        value: { _eq: $value }
+        active_flag: { _eq: true }
+      }
+      limit: 1
+    ) { lov_id }
+  }
+`;
+
 const QUERY_STMT_LOV = `
-  query stmt_lov {
+  query stmt_lov($doc_type_id: Int!) {
     file_file_upload_t(where: {
       _and: [
         { interface_processed: { _eq: false } }
         { loaded_to_interface: { _eq: true } }
         { approved_flag: { _eq: false } }
-        { document_typ_id: { _eq: 168 } }
+        { document_typ_id: { _eq: $doc_type_id } }
       ]
       client_t: { is_register: { _eq: true }, active_flag: { _eq: true } }
     }) {
@@ -361,7 +375,12 @@ export default function StmtValidationPage() {
   async function fetchLov() {
     setLovLoading(true);
     try {
-      const data = await gql(QUERY_STMT_LOV);
+      // Resolve Doc Type "Bank Statement" ID from LOV table at runtime
+      const lovRes = await gql(QUERY_LOV_ID_LOOKUP, { field_name: "Doc Type", value: "Bank Statement" });
+      const docTypeId: number = lovRes?.common_lov_t?.[0]?.lov_id;
+      if (!docTypeId) throw new Error('LOV entry for Doc Type / Bank Statement not found');
+
+      const data = await gql(QUERY_STMT_LOV, { doc_type_id: docTypeId });
       const raw: any[] = data?.file_file_upload_t ?? [];
       const entries: StmtLovEntry[] = raw.map((r) => ({
         doc_id: r.doc_id,
