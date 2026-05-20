@@ -3513,7 +3513,15 @@ export default function RequirementsPage() {
                         <td className="px-3 py-2 text-gray-600">{p.ref_no ?? "--"}</td>
                         <td className="px-3 py-2 text-right font-semibold text-gray-800">{fmtAmt(p.amount)}</td>
                         <td className="px-3 py-2">
-                          <button onClick={() => openEditPayment(p)} className="text-indigo-600 hover:text-indigo-800 font-medium">Edit</button>
+                          {(() => {
+                            const ml = (p.lov_t?.value ?? "").toLowerCase();
+                            const isLoanRow = ml.includes("loan") || ml.includes("emi") || ml.includes("mortgage");
+                            return isLoanRow ? (
+                              <span className="text-xs text-gray-400 italic">View only</span>
+                            ) : (
+                              <button onClick={() => openEditPayment(p)} className="text-indigo-600 hover:text-indigo-800 font-medium">Edit</button>
+                            );
+                          })()}
                         </td>
                       </tr>
                     ))}

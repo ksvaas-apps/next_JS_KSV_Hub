@@ -3628,10 +3628,14 @@ export default function ClientManagementPage() {
           </div>
 
           {addressSaveErr && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2 mt-3">{addressSaveErr}</p>}
+          {[addrEbBillCheck, addrPropertyTaxCheck, addrLandlordAadharCheck, addrRentalAgreementCheck].some(c => typeof c === 'object' && c !== null && !c.ok) && (
+            <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2 mt-2">⚠ Duplicate file detected — remove the duplicate file before saving.</p>
+          )}
           <DialogFooter
             onClose={() => setAddressDialog(false)}
             onConfirm={handleAddressSave}
             saving={addressSaving}
+            disabled={[addrEbBillCheck, addrPropertyTaxCheck, addrLandlordAadharCheck, addrRentalAgreementCheck].some(c => typeof c === 'object' && c !== null && !c.ok)}
             label={editingAddressId ? "Update Address" : "Save Address"} />
         </Dialog>
       )}
