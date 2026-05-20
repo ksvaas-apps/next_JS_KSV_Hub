@@ -1214,8 +1214,10 @@ export default function RequirementsPage() {
       const r = await gql(Q_STOCK_RECORD_COUNT, { clientId });
       return r.party_stock_t_aggregate?.aggregate?.count ?? 0;
     } else {
-      const r = await gql(Q_OTHER_DOC_RECORD_COUNT, { clientId, docId });
-      return r.party_other_document_t_aggregate?.aggregate?.count ?? 0;
+      // Use ILIKE value matching (same as loadDirectDocs) to handle records saved with any LOV id variant
+      const typeLabel = docLabel.toLowerCase().includes("partner") ? "%Partnership%" : "%Other%";
+      const r = await gql(Q_OTHER_DOC_BY_CLIENT, { client_id: clientId, type_label: typeLabel });
+      return (r.party_other_document_t ?? []).length;
     }
   }
 
