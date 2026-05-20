@@ -39,6 +39,35 @@ function buildDupMsg(data: HashCheckResult, label?: string): string {
   const details  = [fileInfo, idInfo, refInfo].filter(Boolean).join(" — ");
   return details ? `${base} — ${details}` : base;
 }
+
+type FileCheckState = { ok: boolean; hash: string | null; err?: string } | 'checking' | null;
+
+async function checkDupHashReq(
+  file: File,
+  useSimple: boolean,
+  refTable?: string,
+  refId?: number,
+): Promise<{ ok: boolean; hash: string | null; err?: string }> {
+  try {
+    const fd = new FormData();
+    fd.append("file", file);
+    const url = useSimple
+      ? "/api/client/check-attachment-hash"
+      : "/api/client/check-attachment-hash-with-ref";
+    if (!useSimple && refTable) fd.append("ref_table", refTable);
+    if (!useSimple && refId != null) fd.append("ref_id", String(refId));
+    const res = await fetch(url, { method: "POST", body: fd });
+    const data = JSON.parse(await decrypt(await res.text())) as HashCheckResult;
+    if (data.status === false) {
+      const ids = (data.attachments ?? []).map(a => a.attachment_id).join(", ");
+      return { ok: false, err: `${data.message ?? "Duplicate file detected"} — ID(s): ${ids || "N/A"}`, hash: null };
+    }
+    return { ok: true, hash: data.sha256_hash ?? null };
+  } catch {
+    return { ok: true, hash: null };
+  }
+}
+
 // --- Queries ------------------------------------------------------------------
 
 const Q_CLIENTS = `
@@ -799,6 +828,9 @@ export default function RequirementsPage() {
   const [payAccAutoSelected, setPayAccAutoSelected] = useState(false);
   const [payFileDupWarning, setPayFileDupWarning] = useState(false);
   const [payFileChecking, setPayFileChecking] = useState(false);
+  const [directFileCheck, setDirectFileCheck] = useState<FileCheckState>(null);
+  const [bankAccRepayCheck, setBankAccRepayCheck] = useState<FileCheckState>(null);
+  const [attachFileCheck, setAttachFileCheck] = useState<FileCheckState>(null);
   const [payExistingRepayFile, setPayExistingRepayFile] = useState<{ attachment_id: number; attach_path: string; attach_bkt: string } | null>(null);
 
   // -- Sale Receipt modal (for sold assets) --
@@ -1318,6 +1350,12 @@ export default function RequirementsPage() {
         setPanelMode("Other");
         setActivePanel("direct-upload");
         loadDirectDocs("%Other%");
+      } else {
+        // Fallback for any other direct-upload document type (e.g. Form-16)
+        setDirectDocType(docLabel);
+        setPanelMode("Other");
+        setActivePanel("direct-upload");
+        loadDirectDocs("%Other%");
       }
     } catch (e: any) {
       toast(e.message || "Failed to load data", "error");
@@ -1334,6 +1372,7 @@ export default function RequirementsPage() {
       : null;
     setAttachModal({ open: true, refTable, refId, attachMode });
     setAttachFile(null);
+    setAttachFileCheck(null);
     setAttachTypeId(defaultId);
     setReplacingAttachId(null);
     setLoadingAttach(true);
@@ -1382,6 +1421,7 @@ export default function RequirementsPage() {
       const d = await gql(Q_ATTACHMENTS, { ref_table: attachModal.refTable, ref_id: attachModal.refId });
       setAttachments(d.common_attachment_t ?? []);
       setAttachFile(null);
+      setAttachFileCheck(null);
       setAttachTypeId(null);
       setAttachFileKey(k => k + 1);
       toast("Attachment uploaded", "success");
@@ -2210,6 +2250,7 @@ export default function RequirementsPage() {
 
       toast("Document uploaded successfully", "success");
       setDirectFile(null);
+      setDirectFileCheck(null);
       setDirectDocName("");
       setDirectUploadModal(false);
       loadDirectDocs(panelMode === "Part" ? "%Partnership%" : "%Other%");
@@ -2444,7 +2485,7 @@ export default function RequirementsPage() {
     setBankAccEditId(null); setBankAccInsId(null); setBankAccBranchId(null);
     setBankAccNum(""); setBankAccEmail(""); setBankAccPwd("");
     setBankAccOdLimit(""); setBankAccStmtSub(""); setBankAccVehicleNo(""); setBankAccCvLoan(null);
-    setBankAccBranches([]); setBankAccRepayFile(null); setBankAccExistingRepayFile(null);
+    setBankAccBranches([]); setBankAccRepayFile(null); setBankAccExistingRepayFile(null); setBankAccRepayCheck(null);
     // Auto-select the single account type for Fastag / Fuel / Credit Card panels
     const addl1 = ACCOUNT_TYPE_ADDL1_MAP[panelMode];
     const typeLabels = panelMode === "CC" ? ACCOUNT_TYPE_LABELS["CC"] : null;
@@ -2463,7 +2504,7 @@ export default function RequirementsPage() {
     setBankAccNum(row.account_number); setBankAccEmail(row.acct_email ?? "");
     setBankAccPwd(row.stmt_pwd ?? ""); setBankAccOdLimit(row.od_cc_limit ?? "");
     setBankAccStmtSub(row.stmt_mail_sub ?? ""); setBankAccVehicleNo(row.vehicle_id ?? "");
-    setBankAccCvLoan(row.cv_loan_typ ?? null); setBankAccRepayFile(null); setBankAccExistingRepayFile(null);
+    setBankAccCvLoan(row.cv_loan_typ ?? null); setBankAccRepayFile(null); setBankAccExistingRepayFile(null); setBankAccRepayCheck(null);
     if (row.ins_id) loadBankAccBranches(row.ins_id);
     loadBankAccExistingRepay(row.account_id);
     setBankAccModal(true);
@@ -2474,7 +2515,7 @@ export default function RequirementsPage() {
     setBankAccBranchId(null); setBankAccTypeId(null); setBankAccNum("");
     setBankAccEmail(""); setBankAccPwd(""); setBankAccOdLimit("");
     setBankAccStmtSub(""); setBankAccVehicleNo(""); setBankAccCvLoan(null);
-    setBankAccBranches([]); setBankAccRepayFile(null); setBankAccExistingRepayFile(null);
+    setBankAccBranches([]); setBankAccRepayFile(null); setBankAccExistingRepayFile(null); setBankAccRepayCheck(null);
   }
 
   async function saveBankAccount() {
@@ -2529,7 +2570,7 @@ export default function RequirementsPage() {
         savedAccountId = insRes.insert_fins_account_t.returning[0].account_id;
         toast("Account saved", "success");
       }
-      if (bankAccRepayFile) {
+      if (bankAccRepayFile && panelMode !== "CC") {
         try {
           const fd = new FormData();
           fd.append("file", bankAccRepayFile);
@@ -3048,17 +3089,20 @@ export default function RequirementsPage() {
                   <div className="flex-1">
                     <label className="text-xs font-semibold text-gray-600 uppercase tracking-wide block mb-1">File</label>
                     <input
-                      type="file" accept=".pdf,.jpg,.jpeg,.png"
-                      onChange={e => setDirectFile(e.target.files?.[0] ?? null)}
+                      type="file" accept=".pdf"
+                      onChange={e => { const f = e.target.files?.[0] ?? null; setDirectFile(f); if (!f) { setDirectFileCheck(null); return; } setDirectFileCheck('checking'); checkDupHashReq(f, true).then(r => setDirectFileCheck(r)); }}
                       className="border border-gray-200 rounded-lg px-3 py-2 text-sm w-full text-gray-700 file:mr-3 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
                     />
+                    {typeof directFileCheck === 'object' && directFileCheck !== null && !directFileCheck.ok && (
+                      <p className="text-xs text-red-600 mt-1">{directFileCheck.err}</p>
+                    )}
                   </div>
                   <button
                     onClick={() => setDirectUploadModal(true)}
-                    disabled={!directFile}
+                    disabled={!directFile || directFileCheck === 'checking' || (typeof directFileCheck === 'object' && directFileCheck !== null && !directFileCheck.ok)}
                     className="px-5 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50"
                   >
-                    Upload
+                    {directFileCheck === 'checking' ? 'Checking…' : 'Upload'}
                   </button>
                 </div>
 
@@ -3144,9 +3188,13 @@ export default function RequirementsPage() {
                         <input
                           key={`replace-${att.attachment_id}-${attachFileKey}`}
                           type="file"
-                          onChange={e => setAttachFile(e.target.files?.[0] ?? null)}
+                          accept=".pdf"
+                          onChange={e => { const f = e.target.files?.[0] ?? null; setAttachFile(f); if (!f) { setAttachFileCheck(null); return; } setAttachFileCheck('checking'); checkDupHashReq(f, false, attachModal.refTable, attachModal.refId).then(r => setAttachFileCheck(r)); }}
                           className="border border-gray-200 rounded-lg px-3 py-2 text-sm w-full text-gray-900"
                         />
+                        {typeof attachFileCheck === 'object' && attachFileCheck !== null && !attachFileCheck.ok && (
+                          <p className="text-xs text-red-600">{attachFileCheck.err}</p>
+                        )}
                         <button
                           onClick={async () => {
                             if (!attachFile) { toast("Select a file", "warning"); return; }
@@ -3196,6 +3244,7 @@ export default function RequirementsPage() {
                               setAttachments(refreshed.common_attachment_t ?? []);
                               setReplacingAttachId(null);
                               setAttachFile(null);
+                              setAttachFileCheck(null);
                               setAttachFileKey(k => k + 1);
                               toast("Attachment replaced", "success");
                             } catch (e) {
@@ -3204,10 +3253,10 @@ export default function RequirementsPage() {
                               setUploadingAttach(false);
                             }
                           }}
-                          disabled={uploadingAttach || !attachFile}
+                          disabled={uploadingAttach || !attachFile || attachFileCheck === 'checking' || (typeof attachFileCheck === 'object' && attachFileCheck !== null && !attachFileCheck.ok)}
                           className="w-full py-1.5 bg-amber-600 text-white text-xs font-semibold rounded-lg hover:bg-amber-700 disabled:opacity-50"
                         >
-                          {uploadingAttach ? "Replacing..." : "Confirm Replace"}
+                          {uploadingAttach ? "Replacing..." : attachFileCheck === 'checking' ? "Checking…" : "Confirm Replace"}
                         </button>
                       </div>
                     )}
@@ -3227,14 +3276,17 @@ export default function RequirementsPage() {
               />
               <div>
                 <label className="text-xs font-semibold text-gray-600 uppercase tracking-wide block mb-1">File</label>
-                <input key={attachFileKey} type="file" onChange={e => setAttachFile(e.target.files?.[0] ?? null)} className="border border-gray-200 rounded-lg px-3 py-2 text-sm w-full text-gray-900" />
+                <input key={attachFileKey} type="file" accept=".pdf" onChange={e => { const f = e.target.files?.[0] ?? null; setAttachFile(f); if (!f) { setAttachFileCheck(null); return; } setAttachFileCheck('checking'); checkDupHashReq(f, false, attachModal.refTable, attachModal.refId).then(r => setAttachFileCheck(r)); }} className="border border-gray-200 rounded-lg px-3 py-2 text-sm w-full text-gray-900" />
+                {typeof attachFileCheck === 'object' && attachFileCheck !== null && !attachFileCheck.ok && (
+                  <p className="text-xs text-red-600">{attachFileCheck.err}</p>
+                )}
               </div>
               <button
                 onClick={uploadAttachment}
-                disabled={uploadingAttach || !attachFile || !attachTypeId}
+                disabled={uploadingAttach || !attachFile || !attachTypeId || attachFileCheck === 'checking' || (typeof attachFileCheck === 'object' && attachFileCheck !== null && !attachFileCheck.ok)}
                 className="w-full py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50"
               >
-                {uploadingAttach ? "Uploading..." : "Upload Attachment"}
+                {uploadingAttach ? "Uploading..." : attachFileCheck === 'checking' ? "Checking…" : "Upload Attachment"}
               </button>
             </div>
           </div>
@@ -3568,7 +3620,7 @@ export default function RequirementsPage() {
                       </p>
                       <label className={`cursor-pointer inline-flex items-center gap-1 text-xs font-semibold px-3 py-2.5 rounded-xl transition-colors whitespace-nowrap w-full justify-center ${payModeId ? "bg-indigo-700 hover:bg-indigo-800 text-white" : "bg-gray-100 text-gray-300 cursor-not-allowed pointer-events-none"}`}>
                         {payFileChecking ? "Checking…" : payFile ? `📎 ${payFile.name.slice(0, 20)}…` : "Select File"}
-                        <input type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png" disabled={!payModeId} onChange={e => handlePayFileSelect(e.target.files?.[0] ?? null)} />
+                        <input type="file" className="hidden" accept=".pdf" disabled={!payModeId} onChange={e => handlePayFileSelect(e.target.files?.[0] ?? null)} />
                       </label>
                       {isLoan && payExistingRepayFile && !payFile && (
                         <div className="mt-1 flex items-center gap-1 text-xs text-green-700">
@@ -3653,8 +3705,8 @@ export default function RequirementsPage() {
           <div className="flex gap-3 pt-1">
             <button onClick={resetPayForm} className="py-2 px-4 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50">Clear</button>
             <button onClick={() => { setPaymentsModal(false); resetPayForm(); }} className="flex-1 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50">Close</button>
-            <button onClick={savePayment} disabled={savingPayment} className="flex-1 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 disabled:opacity-50">
-              {savingPayment ? "Saving..." : payEditId ? "Update Payment" : "Save Payment"}
+            <button onClick={savePayment} disabled={savingPayment || payFileChecking || payFileDupWarning} className="flex-1 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 disabled:opacity-50">
+              {savingPayment ? "Saving..." : payFileChecking ? "Checking…" : payEditId ? "Update Payment" : "Save Payment"}
             </button>
           </div>
         </div>
@@ -3731,14 +3783,18 @@ export default function RequirementsPage() {
               {showStmtSub && (
                 <FInput label="Statement Email Subject" value={bankAccStmtSub} onChange={setBankAccStmtSub} placeholder="Email subject for bank statements" />
               )}
+              {panelMode !== "CC" && (
               <div>
                   <p className="text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1">Repayment Schedule</p>
                   <label className="cursor-pointer inline-flex items-center gap-2 text-xs font-semibold px-3 py-2 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white transition-colors">
                     {bankAccRepayFile ? `📎 ${bankAccRepayFile.name.slice(0, 25)}…` : "Select File (PDF / Image)"}
-                    <input type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png" onChange={e => { setBankAccRepayFile(e.target.files?.[0] ?? null); }} />
+                    <input type="file" className="hidden" accept=".pdf" onChange={e => { const f = e.target.files?.[0] ?? null; setBankAccRepayFile(f); if (!f) { setBankAccRepayCheck(null); return; } setBankAccRepayCheck('checking'); checkDupHashReq(f, true).then(r => setBankAccRepayCheck(r)); }} />
                   </label>
                   {bankAccRepayFile && (
-                    <button type="button" onClick={() => setBankAccRepayFile(null)} className="ml-2 text-xs text-red-500 hover:underline">Remove</button>
+                    <button type="button" onClick={() => { setBankAccRepayFile(null); setBankAccRepayCheck(null); }} className="ml-2 text-xs text-red-500 hover:underline">Remove</button>
+                  )}
+                  {typeof bankAccRepayCheck === 'object' && bankAccRepayCheck !== null && !bankAccRepayCheck.ok && (
+                    <p className="text-xs text-red-600 mt-1">{bankAccRepayCheck.err}</p>
                   )}
                   {bankAccExistingRepayFile && !bankAccRepayFile && (
                     <div className="mt-1 flex items-center gap-1 text-xs text-green-700">
@@ -3754,10 +3810,11 @@ export default function RequirementsPage() {
                     </div>
                   )}
                 </div>
+              )}
               <div className="flex gap-3 pt-2">
                 <button onClick={closeBankAccModal} className="flex-1 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50 transition-colors">Cancel</button>
-                <button onClick={saveBankAccount} disabled={savingBankAcc} className="flex-1 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50">
-                  {savingBankAcc ? "Saving..." : bankAccEditId ? "Update Account" : "Save Account"}
+                <button onClick={saveBankAccount} disabled={savingBankAcc || bankAccRepayCheck === 'checking' || (typeof bankAccRepayCheck === 'object' && bankAccRepayCheck !== null && !bankAccRepayCheck.ok)} className="flex-1 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 transition-colors disabled:opacity-50">
+                  {savingBankAcc ? "Saving..." : bankAccRepayCheck === 'checking' ? "Checking…" : bankAccEditId ? "Update Account" : "Save Account"}
                 </button>
               </div>
             </div>
