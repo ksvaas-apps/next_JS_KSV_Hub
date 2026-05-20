@@ -74,10 +74,10 @@ const MUTATION_INSERT_INV_GROUP = `
 `;
 
 const MUTATION_UPDATE_INV_GROUP_COUNT = `
-  mutation update_inv_group_count($id: Int!, $expected_docs: Int!) {
+  mutation update_inv_group_count($id: Int!, $expected_docs: Int!, $state: String!) {
     update_inv_processing_inv_group_t_by_pk(
       pk_columns: { id: $id }
-      _set: { expected_docs: $expected_docs }
+      _set: { expected_docs: $expected_docs, state: $state }
     ) { id }
   }
 `;
@@ -429,9 +429,7 @@ function GstInvoicePage() {
   const [rightTab, setRightTab] = useState<"queue" | "browse">("queue");
 
   // ── Browse: inline count edit ─────────────────────────────────────
-  const [browseEditCountKey, setBrowseEditCountKey] = useState<string | null>(null);
-  const [browseEditCountVal, setBrowseEditCountVal] = useState("");
-  const [browseEditCountSaving, setBrowseEditCountSaving] = useState(false);
+
 
   // Toast
   const { toasts, showToast } = useToast();
@@ -1033,10 +1031,13 @@ function GstInvoicePage() {
         // Insert or update inv_group_t — only executed when full_doc_up is true
         try {
           if (upGroupRecord?.state === 'count_not_match') {
-            // UPDATE existing record: correct the expected_docs
+            // UPDATE existing record: correct the expected_docs; state is recalculated server-side by trigger
+            const newExpected = Number(upExpectedDocs) || 0;
+            const newActual   = upGroupRecord.actual_docs ?? 0;
             await gql(MUTATION_UPDATE_INV_GROUP_COUNT, {
               id:            upGroupRecord.id,
-              expected_docs: Number(upExpectedDocs) || 0,
+              expected_docs: newExpected,
+              state:         newExpected === newActual ? 'pending' : 'count_not_match',
             });
           } else {
             // INSERT new group record
@@ -2224,67 +2225,13 @@ function GstInvoicePage() {
                       <td className="px-3 py-2">
                         {row.full_doc_up
                           ? row.group_state === 'count_not_match'
-                            ? (() => {
-                                const rowKey = `${row.client_id}|${row.period}|${row.gst_bill}`;
-                                const isEditing = browseEditCountKey === rowKey;
-                                return (
-                                  <div className="flex flex-col gap-1">
-                                    <div className="flex items-center gap-1 flex-wrap">
-                                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-100 text-amber-700 text-[9px] font-semibold border border-amber-200">Count Mismatch</span>
-                                      {!isEditing && (
-                                        <button
-                                          onClick={(e) => { e.stopPropagation(); setBrowseEditCountKey(rowKey); setBrowseEditCountVal(String(row.group_expected_docs ?? '')); }}
-                                          className="text-[9px] text-indigo-600 hover:underline font-semibold"
-                                        >Edit</button>
-                                      )}
-                                    </div>
-                                    {(row.group_expected_docs != null || row.group_actual_docs != null) && !isEditing && (
-                                      <span className="text-[9px] text-slate-400">
-                                        Exp: {row.group_expected_docs ?? '?'} / Act: {row.group_actual_docs ?? '?'}
-                                      </span>
-                                    )}
-                                    {isEditing && (
-                                      <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                                        <input
-                                          type="number"
-                                          min={1}
-                                          value={browseEditCountVal}
-                                          onChange={(e) => setBrowseEditCountVal(e.target.value)}
-                                          className="w-14 border border-slate-300 rounded px-1 py-0.5 text-[10px] text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-400"
-                                          autoFocus
-                                        />
-                                        <button
-                                          disabled={browseEditCountSaving || !browseEditCountVal}
-                                          onClick={async (e) => {
-                                            e.stopPropagation();
-                                            if (!row.group_id) return;
-                                            setBrowseEditCountSaving(true);
-                                            try {
-                                              await gql(MUTATION_UPDATE_INV_GROUP_COUNT, { id: row.group_id, expected_docs: Number(browseEditCountVal) });
-                                              setSearchResults(prev => prev.map(r =>
-                                                `${r.client_id}|${r.period}|${r.gst_bill}` === rowKey
-                                                  ? { ...r, group_expected_docs: Number(browseEditCountVal) }
-                                                  : r
-                                              ));
-                                              setBrowseEditCountKey(null);
-                                              showToast("success", "Expected count updated");
-                                            } catch (err: any) {
-                                              showToast("error", err.message || "Update failed");
-                                            } finally {
-                                              setBrowseEditCountSaving(false);
-                                            }
-                                          }}
-                                          className="text-[9px] px-1.5 py-0.5 bg-indigo-600 text-white rounded font-semibold disabled:opacity-50"
-                                        >{browseEditCountSaving ? '…' : 'Save'}</button>
-                                        <button
-                                          onClick={(e) => { e.stopPropagation(); setBrowseEditCountKey(null); }}
-                                          className="text-[9px] text-slate-500 hover:underline"
-                                        >Cancel</button>
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              })()
+                            ? (
+                                <div className="flex flex-col gap-0.5">
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-100 text-amber-700 text-[9px] font-semibold border border-amber-200">Count Mismatch</span>
+                                  <span className="text-[9px] text-slate-400">Exp: {row.group_expected_docs ?? '?'} / Act: {row.group_actual_docs ?? '?'}</span>
+                                  <span className="text-[9px] text-red-500">Count not matching — contact admin</span>
+                                </div>
+                              )
                             : row.group_state === 'verified'
                             ? <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-700 text-[9px] font-semibold border border-emerald-200">Verified</span>
                             : row.group_state

@@ -826,12 +826,13 @@ export default function RequirementsPage() {
   const [payAccCrossClientMsg, setPayAccCrossClientMsg] = useState("");
   const [payAccCrossClientMatch, setPayAccCrossClientMatch] = useState<{ ins_id: number | null; ins_branch_id: number | null; account_type_id: number | null; cv_loan_typ: number | null; account_id: number } | null>(null);
   const [payAccAutoSelected, setPayAccAutoSelected] = useState(false);
-  const [payFileDupWarning, setPayFileDupWarning] = useState(false);
-  const [payFileChecking, setPayFileChecking] = useState(false);
+  const [payFileCheck, setPayFileCheck] = useState<FileCheckState>(null);
   const [directFileCheck, setDirectFileCheck] = useState<FileCheckState>(null);
   const [bankAccRepayCheck, setBankAccRepayCheck] = useState<FileCheckState>(null);
   const [attachFileCheck, setAttachFileCheck] = useState<FileCheckState>(null);
   const [payExistingRepayFile, setPayExistingRepayFile] = useState<{ attachment_id: number; attach_path: string; attach_bkt: string } | null>(null);
+  const [payRepayLoadingId, setPayRepayLoadingId] = useState<number | null>(null);
+  const [payRowRepayMap, setPayRowRepayMap] = useState<Record<number, { attach_path: string; attach_bkt: string } | "none">>({});
 
   // -- Sale Receipt modal (for sold assets) --
   const [saleReceiptModal, setSaleReceiptModal] = useState(false);
@@ -1440,6 +1441,7 @@ export default function RequirementsPage() {
     setPaymentAssetId(assetId);
     setPaymentAssetName(assetName);
     setPayments([]);
+    setPayRowRepayMap({});
     resetPayForm();
     setPaymentsModal(true);
     setLoadingPayments(true);
@@ -1459,7 +1461,7 @@ export default function RequirementsPage() {
     setPayDate(""); setPayCvLoan(null); setPayAccTypeId(null); setPayFile(null);
     setPayAccCrossClientConfirm(false); setPayAccCrossClientMsg(""); setPayAccCrossClientMatch(null);
     setPayAccAutoSelected(false);
-    setPayFileDupWarning(false); setPayFileChecking(false);
+    setPayFileCheck(null);
     setPayExistingRepayFile(null);
   }
 
@@ -1578,20 +1580,42 @@ export default function RequirementsPage() {
     } catch { /* non-blocking */ }
   }
 
+  async function viewPayRowSchedule(paymentId: number, accountId: number) {
+    const cached = payRowRepayMap[accountId];
+    if (cached === "none") { toast("No repayment schedule uploaded for this account", "warning"); return; }
+    if (cached) {
+      setPdfViewerKey(cached.attach_path);
+      setPdfViewerBucket(cached.attach_bkt);
+      setPdfViewerTitle("Repayment Schedule");
+      setPdfViewerModal(true);
+      return;
+    }
+    setPayRepayLoadingId(paymentId);
+    try {
+      const d = await gql(Q_ATTACHMENTS, { ref_table: "account_t", ref_id: accountId });
+      const list: AttachRow[] = d.common_attachment_t ?? [];
+      const repayTypeId = allLov.find(l => l.field_name === "Attachment Type" && l.value === "Repayment Schedule")?.lov_id;
+      const found = repayTypeId ? list.find(a => a.attachment_type_id === repayTypeId) : null;
+      if (found) {
+        const info = { attach_path: found.attach_path, attach_bkt: found.attach_bkt };
+        setPayRowRepayMap(prev => ({ ...prev, [accountId]: info }));
+        setPdfViewerKey(found.attach_path);
+        setPdfViewerBucket(found.attach_bkt);
+        setPdfViewerTitle("Repayment Schedule");
+        setPdfViewerModal(true);
+      } else {
+        setPayRowRepayMap(prev => ({ ...prev, [accountId]: "none" }));
+        toast("No repayment schedule uploaded for this account", "warning");
+      }
+    } catch { toast("Failed to load repayment schedule", "error"); }
+    finally { setPayRepayLoadingId(null); }
+  }
+
   async function handlePayFileSelect(file: File | null) {
     setPayFile(file);
-    setPayFileDupWarning(false);
-    if (!file) return;
-    setPayFileChecking(true);
-    try {
-      const fd = new FormData();
-      fd.append("file", file);
-      const res = await fetch("/api/client/check-attachment-hash", { method: "POST", body: fd });
-      const data = JSON.parse(await decrypt(await res.text())) as HashCheckResult;
-      if (data.status === false) setPayFileDupWarning(true);
-    } catch { /* non-blocking */ } finally {
-      setPayFileChecking(false);
-    }
+    if (!file) { setPayFileCheck(null); return; }
+    setPayFileCheck('checking');
+    checkDupHashReq(file, true).then(r => setPayFileCheck(r));
   }
 
   async function savePayment() {
@@ -1623,8 +1647,8 @@ export default function RequirementsPage() {
       toast("Payment proof is mandatory for EFT/Cheque payments", "warning");
       return;
     }
-    if (payFileDupWarning) {
-      toast("This file is already uploaded for another account. Please select a different file.", "warning");
+    if (payFileCheck !== null && payFileCheck !== 'checking' && !payFileCheck.ok) {
+      toast(payFileCheck.err ?? "Duplicate file — please select a different file", "warning");
       return;
     }
     setSavingPayment(true);
@@ -1678,6 +1702,7 @@ export default function RequirementsPage() {
             fd.append("ref_table", "account_t");
             fd.append("ref_id", String(loanAccountId));
             fd.append("attachment_type", "Repayment Schedule");
+            if (typeof payFileCheck === 'object' && payFileCheck?.hash) fd.append("doc_hash", payFileCheck.hash);
             const r = await attachPost(fd);
             if (!r.ok) { toast(r.error || "Repayment schedule upload failed", "warning"); return; }
           } catch (e: any) { toast(e.message || "Repayment schedule upload failed", "warning"); return; }
@@ -2570,7 +2595,14 @@ export default function RequirementsPage() {
         savedAccountId = insRes.insert_fins_account_t.returning[0].account_id;
         toast("Account saved", "success");
       }
-      if (bankAccRepayFile && panelMode !== "CC") {
+      const isLoanAccType = allLov.find(l => l.lov_id === bankAccTypeId)?.addl_value1 === "Loan";
+      if (bankAccRepayFile && isLoanAccType) {
+        // Belt-and-suspenders: block if dup detected (button is already disabled, but guard the save too)
+        if (bankAccRepayCheck !== null && bankAccRepayCheck !== 'checking' && !bankAccRepayCheck.ok) {
+          toast("Resolve the duplicate file warning before saving", "warning");
+          setSavingBankAcc(false);
+          return;
+        }
         try {
           const fd = new FormData();
           fd.append("file", bankAccRepayFile);
@@ -2578,6 +2610,7 @@ export default function RequirementsPage() {
           fd.append("ref_table", "account_t");
           fd.append("attachment_type", "Repayment Schedule");
           fd.append("bucket", "master-docs");
+          if (typeof bankAccRepayCheck === 'object' && bankAccRepayCheck?.hash) fd.append("doc_hash", bankAccRepayCheck.hash);
           const upRes = await attachPost(fd);
           if (!upRes.ok) { toast(upRes.error || "Repayment schedule upload failed", "warning"); return; }
         } catch (e: any) { toast(e.message || "Repayment schedule upload failed", "warning"); return; }
@@ -3585,7 +3618,18 @@ export default function RequirementsPage() {
                             const ml = (p.lov_t?.value ?? "").toLowerCase();
                             const isLoanRow = ml.includes("loan") || ml.includes("emi") || ml.includes("mortgage");
                             return isLoanRow ? (
-                              <span className="text-xs text-gray-400 italic">View only</span>
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs text-gray-400 italic">View only</span>
+                                {p.fins_account_t?.account_id != null && (
+                                  <button
+                                    onClick={() => viewPayRowSchedule(p.payment_id, p.fins_account_t!.account_id!)}
+                                    disabled={payRepayLoadingId === p.payment_id}
+                                    className="text-xs text-indigo-500 hover:text-indigo-700 font-medium disabled:opacity-50"
+                                  >
+                                    {payRepayLoadingId === p.payment_id ? "Loading…" : "📄 Schedule"}
+                                  </button>
+                                )}
+                              </div>
                             ) : (
                               <button onClick={() => openEditPayment(p)} className="text-indigo-600 hover:text-indigo-800 font-medium">Edit</button>
                             );
@@ -3619,9 +3663,12 @@ export default function RequirementsPage() {
                         {isLoan ? "Repayment Schedule" : "Payment Proof"}
                       </p>
                       <label className={`cursor-pointer inline-flex items-center gap-1 text-xs font-semibold px-3 py-2.5 rounded-xl transition-colors whitespace-nowrap w-full justify-center ${payModeId ? "bg-indigo-700 hover:bg-indigo-800 text-white" : "bg-gray-100 text-gray-300 cursor-not-allowed pointer-events-none"}`}>
-                        {payFileChecking ? "Checking…" : payFile ? `📎 ${payFile.name.slice(0, 20)}…` : "Select File"}
+                        {payFileCheck === 'checking' ? "Checking…" : payFile ? `📎 ${payFile.name.slice(0, 20)}…` : "Select File"}
                         <input type="file" className="hidden" accept=".pdf" disabled={!payModeId} onChange={e => handlePayFileSelect(e.target.files?.[0] ?? null)} />
                       </label>
+                      {typeof payFileCheck === 'object' && payFileCheck !== null && !payFileCheck.ok && (
+                        <p className="text-xs text-red-600 mt-1">{payFileCheck.err}</p>
+                      )}
                       {isLoan && payExistingRepayFile && !payFile && (
                         <div className="mt-1 flex items-center gap-1 text-xs text-green-700">
                           <span>✓ Existing:</span>
@@ -3637,17 +3684,6 @@ export default function RequirementsPage() {
                       )}
                     </div>
                   </div>
-
-                  {/* Duplicate file warning */}
-                  {payFileDupWarning && (
-                    <div className="p-3 bg-red-50 border border-red-300 rounded-lg flex items-start gap-3">
-                      <span className="text-red-600 mt-0.5 shrink-0">⚠️</span>
-                      <div className="flex-1 text-sm text-red-800">
-                        <span className="font-semibold">Duplicate file detected.</span> This file is already uploaded for another account. Please select a different file.
-                      </div>
-                      <button onClick={() => { setPayFile(null); setPayFileDupWarning(false); }} className="shrink-0 text-red-400 hover:text-red-600 text-lg leading-none">×</button>
-                    </div>
-                  )}
 
                   {/* Bank fields — only for non-cash */}
                   {showBank && (
@@ -3705,8 +3741,8 @@ export default function RequirementsPage() {
           <div className="flex gap-3 pt-1">
             <button onClick={resetPayForm} className="py-2 px-4 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50">Clear</button>
             <button onClick={() => { setPaymentsModal(false); resetPayForm(); }} className="flex-1 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50">Close</button>
-            <button onClick={savePayment} disabled={savingPayment || payFileChecking || payFileDupWarning} className="flex-1 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 disabled:opacity-50">
-              {savingPayment ? "Saving..." : payFileChecking ? "Checking…" : payEditId ? "Update Payment" : "Save Payment"}
+            <button onClick={savePayment} disabled={savingPayment || payFileCheck === 'checking' || (typeof payFileCheck === 'object' && payFileCheck !== null && !payFileCheck.ok)} className="flex-1 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 disabled:opacity-50">
+              {savingPayment ? "Saving..." : payFileCheck === 'checking' ? "Checking…" : payEditId ? "Update Payment" : "Save Payment"}
             </button>
           </div>
         </div>
@@ -3720,6 +3756,7 @@ export default function RequirementsPage() {
           const showVehicleNo = ["CV Loan", "Fastag", "Fuel"].some(t => typeLabel.toLowerCase().includes(t.toLowerCase()));
           const showOdCc = ["OD", "CC"].some(t => typeLabel.includes(t));
           const showStmtSub = ["Savings", "Current", "CC", "OD"].some(t => typeLabel.includes(t));
+          const showRepay = allLov.find(l => l.lov_id === bankAccTypeId)?.addl_value1 === "Loan";
           const bankInsOptions = (panelMode === "A" ? finInsts.filter(i => i.lov_t?.value === "Bank") : finInsts).map(i => ({ label: i.ins_name, value: i.ins_id }));
           const accAddl1Filter = ACCOUNT_TYPE_ADDL1_MAP[panelMode];
           const accTypeLabelFilter = panelMode === "CC" ? ACCOUNT_TYPE_LABELS["CC"] : null;
@@ -3783,7 +3820,7 @@ export default function RequirementsPage() {
               {showStmtSub && (
                 <FInput label="Statement Email Subject" value={bankAccStmtSub} onChange={setBankAccStmtSub} placeholder="Email subject for bank statements" />
               )}
-              {panelMode !== "CC" && (
+              {showRepay && (
               <div>
                   <p className="text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1">Repayment Schedule</p>
                   <label className="cursor-pointer inline-flex items-center gap-2 text-xs font-semibold px-3 py-2 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white transition-colors">
