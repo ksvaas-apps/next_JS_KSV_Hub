@@ -3934,14 +3934,14 @@ export default function ClientManagementPage() {
                         <FInput
                           value={kpForm.pan}
                           onChange={v => { setKpForm(f => ({ ...f, pan: v.toUpperCase() })); setKpMasterLookup(null); setKpLookupSearched(false); setKpLookupErr(null); setKpAlreadyLinked(false); }}
-                          onBlur={e => { if (e.relatedTarget instanceof HTMLButtonElement) return; if (kpForm.pan.trim() || kpForm.aadhar.trim()) lookupKpMaster(kpForm.pan, kpForm.aadhar); }}
+                          onBlur={e => { if (e?.relatedTarget instanceof HTMLButtonElement) return; if (kpForm.pan.trim() || kpForm.aadhar.trim()) lookupKpMaster(kpForm.pan, kpForm.aadhar); }}
                           placeholder="ABCDE1234F" />
                       </FField>
                       <FField label="Aadhaar No">
                         <FInput
                           value={kpForm.aadhar}
                           onChange={v => { setKpForm(f => ({ ...f, aadhar: v })); setKpMasterLookup(null); setKpLookupSearched(false); setKpLookupErr(null); setKpAlreadyLinked(false); }}
-                          onBlur={e => { if (e.relatedTarget instanceof HTMLButtonElement) return; if (kpForm.pan.trim() || kpForm.aadhar.trim()) lookupKpMaster(kpForm.pan, kpForm.aadhar); }}
+                          onBlur={e => { if (e?.relatedTarget instanceof HTMLButtonElement) return; if (kpForm.pan.trim() || kpForm.aadhar.trim()) lookupKpMaster(kpForm.pan, kpForm.aadhar); }}
                           placeholder="12-digit Aadhaar" />
                       </FField>
                     </div>
