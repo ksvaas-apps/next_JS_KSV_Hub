@@ -99,7 +99,7 @@ const QUERY_FETCH_INV_GROUP_STATE = `
 const QUERY_FETCH_BROWSE_GROUP_STATES = `
   query fetch_browse_group_states($where: inv_processing_inv_group_t_bool_exp = {}) {
     inv_processing_inv_group_t(where: $where, order_by: { id: desc }) {
-      gstn_reg_id period bill_type state expected_docs actual_docs
+      id gstn_reg_id period bill_type state expected_docs actual_docs full_doc_up
     }
   }
 `;
@@ -226,6 +226,7 @@ interface UploadRow {
   inv_split_count: number | null;
   cancelled_bill_flag: boolean;
   full_doc_up: boolean;
+  group_id: number | null;
   group_state: string | null;
   group_expected_docs: number | null;
   group_actual_docs: number | null;
@@ -426,6 +427,11 @@ function GstInvoicePage() {
 
   // Right panel tab
   const [rightTab, setRightTab] = useState<"queue" | "browse">("queue");
+
+  // ── Browse: inline count edit ─────────────────────────────────────
+  const [browseEditCountKey, setBrowseEditCountKey] = useState<string | null>(null);
+  const [browseEditCountVal, setBrowseEditCountVal] = useState("");
+  const [browseEditCountSaving, setBrowseEditCountSaving] = useState(false);
 
   // Toast
   const { toasts, showToast } = useToast();
@@ -1297,16 +1303,18 @@ function GstInvoicePage() {
         inv_split_count: r.inv_split_count ?? null,
         cancelled_bill_flag: r.cancelled_bill_flag ?? false,
         full_doc_up: r.full_doc_up ?? false,
+        group_id: null,
         group_state: null,
         group_expected_docs: null,
         group_actual_docs: null,
       }));
 
-      // Fetch inv_group_t state for full-doc rows (informational — non-blocking)
-      const fullDocRows = rows.filter((r) => r.full_doc_up && r.gstn_reg_id != null);
-      if (fullDocRows.length > 0) {
+      // Fetch inv_group_t state for all rows that have a gstn_reg_id
+      // Use inv_group_t as the source of truth for full_doc_up and group state
+      const rowsWithGstn = rows.filter((r) => r.gstn_reg_id != null);
+      if (rowsWithGstn.length > 0) {
         try {
-          const orClauses = fullDocRows.map((r) => ({
+          const orClauses = rowsWithGstn.map((r) => ({
             gstn_reg_id: { _eq: r.gstn_reg_id },
             period:      { _eq: r.period },
             bill_type:   { _eq: r.gst_bill },
@@ -1314,16 +1322,22 @@ function GstInvoicePage() {
           const grpData = await gql(QUERY_FETCH_BROWSE_GROUP_STATES, { where: { _or: orClauses } });
           const grpRows: any[] = grpData?.inv_processing_inv_group_t ?? [];
           // Build lookup (latest record per key wins — already ordered desc)
-          const grpMap = new Map<string, { state: string | null; expected_docs: number | null; actual_docs: number | null }>();
+          const grpMap = new Map<string, { id: number | null; state: string | null; expected_docs: number | null; actual_docs: number | null; full_doc_up: boolean }>();
           for (const g of grpRows) {
             const key = `${g.gstn_reg_id}|${g.period}|${g.bill_type}`;
-            if (!grpMap.has(key)) grpMap.set(key, { state: g.state ?? null, expected_docs: g.expected_docs ?? null, actual_docs: g.actual_docs ?? null });
+            if (!grpMap.has(key)) grpMap.set(key, { id: g.id ?? null, state: g.state ?? null, expected_docs: g.expected_docs ?? null, actual_docs: g.actual_docs ?? null, full_doc_up: g.full_doc_up ?? false });
           }
           for (const row of rows) {
-            if (row.full_doc_up && row.gstn_reg_id != null) {
+            if (row.gstn_reg_id != null) {
               const key = `${row.gstn_reg_id}|${row.period}|${row.gst_bill}`;
               const grp = grpMap.get(key);
-              if (grp) { row.group_state = grp.state; row.group_expected_docs = grp.expected_docs; row.group_actual_docs = grp.actual_docs; }
+              if (grp) {
+                row.group_id = grp.id;
+                row.full_doc_up = grp.full_doc_up;
+                row.group_state = grp.state;
+                row.group_expected_docs = grp.expected_docs;
+                row.group_actual_docs = grp.actual_docs;
+              }
             }
           }
         } catch { /* non-critical — group state is informational */ }
@@ -2210,16 +2224,67 @@ function GstInvoicePage() {
                       <td className="px-3 py-2">
                         {row.full_doc_up
                           ? row.group_state === 'count_not_match'
-                            ? (
-                              <div className="flex flex-col gap-0.5">
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-100 text-amber-700 text-[9px] font-semibold border border-amber-200">Count Mismatch</span>
-                                {(row.group_expected_docs != null || row.group_actual_docs != null) && (
-                                  <span className="text-[9px] text-slate-400">
-                                    Exp: {row.group_expected_docs ?? '?'} / Act: {row.group_actual_docs ?? '?'}
-                                  </span>
-                                )}
-                              </div>
-                            )
+                            ? (() => {
+                                const rowKey = `${row.client_id}|${row.period}|${row.gst_bill}`;
+                                const isEditing = browseEditCountKey === rowKey;
+                                return (
+                                  <div className="flex flex-col gap-1">
+                                    <div className="flex items-center gap-1 flex-wrap">
+                                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-100 text-amber-700 text-[9px] font-semibold border border-amber-200">Count Mismatch</span>
+                                      {!isEditing && (
+                                        <button
+                                          onClick={(e) => { e.stopPropagation(); setBrowseEditCountKey(rowKey); setBrowseEditCountVal(String(row.group_expected_docs ?? '')); }}
+                                          className="text-[9px] text-indigo-600 hover:underline font-semibold"
+                                        >Edit</button>
+                                      )}
+                                    </div>
+                                    {(row.group_expected_docs != null || row.group_actual_docs != null) && !isEditing && (
+                                      <span className="text-[9px] text-slate-400">
+                                        Exp: {row.group_expected_docs ?? '?'} / Act: {row.group_actual_docs ?? '?'}
+                                      </span>
+                                    )}
+                                    {isEditing && (
+                                      <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                                        <input
+                                          type="number"
+                                          min={1}
+                                          value={browseEditCountVal}
+                                          onChange={(e) => setBrowseEditCountVal(e.target.value)}
+                                          className="w-14 border border-slate-300 rounded px-1 py-0.5 text-[10px] text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-400"
+                                          autoFocus
+                                        />
+                                        <button
+                                          disabled={browseEditCountSaving || !browseEditCountVal}
+                                          onClick={async (e) => {
+                                            e.stopPropagation();
+                                            if (!row.group_id) return;
+                                            setBrowseEditCountSaving(true);
+                                            try {
+                                              await gql(MUTATION_UPDATE_INV_GROUP_COUNT, { id: row.group_id, expected_docs: Number(browseEditCountVal) });
+                                              setSearchResults(prev => prev.map(r =>
+                                                `${r.client_id}|${r.period}|${r.gst_bill}` === rowKey
+                                                  ? { ...r, group_expected_docs: Number(browseEditCountVal) }
+                                                  : r
+                                              ));
+                                              setBrowseEditCountKey(null);
+                                              showToast("success", "Expected count updated");
+                                            } catch (err: any) {
+                                              showToast("error", err.message || "Update failed");
+                                            } finally {
+                                              setBrowseEditCountSaving(false);
+                                            }
+                                          }}
+                                          className="text-[9px] px-1.5 py-0.5 bg-indigo-600 text-white rounded font-semibold disabled:opacity-50"
+                                        >{browseEditCountSaving ? '…' : 'Save'}</button>
+                                        <button
+                                          onClick={(e) => { e.stopPropagation(); setBrowseEditCountKey(null); }}
+                                          className="text-[9px] text-slate-500 hover:underline"
+                                        >Cancel</button>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()
                             : row.group_state === 'verified'
                             ? <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-700 text-[9px] font-semibold border border-emerald-200">Verified</span>
                             : row.group_state
