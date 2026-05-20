@@ -111,7 +111,7 @@ const QUERY_FETCH_UPLOADS = `
       distinct_on: [client_id, period, gst_bill]
       order_by: [{ client_id: asc }, { period: desc }, { gst_bill: asc }]
     ) {
-      client_id period gst_bill processed gstn_reg_id inv_split_count cancelled_bill_flag full_doc_up
+      client_id period gst_bill processed gstn_reg_id inv_split_count cancelled_bill_flag
       client_t { trade_name }
     }
   }
@@ -1305,7 +1305,7 @@ function GstInvoicePage() {
         processed: r.processed ?? false,
         inv_split_count: r.inv_split_count ?? null,
         cancelled_bill_flag: r.cancelled_bill_flag ?? false,
-        full_doc_up: r.full_doc_up ?? false,
+        full_doc_up: false,  // sourced exclusively from inv_group_t below
         group_id: null,
         group_state: null,
         group_expected_docs: null,

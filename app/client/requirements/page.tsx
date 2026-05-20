@@ -433,11 +433,11 @@ const Q_ATTACHMENTS_FOR_REFS = `
 `;
 
 const Q_OTHER_DOC_BY_CLIENT = `
-  query other_doc_by_client($client_id: Int!, $type_label: String!) {
+  query other_doc_by_client($client_id: Int!, $doc_type_id: Int!) {
     party_other_document_t(
       where: {
         client_id: { _eq: $client_id },
-        lov_t: { value: { _ilike: $type_label } },
+        doc_type_id: { _eq: $doc_type_id },
         active_flag: { _eq: true }
       }
     ) { od_id }
@@ -445,9 +445,9 @@ const Q_OTHER_DOC_BY_CLIENT = `
 `;
 
 const Q_DIRECT_DOCS_FULL = `
-  query direct_docs_full($client_id: Int!, $type_label: String!) {
+  query direct_docs_full($client_id: Int!, $doc_type_id: Int!) {
     party_other_document_t(
-      where: { client_id: { _eq: $client_id }, lov_t: { value: { _ilike: $type_label } }, active_flag: { _eq: true } }
+      where: { client_id: { _eq: $client_id }, doc_type_id: { _eq: $doc_type_id }, active_flag: { _eq: true } }
       order_by: [{ od_id: desc }]
     ) { od_id doc_name }
   }
@@ -456,7 +456,7 @@ const Q_DIRECT_DOCS_FULL = `
 const Q_DIRECT_DOC_ATTACHMENTS = `
   query direct_doc_attachments($ref_ids: [Int!]!) {
     common_attachment_t(
-      where: { ref_table: { _eq: "party_other_document_t" }, ref_id: { _in: $ref_ids }, removed_flag: { _eq: false } }
+      where: { ref_table: { _eq: "other_document_t" }, ref_id: { _in: $ref_ids }, removed_flag: { _eq: false } }
       order_by: [{ attachment_id: desc }]
     ) { attachment_id attachment_type_id attach_path attach_url ref_id ref_table attach_bkt processed }
   }
@@ -637,7 +637,7 @@ const INVEST_MODE_MAP: Record<string, string> = {
 
 // Asset type LOV ids used for filtering
 const ASSET_TYPE_LABELS: Record<string, string[]> = {
-  C: ["Vehicle", "Commercial Vehicle"],
+  C: ["Commercial Vehicle"],
   M: ["Machine"],
   OA: ["Other Asset"],
 };
@@ -932,6 +932,7 @@ export default function RequirementsPage() {
   const [directUploadModal, setDirectUploadModal] = useState(false);
   const [directDocType, setDirectDocType] = useState("");
   const [directFile, setDirectFile] = useState<File | null>(null);
+  const [directFileKey, setDirectFileKey] = useState(0);
   const [directDocName, setDirectDocName] = useState("");
   const [directDocTypeId, setDirectDocTypeId] = useState<number | null>(null);
   const [uploadingDirect, setUploadingDirect] = useState(false);
@@ -1248,9 +1249,11 @@ export default function RequirementsPage() {
       const r = await gql(Q_STOCK_RECORD_COUNT, { clientId });
       return r.party_stock_t_aggregate?.aggregate?.count ?? 0;
     } else {
-      // Use ILIKE value matching (same as loadDirectDocs) to handle records saved with any LOV id variant
-      const typeLabel = docLabel.toLowerCase().includes("partner") ? "%Partnership%" : "%Other%";
-      const r = await gql(Q_OTHER_DOC_BY_CLIENT, { client_id: clientId, type_label: typeLabel });
+      // Look up the matching Attachment Type LOV by value
+      // "Other Document (Pdf)" requirement maps to Attachment Type "Other"
+      const attachTypeName = docLabel === "Other Document (Pdf)" ? "Other" : docLabel;
+      const attachLov = allLov.find(l => l.field_name === "Attachment Type" && l.value === attachTypeName);
+      const r = await gql(Q_OTHER_DOC_BY_CLIENT, { client_id: clientId, doc_type_id: attachLov?.lov_id ?? 0 });
       return (r.party_other_document_t ?? []).length;
     }
   }
@@ -1345,18 +1348,24 @@ export default function RequirementsPage() {
         setDirectDocType("Partnership Deed");
         setPanelMode("Part");
         setActivePanel("direct-upload");
-        loadDirectDocs("%Partnership%");
+        const partLov = allLov.find(l => l.field_name === "Attachment Type" && l.value === "Partnership Deed");
+        setDirectDocTypeId(partLov?.lov_id ?? null);
+        loadDirectDocs(partLov?.lov_id ?? 0);
       } else if (docLabel === "Other Document (Pdf)") {
         setDirectDocType("Other Document");
         setPanelMode("Other");
         setActivePanel("direct-upload");
-        loadDirectDocs("%Other%");
+        const otherLov = allLov.find(l => l.field_name === "Attachment Type" && l.value === "Other");
+        setDirectDocTypeId(otherLov?.lov_id ?? null);
+        loadDirectDocs(otherLov?.lov_id ?? 0);
       } else {
         // Fallback for any other direct-upload document type (e.g. Form-16)
         setDirectDocType(docLabel);
         setPanelMode("Other");
         setActivePanel("direct-upload");
-        loadDirectDocs(`%${docLabel}%`);
+        const fallbackLov = allLov.find(l => l.field_name === "Attachment Type" && l.value === docLabel);
+        setDirectDocTypeId(fallbackLov?.lov_id ?? null);
+        loadDirectDocs(fallbackLov?.lov_id ?? 0);
       }
     } catch (e: any) {
       toast(e.message || "Failed to load data", "error");
@@ -1967,7 +1976,7 @@ export default function RequirementsPage() {
     const firstTypeId = panelMode === "OA"
       ? null  // multiple types available for Other Assets — let user choose
       : modeTypeLabels.length
-        ? allLov.find(l => l.field_name === "Asset Type" && modeTypeLabels.some(tl => l.value.toLowerCase().includes(tl.toLowerCase())))?.lov_id ?? null
+        ? allLov.find(l => l.field_name === "Asset Type" && modeTypeLabels.some(tl => l.value === tl))?.lov_id ?? null
         : null;
     setAssetTypeId(firstTypeId);
     setAssetPurchaseDate(""); setAssetSoldDate("");
@@ -2230,9 +2239,10 @@ export default function RequirementsPage() {
 
       const ext = directFile.name.split(".").pop() ?? "pdf";
       const bucket = "master-docs";
-      const docTypeLov = allLov.find(l => l.field_name === "Attachment Type" && l.value.toLowerCase().includes(panelMode === "Part" ? "partner" : "other"));
-      const docTypeId = docTypeLov?.lov_id ?? null;
-      const cleanTypeDirect = (docTypeLov?.value ?? (panelMode === "Part" ? "Partnership Deed" : "Other")).replace(/\s+/g, '');
+      // Use the Attachment Type LOV id set by openPanel — no hardcoded string matching
+      const docTypeLov = allLov.find(l => l.field_name === "Attachment Type" && l.lov_id === directDocTypeId);
+      const docTypeId = directDocTypeId;
+      const cleanTypeDirect = (docTypeLov?.value ?? "Other").replace(/\s+/g, '');
       const _dnow = new Date();
       const _dpad = (n: number) => String(n).padStart(2, '0');
       const _dts = `${_dnow.getFullYear()}${_dpad(_dnow.getMonth()+1)}${_dpad(_dnow.getDate())}_${_dpad(_dnow.getHours())}${_dpad(_dnow.getMinutes())}${_dpad(_dnow.getSeconds())}`;
@@ -2264,7 +2274,7 @@ export default function RequirementsPage() {
           attachment_type_id: docTypeId,
           attach_path: filePath,
           attach_url: uploadJ.url,
-          ref_table: "party_other_document_t",
+          ref_table: "other_document_t",
           ref_id: odId,
           attach_bkt: bucket,
           removed_flag: false,
@@ -2276,9 +2286,10 @@ export default function RequirementsPage() {
       toast("Document uploaded successfully", "success");
       setDirectFile(null);
       setDirectFileCheck(null);
+      setDirectFileKey(k => k + 1);
       setDirectDocName("");
       setDirectUploadModal(false);
-      loadDirectDocs(panelMode === "Part" ? "%Partnership%" : `%${directDocType}%`);
+      loadDirectDocs(directDocTypeId ?? 0);
     } catch (e: any) {
       toast(e.message || "Upload failed", "error");
     } finally {
@@ -2286,11 +2297,11 @@ export default function RequirementsPage() {
     }
   }
 
-  async function loadDirectDocs(typeLabel: string) {
+  async function loadDirectDocs(docTypeId: number) {
     if (!selectedClient) return;
     setLoadingDirectDocs(true);
     try {
-      const docsRes = await gql(Q_DIRECT_DOCS_FULL, { client_id: selectedClient, type_label: typeLabel });
+      const docsRes = await gql(Q_DIRECT_DOCS_FULL, { client_id: selectedClient, doc_type_id: docTypeId });
       const docs: { od_id: number; doc_name: string | null }[] = docsRes.party_other_document_t ?? [];
       if (docs.length === 0) { setDirectDocs([]); return; }
       const odIds = docs.map(d => d.od_id);
@@ -2363,11 +2374,12 @@ export default function RequirementsPage() {
       const selectedClientRow = clients.find(c => c.client_id === selectedClient);
       const orgType = selectedClientRow?.lov_t?.value?.toLowerCase() ?? "";
       if (!orgType.includes("partner")) return []; // not a partnership firm — skip
-      const odRes = await gql(Q_OTHER_DOC_BY_CLIENT, { client_id: selectedClient, type_label: "%Partnership%" });
+      const partDeedLovId = allLov.find(l => l.field_name === "Attachment Type" && l.value === "Partnership Deed")?.lov_id ?? 0;
+      const odRes = await gql(Q_OTHER_DOC_BY_CLIENT, { client_id: selectedClient, doc_type_id: partDeedLovId });
       const exists = (odRes.party_other_document_t ?? []).length > 0;
       return exists
         ? []
-        : [{ ref_table: "party_other_document_t", ref_id: selectedClient, record_name: "Partnership Deed", missing_type: MANDATORY_ATTACH_TYPE.direct_part }];
+        : [{ ref_table: "other_document_t", ref_id: selectedClient, record_name: "Partnership Deed", missing_type: MANDATORY_ATTACH_TYPE.direct_part }];
     } else {
       return [];
     }
@@ -2470,7 +2482,7 @@ export default function RequirementsPage() {
           client_id: selectedClient,
           ref_table: item.ref_table,
           ref_id: item.ref_id,
-          doc_typ_id: allLov.find(l => l.field_name === "Attachment Type" && l.value.toLowerCase().includes(item.missing_type.toLowerCase()))?.lov_id ?? null,
+          doc_typ_id: allLov.find(l => l.field_name === "Attachment Type" && l.value === item.missing_type)?.lov_id ?? null,
           reason_id: missingDocReasonId,
           active_flag: true,
           created_by: userId,
@@ -3021,7 +3033,7 @@ export default function RequirementsPage() {
                       // Auto-select first mode-relevant investment type
                       const modeLabels = INVEST_TYPE_LABELS[panelMode] ?? [];
                       const firstTypeId = modeLabels.length
-                        ? allLov.find(l => l.field_name === "Investment Type" && modeLabels.some(tl => l.value.toLowerCase().includes(tl.toLowerCase())))?.lov_id ?? null
+                        ? allLov.find(l => l.field_name === "Investment Type" && modeLabels.some(tl => l.value === tl))?.lov_id ?? null
                         : null;
                       setInvestTypeId(firstTypeId);
                       setInvestModal(true);
@@ -3122,6 +3134,7 @@ export default function RequirementsPage() {
                   <div className="flex-1">
                     <label className="text-xs font-semibold text-gray-600 uppercase tracking-wide block mb-1">File</label>
                     <input
+                      key={directFileKey}
                       type="file" accept=".pdf"
                       onChange={e => { const f = e.target.files?.[0] ?? null; setDirectFile(f); if (!f) { setDirectFileCheck(null); return; } setDirectFileCheck('checking'); checkDupHashReq(f, true).then(r => setDirectFileCheck(r)); }}
                       className="border border-gray-200 rounded-lg px-3 py-2 text-sm w-full text-gray-700 file:mr-3 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
@@ -3345,9 +3358,9 @@ export default function RequirementsPage() {
                 ) : (() => {
                   const modeLabels = ASSET_TYPE_LABELS[panelMode] ?? [];
                   const filteredOpts = panelMode === "OA"
-                    ? assetTypeOptions.filter(o => !ASSET_TYPE_LABELS["C"].some(tl => o.label.toLowerCase().includes(tl.toLowerCase())))
+                    ? assetTypeOptions.filter(o => !ASSET_TYPE_LABELS["C"].some(tl => o.label === tl))
                     : modeLabels.length
-                      ? assetTypeOptions.filter(o => modeLabels.some(tl => o.label.toLowerCase().includes(tl.toLowerCase())))
+                      ? assetTypeOptions.filter(o => modeLabels.some(tl => o.label === tl))
                       : assetTypeOptions;
                   return (
                     <FSelect label="Asset Type" value={assetTypeId} options={filteredOpts.length ? filteredOpts : assetTypeOptions} onChange={v => setAssetTypeId(v as number | null)} required />
@@ -3388,7 +3401,7 @@ export default function RequirementsPage() {
           {(() => {
             const modeInvestLabels = INVEST_TYPE_LABELS[panelMode] ?? [];
             const filteredInvestOpts = modeInvestLabels.length
-              ? investTypeOptions.filter(o => modeInvestLabels.some(tl => o.label.toLowerCase().includes(tl.toLowerCase())))
+              ? investTypeOptions.filter(o => modeInvestLabels.some(tl => o.label === tl))
               : investTypeOptions;
             return (
               <FSelect label="Investment Type" value={investTypeId} options={filteredInvestOpts.length ? filteredInvestOpts : investTypeOptions} onChange={v => setInvestTypeId(v as number | null)} required />
