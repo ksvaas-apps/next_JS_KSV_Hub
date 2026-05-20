@@ -118,21 +118,6 @@ function Spinner({ text = "Loading..." }: { text?: string }) {
   );
 }
 
-function EmptyState({ message }: { message: string }) {
-  return <p className="text-xs text-slate-400 text-center py-8">{message}</p>;
-}
-
-function Badge({ color, text }: { color: "emerald" | "red" | "indigo" | "slate" | "amber"; text: string }) {
-  const cls: Record<string, string> = {
-    emerald: "bg-emerald-50 text-emerald-700",
-    red: "bg-red-50 text-red-600",
-    indigo: "bg-indigo-50 text-indigo-700",
-    slate: "bg-slate-100 text-slate-500",
-    amber: "bg-amber-50 text-amber-700",
-  };
-  return <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-semibold ${cls[color]}`}>{text}</span>;
-}
-
 function Dialog({
   children,
   onClose,
