@@ -391,6 +391,11 @@ export default function ClientManagementPage() {
   const [addrPropertyTaxCheck,     setAddrPropertyTaxCheck]     = useState<FileCheckState>(null);
   const [addrRentalAgreementCheck, setAddrRentalAgreementCheck] = useState<FileCheckState>(null);
   const [addrLandlordAadharCheck,  setAddrLandlordAadharCheck]  = useState<FileCheckState>(null);
+  // Existing attachments shown in edit mode
+  const [addrExistingEbBill,          setAddrExistingEbBill]          = useState<AddrAttachment | null>(null);
+  const [addrExistingPropertyTax,     setAddrExistingPropertyTax]     = useState<AddrAttachment | null>(null);
+  const [addrExistingRentalAgreement, setAddrExistingRentalAgreement] = useState<AddrAttachment | null>(null);
+  const [addrExistingLandlordAadhar,  setAddrExistingLandlordAadhar]  = useState<AddrAttachment | null>(null);
 
   // Notices
   const [notices, setNotices]         = useState<Notice[]>([]);
@@ -1901,6 +1906,8 @@ export default function ClientManagementPage() {
     setAddrRentalAgreementFile(null); setAddrLandlordAadharFile(null);
     setAddrEbBillCheck(null); setAddrPropertyTaxCheck(null);
     setAddrRentalAgreementCheck(null); setAddrLandlordAadharCheck(null);
+    setAddrExistingEbBill(null); setAddrExistingPropertyTax(null);
+    setAddrExistingRentalAgreement(null); setAddrExistingLandlordAadhar(null);
     setAddrWasRental(false);
     setAddressSaveErr(null); setAddressDialog(true);
   };
@@ -1933,6 +1940,16 @@ export default function ClientManagementPage() {
     setAddrRentalAgreementFile(null); setAddrLandlordAadharFile(null);
     setAddrEbBillCheck(null); setAddrPropertyTaxCheck(null);
     setAddrRentalAgreementCheck(null); setAddrLandlordAadharCheck(null);
+    // Populate existing attachments by detecting type from path (handles both "EB Bill.pdf" and "EBBill_20240101.pdf" formats)
+    const _atts = a.attachments ?? [];
+    const _findAtt = (prefix: string) => _atts.find(x => {
+      const name = (x.attach_path?.split('/').pop() ?? '').toLowerCase().replace(/\s+/g, '');
+      return name.startsWith(prefix);
+    }) ?? null;
+    setAddrExistingEbBill(_findAtt('ebbill'));
+    setAddrExistingPropertyTax(_findAtt('propertytax'));
+    setAddrExistingLandlordAadhar(_findAtt('landlordaadhar'));
+    setAddrExistingRentalAgreement(_findAtt('rentalagreement'));
     setAddressSaveErr(null); setAddressDialog(true);
   };
   const handleAddressSave = async () => {
@@ -3497,9 +3514,10 @@ export default function ClientManagementPage() {
                 hint="Latest electricity bill"
                 file={addrEbBillFile}
                 checkState={addrEbBillCheck}
+                existingAtt={addrExistingEbBill}
                 onChange={async f => {
                   setAddrEbBillFile(f);
-                  const r = await runFileCheck(f, "location_t", setAddrEbBillCheck);
+                  const r = await runFileCheck(f, "location_t", setAddrEbBillCheck, true);
                   if (r && typeof r === 'object' && !r.ok) setAddressSaveErr(`EB Bill: ${r.err ?? "Duplicate file detected"}`);
                   else setAddressSaveErr(null);
                 }} />
@@ -3508,9 +3526,10 @@ export default function ClientManagementPage() {
                 hint="Property tax receipt"
                 file={addrPropertyTaxFile}
                 checkState={addrPropertyTaxCheck}
+                existingAtt={addrExistingPropertyTax}
                 onChange={async f => {
                   setAddrPropertyTaxFile(f);
-                  const r = await runFileCheck(f, "location_t", setAddrPropertyTaxCheck);
+                  const r = await runFileCheck(f, "location_t", setAddrPropertyTaxCheck, true);
                   if (r && typeof r === 'object' && !r.ok) setAddressSaveErr(`Property Tax: ${r.err ?? "Duplicate file detected"}`);
                   else setAddressSaveErr(null);
                 }} />
@@ -3570,9 +3589,10 @@ export default function ClientManagementPage() {
                     hint="Scanned copy of landlord's Aadhaar"
                     file={addrLandlordAadharFile}
                     checkState={addrLandlordAadharCheck}
+                    existingAtt={addrExistingLandlordAadhar}
                     onChange={async f => {
                       setAddrLandlordAadharFile(f);
-                      const r = await runFileCheck(f, "location_t", setAddrLandlordAadharCheck);
+                      const r = await runFileCheck(f, "location_t", setAddrLandlordAadharCheck, true);
                       if (r && typeof r === 'object' && !r.ok) setAddressSaveErr(`Landlord Aadhaar: ${r.err ?? "Duplicate file detected"}`);
                       else setAddressSaveErr(null);
                     }} />
@@ -3584,9 +3604,10 @@ export default function ClientManagementPage() {
                       hint="Signed rental agreement / lease deed (optional)"
                       file={addrRentalAgreementFile}
                       checkState={addrRentalAgreementCheck}
+                      existingAtt={addrExistingRentalAgreement}
                       onChange={async f => {
                         setAddrRentalAgreementFile(f);
-                        const r = await runFileCheck(f, "location_t", setAddrRentalAgreementCheck);
+                        const r = await runFileCheck(f, "location_t", setAddrRentalAgreementCheck, true);
                         if (r && typeof r === 'object' && !r.ok) setAddressSaveErr(`Rental Agreement: ${r.err ?? "Duplicate file detected"}`);
                         else setAddressSaveErr(null);
                         if (f) setAddressForm(prev => ({ ...prev, active_flag: true }));
@@ -5021,44 +5042,68 @@ function FToggle({ value, onChange }: { value: boolean; onChange: (v: boolean) =
 
 type FileCheckState = { ok: boolean; hash: string | null; err?: string } | 'checking' | null;
 function KpFileInput({
-  label, hint, file, checkState, onChange,
-}: { label: string; hint: string; file: File | null; checkState?: FileCheckState; onChange: (f: File | null) => void }) {
+  label, hint, file, checkState, onChange, existingAtt,
+}: { label: string; hint: string; file: File | null; checkState?: FileCheckState; onChange: (f: File | null) => void; existingAtt?: AddrAttachment | null }) {
   const isChecking = checkState === 'checking';
   const isDup = typeof checkState === 'object' && checkState !== null && !checkState.ok;
+  const showExisting = !!existingAtt && !file;
+  const existingFileName = existingAtt?.attach_path?.split('/').pop() ?? 'Document';
+  const viewUrl = existingAtt
+    ? `/api/files/download?view=1&key=${encodeURIComponent(existingAtt.attach_path)}&bucket=${encodeURIComponent(existingAtt.attach_bkt)}`
+    : null;
+  const borderCls = isDup ? 'border-red-300 bg-red-50' : file ? 'border-indigo-200 bg-indigo-50' : showExisting ? 'border-emerald-200 bg-emerald-50' : 'border-slate-200 bg-slate-50';
+  const iconBg    = isDup ? 'bg-red-100'     : file ? 'bg-indigo-100'  : showExisting ? 'bg-emerald-100' : 'bg-slate-200';
+  const iconColor = isDup ? 'text-red-500'   : file ? 'text-indigo-600': showExisting ? 'text-emerald-600' : 'text-slate-400';
   return (
     <div>
       <p className="text-xs font-bold text-slate-600 uppercase tracking-wide mb-1.5">{label}</p>
-      <div className={`flex items-center gap-3 rounded-xl border px-4 py-3 transition
-        ${isDup ? "border-red-300 bg-red-50" : file ? "border-indigo-200 bg-indigo-50" : "border-slate-200 bg-slate-50"}`}>
-        <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0
-          ${isDup ? "bg-red-100" : file ? "bg-indigo-100" : "bg-slate-200"}`}>
+      <div className={`flex items-center gap-3 rounded-xl border px-4 py-3 transition ${borderCls}`}>
+        <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${iconBg}`}>
           {isChecking ? (
             <span className="w-4 h-4 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin block" />
+          ) : showExisting ? (
+            <svg className={`w-4 h-4 ${iconColor}`} fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
           ) : (
-            <svg className={`w-4 h-4 ${isDup ? "text-red-500" : file ? "text-indigo-600" : "text-slate-400"}`} fill="none" stroke="currentColor" strokeWidth="1.75" viewBox="0 0 24 24">
+            <svg className={`w-4 h-4 ${iconColor}`} fill="none" stroke="currentColor" strokeWidth="1.75" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
             </svg>
           )}
         </div>
         <div className="flex-1 min-w-0">
-          {file ? (
-            <p className={`text-xs font-semibold truncate ${isDup ? "text-red-600" : "text-indigo-700"}`}>{file.name}</p>
+          {showExisting ? (
+            <>
+              <p className="text-xs font-semibold truncate text-emerald-700">{existingFileName}</p>
+              <p className="text-[10px] text-emerald-600 mt-0.5">Uploaded — click Replace to change</p>
+            </>
+          ) : file ? (
+            <>
+              <p className={`text-xs font-semibold truncate ${isDup ? 'text-red-600' : 'text-indigo-700'}`}>{file.name}</p>
+              {isChecking && <p className="text-[10px] text-indigo-500 mt-0.5">Checking for duplicates…</p>}
+              {isDup && <p className="text-[10px] text-red-500 mt-0.5">⚠ {(checkState as any).err ?? 'Duplicate file detected'}</p>}
+              {!isChecking && !isDup && <p className="text-[10px] text-slate-400 mt-0.5">PDF, JPG, PNG – max 10 MB</p>}
+            </>
           ) : (
-            <p className="text-xs text-slate-400">{hint}</p>
+            <>
+              <p className="text-xs text-slate-400">{hint}</p>
+              <p className="text-[10px] text-slate-400 mt-0.5">PDF, JPG, PNG – max 10 MB</p>
+            </>
           )}
-          {isChecking && <p className="text-[10px] text-indigo-500 mt-0.5">Checking for duplicates…</p>}
-          {isDup && <p className="text-[10px] text-red-500 mt-0.5">⚠ {(checkState as any).err ?? "Duplicate file detected"}</p>}
-          {!isChecking && !isDup && <p className="text-[10px] text-slate-400 mt-0.5">PDF, JPG, PNG – max 10 MB</p>}
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          {showExisting && viewUrl && (
+            <a href={viewUrl} target="_blank" rel="noopener noreferrer"
+              className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 transition">View</a>
+          )}
           <label className="cursor-pointer text-xs font-semibold text-indigo-600 hover:text-indigo-800 transition">
-            {file ? "Change" : "Upload"}
+            {file ? 'Change' : showExisting ? 'Replace' : 'Upload'}
             <input type="file" accept=".pdf,image/*" className="hidden"
               onChange={e => onChange(e.target.files?.[0] ?? null)} />
           </label>
           {file && (
             <button onClick={() => onChange(null)} className="text-xs text-red-400 hover:text-red-600 transition">
-              Remove
+              {existingAtt ? 'Undo' : 'Remove'}
             </button>
           )}
         </div>

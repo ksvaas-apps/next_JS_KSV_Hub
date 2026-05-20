@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { useSecureSession as useSession } from "@/app/hooks/useSecureSession";
 import { gql } from "@/app/lib/gql";
 import { formatDateLong as formatDate } from "@/app/lib/utils";
@@ -23,8 +23,8 @@ interface UploadRow {
   creation_date: string;
   account_t: {
     account_number: string;
-    fin_ins_t: { ins_short_name: string } | null;
   } | null;
+  fin_ins_t: { ins_short_name: string } | null;
   client_t: { trade_name: string } | null;
   created_by: number | null;
 }
@@ -59,28 +59,32 @@ const Q_USERS = `query PS_Users {
   }
 }`;
 
-const Q_UPLOADS = `query PS_Uploads($finYear: String, $clientId: Int) {
+// Two variants: with and without client filter to avoid _eq:null on Int column
+const Q_UPLOADS_ALL = `query PS_Uploads_All($finYear: String) {
   file_file_upload_t(
-    where: {
-      fin_year: { _eq: $finYear }
-      client_id: { _eq: $clientId }
-    }
+    where: { fin_year: { _eq: $finYear } }
     order_by: { creation_date: desc }
   ) {
-    doc_id
-    stmt_frm
-    stmt_to
-    fin_year
-    loaded_to_interface
-    interface_processed
-    approved_flag
-    processing_status
-    processing_error
-    creation_date
-    account_t {
-      account_number
-      fin_ins_t { ins_short_name }
-    }
+    doc_id stmt_frm stmt_to fin_year
+    loaded_to_interface interface_processed approved_flag
+    processing_status processing_error creation_date
+    account_t { account_number }
+    fin_ins_t { ins_short_name }
+    client_t { trade_name }
+    created_by
+  }
+}`;
+
+const Q_UPLOADS_CLIENT = `query PS_Uploads_Client($finYear: String, $clientId: Int!) {
+  file_file_upload_t(
+    where: { fin_year: { _eq: $finYear }, client_id: { _eq: $clientId } }
+    order_by: { creation_date: desc }
+  ) {
+    doc_id stmt_frm stmt_to fin_year
+    loaded_to_interface interface_processed approved_flag
+    processing_status processing_error creation_date
+    account_t { account_number }
+    fin_ins_t { ins_short_name }
     client_t { trade_name }
     created_by
   }
@@ -152,20 +156,23 @@ export default function ProcessingStatusPage() {
   }, [sessionStatus]);
 
   const loadUploads = useCallback(async () => {
+    if (sessionStatus !== "authenticated") return;
     setLoading(true);
     setError(null);
     try {
-      const vars: Record<string, unknown> = {};
-      if (selectedFY) vars.finYear = selectedFY;
-      if (selectedClient) vars.clientId = selectedClient;
-      const d = await gql(Q_UPLOADS, vars);
+      let d: any;
+      if (selectedClient) {
+        d = await gql(Q_UPLOADS_CLIENT, { finYear: selectedFY, clientId: selectedClient });
+      } else {
+        d = await gql(Q_UPLOADS_ALL, { finYear: selectedFY });
+      }
       setUploads(d.file_file_upload_t ?? []);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Failed to load data");
     } finally {
       setLoading(false);
     }
-  }, [selectedClient, selectedFY]);
+  }, [sessionStatus, selectedClient, selectedFY]);
 
   useEffect(() => { loadUploads(); }, [loadUploads]);
 
@@ -295,10 +302,9 @@ export default function ProcessingStatusPage() {
                   const userKey = userRow.userId != null ? String(userRow.userId) : "__unknown__";
                   const isExpanded = expandedUser === userKey;
                   return (
-                    <>
+                    <React.Fragment key={userKey}>
                       {/* User summary row */}
                       <tr
-                        key={userKey}
                         className="hover:bg-gray-50 cursor-pointer"
                         onClick={() => {
                           setExpandedUser(isExpanded ? null : userKey);
@@ -339,7 +345,7 @@ export default function ProcessingStatusPage() {
 
                       {/* Expanded: individual uploads for this user */}
                       {isExpanded && (
-                        <tr key={`${userKey}-uploads`}>
+                        <tr>
                           <td colSpan={8} className="p-0">
                             <div className="bg-slate-50 border-t border-b border-gray-200">
                               <table className="w-full text-xs">
@@ -359,9 +365,8 @@ export default function ProcessingStatusPage() {
                                     const badge = statusBadge(row);
                                     const isDetailExpanded = expandedUpload === row.doc_id;
                                     return (
-                                      <>
+                                      <React.Fragment key={row.doc_id}>
                                         <tr
-                                          key={row.doc_id}
                                           className="hover:bg-white cursor-pointer"
                                           onClick={(e) => {
                                             e.stopPropagation();
@@ -370,7 +375,7 @@ export default function ProcessingStatusPage() {
                                         >
                                           <td className="px-6 py-2 text-gray-700">{row.client_t?.trade_name ?? "—"}</td>
                                           <td className="px-4 py-2">
-                                            <div className="font-medium text-gray-700">{row.account_t?.fin_ins_t?.ins_short_name ?? "—"}</div>
+                                            <div className="font-medium text-gray-700">{row.fin_ins_t?.ins_short_name ?? "—"}</div>
                                             <div className="text-gray-400">{row.account_t?.account_number ?? "—"}</div>
                                           </td>
                                           <td className="px-4 py-2 text-gray-600">
@@ -390,7 +395,7 @@ export default function ProcessingStatusPage() {
                                           </td>
                                         </tr>
                                         {isDetailExpanded && (
-                                          <tr key={`${row.doc_id}-detail`}>
+                                          <tr>
                                             <td colSpan={7} className="px-8 py-3 bg-white">
                                               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                                                 <div>
@@ -421,7 +426,7 @@ export default function ProcessingStatusPage() {
                                             </td>
                                           </tr>
                                         )}
-                                      </>
+                                      </React.Fragment>
                                     );
                                   })}
                                 </tbody>
@@ -430,7 +435,7 @@ export default function ProcessingStatusPage() {
                           </td>
                         </tr>
                       )}
-                    </>
+                    </React.Fragment>
                   );
                 })}
               </tbody>

@@ -315,15 +315,17 @@ export default function PendingDocumentsPage() {
     [lovData]
   );
   const notPickId = useMemo(() => {
-    const item = (lovData["Sub Status"] ?? []).find((l) => l.label === "Not Pick a Call");
+    const item = (lovData["Sub Status"] ?? []).find((l) => l.label?.trim() === "Not Pick a Call");
     return item ? Number(item.value) : null;
   }, [lovData]);
 
   const getLovId = useCallback(
     (field: string, value: string): number | null => {
       const all = lovData[field] ?? [];
-      const found = all.find((l) => l.label === value);
-      return found ? Number(found.value) : null;
+      const found = all.find((l) => l.label?.trim() === value.trim());
+      if (!found) return null;
+      const n = Number(found.value);
+      return Number.isFinite(n) ? n : null;
     },
     [lovData]
   );
@@ -351,8 +353,10 @@ export default function PendingDocumentsPage() {
   const finYear = useMemo(() => getFinYear(), []);
 
   const fetchTasks = useCallback(async () => {
-    if (pendingStatusId === null || gstServiceId === null || rmRoleId === null) {
-      if (!lovLoading) setError("Required LOV values not found (Task Status / Services / Role). Please check LOV configuration.");
+    // Block query while LOV is still loading — IDs won't be valid yet
+    if (lovLoading) return;
+    if (pendingStatusId == null || gstServiceId == null || rmRoleId == null) {
+      setError("Required LOV values not found (Task Status / Services / Role). Please check LOV configuration.");
       return;
     }
     setLoading(true);
@@ -549,6 +553,9 @@ export default function PendingDocumentsPage() {
       if ((isDocReceive || isNoBill) && taskCompletedStatusId === null) {
         setModalError("LOV 'Task Completed' not found"); setSubmitting(false); return;
       }
+      if (isDocReceive && !docReceivedStatusId) {
+        setModalError("LOV 'Document Received' not found"); setSubmitting(false); return;
+      }
 
       const updates: any[] = [
         {
@@ -569,7 +576,6 @@ export default function PendingDocumentsPage() {
       ];
 
       if (isDocReceive && isChild) {
-        if (!docReceivedStatusId) { setModalError("LOV 'Document Received' not found"); setSubmitting(false); return; }
         updates.push({
           where: { task_id: { _eq: selectedTask.parent_task_id } },
           _set: { status_id: docReceivedStatusId, last_updated_by: userId, last_updated_date: nowISO },
