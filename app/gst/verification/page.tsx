@@ -251,6 +251,7 @@ const QUERY_FETCH_HSN_FLAG = `
 
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][A-Z0-9][A-Z][A-Z0-9]$/;
 function isValidGSTIN(gstin: string): boolean {
+  if (gstin.trim().toLowerCase() === "unregistered") return true;
   return GSTIN_REGEX.test(gstin);
 }
 
@@ -966,7 +967,7 @@ function GstVerificationPage() {
       invoice_date:             isoToDate(inv.invoice_date),
       ref_invoice_no:           inv.ref_invoice_no           ?? "",
       ref_invoice_date:         isoToDate(inv.ref_invoice_date),
-      total_value:              inv.total_value              ?? "",
+      total_value:              String(inv.total_value              ?? ""),
       bill_type:                inv.bill_type                ?? "",
       invoice_type:             inv.invoice_type             ?? "",
       supplier_pos_code:        inv.supplier_pos_code        ?? "",
@@ -1013,7 +1014,7 @@ function GstVerificationPage() {
     if (!selectedInvoice) return;
 
     // ── Validate required fields ──────────────────────────────────
-    const isEmpty = (v: string | null | undefined) => !v?.trim();
+    const isEmpty = (v: unknown) => !String(v ?? "").trim();
     if (
       isEmpty(editForm.invoice_no) ||
       isEmpty(editForm.invoice_date) ||
