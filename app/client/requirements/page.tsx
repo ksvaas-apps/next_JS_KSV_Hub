@@ -166,7 +166,8 @@ const Q_ATTACHMENTS = `
   query attachments($ref_table: String, $ref_id: Int) {
     common_attachment_t(
       where: { ref_table: { _eq: $ref_table }, ref_id: { _eq: $ref_id }, removed_flag: { _eq: false } }
-    ) { attachment_id attachment_type_id attach_path attach_url ref_id ref_table attach_bkt processed }
+      order_by: [{ added_at: desc }]
+    ) { attachment_id attachment_type_id attach_path attach_url ref_id ref_table attach_bkt processed added_at }
   }
 `;
 
@@ -545,7 +546,7 @@ interface AccountRow { account_id: number; account_number: string; acct_email: s
 interface LedgerRow { balance_id: number; party_id: number; detail_id: number; balance_date: string; amount: number; client_party_t?: { name: string; pan_no: string | null; gst_no: string | null; start_date: string | null; end_date: string | null; active_flag: boolean } | null; lov_t?: { value: string } | null; }
 interface InvestRow { investment_id: number; investment_type_id: number; invst_name: string | null; invst_pan: string | null; account_no: string | null; amount: number; bank_name_id: number | null; branch_name_id: number | null; start_date: string | null; end_date: string | null; active_flag: boolean; fin_ins_t?: { ins_name: string } | null; fin_ins_branch_t?: { branch_name: string } | null; lov_t?: { value: string } | null; }
 interface StockRow { stock_id: number; name: string; quantity: number; value: number; stock_date: string; }
-interface AttachRow { attachment_id: number; attachment_type_id: number; attach_path: string; attach_url: string; ref_id: number; ref_table: string; attach_bkt: string; processed: boolean | null; }
+interface AttachRow { attachment_id: number; attachment_type_id: number; attach_path: string; attach_url: string; ref_id: number; ref_table: string; attach_bkt: string; processed: boolean | null; added_at?: string | null; }
 interface DirectDocRow { od_id: number; doc_name: string | null; attachments: AttachRow[]; }
 interface FinInst { ins_id: number; ins_name: string; lov_t?: { value: string } | null; }
 interface Branch { ins_branch_id: number; branch_name: string; }
@@ -3124,6 +3125,7 @@ export default function RequirementsPage() {
                         <div>
                           <p className="text-sm font-medium text-gray-700">{getLovLabel("Attachment Type", att.attachment_type_id)}</p>
                           <p className="text-xs text-gray-400 truncate max-w-xs">{att.attach_path}</p>
+                          {att.added_at && <p className="text-xs text-gray-400">Added: {fmtDate(att.added_at)}</p>}
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
@@ -3150,6 +3152,19 @@ export default function RequirementsPage() {
                             if (!attachFile) { toast("Select a file", "warning"); return; }
                             setUploadingAttach(true);
                             try {
+                              // Hash-based duplicate check before replace
+                              const hashFd = new FormData();
+                              hashFd.append("file", attachFile);
+                              hashFd.append("ref_table", attachModal.refTable);
+                              hashFd.append("ref_id", String(attachModal.refId));
+                              const hashRes = await fetch("/api/client/check-attachment-hash-with-ref", { method: "POST", body: hashFd });
+                              const hashData = JSON.parse(await decrypt(await hashRes.text())) as HashCheckResult;
+                              if (hashData.status === false) {
+                                toast(buildDupMsg(hashData, "Duplicate file — already uploaded for this record"), "warning");
+                                setUploadingAttach(false);
+                                return;
+                              }
+
                               const ext = attachFile.name.split(".").pop() ?? "pdf";
                               const bucket = "master-docs";
                               const _dnow = new Date();
@@ -3173,6 +3188,7 @@ export default function RequirementsPage() {
                                   attach_bkt: bucket,
                                   removed_flag: false,
                                   added_by: session?.user?.userId ?? null,
+                                  ...(hashData.sha256_hash ? { doc_hash: hashData.sha256_hash } : {}),
                                 },
                               });
                               await gql(M_REMOVE_ATTACHMENT, { attachment_id: att.attachment_id });
